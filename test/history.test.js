@@ -197,6 +197,14 @@ for (const repository of ['source', 'workspace']) {
   });
 }
 
+test('worktree-scoped promisor config still blocks while global promisor config is ignored', { timeout: 30000 }, (t) => {
+  const { root, ws } = fixture(t);
+  git(ws, 'config', 'extensions.worktreeConfig', 'true');
+  git(ws, 'config', '--worktree', 'remote.origin.promisor', 'true');
+  blocked(root, 'feat', 'unknown');
+  api.removeWorkspace(root, 'feat', { force: true });
+});
+
 test('specific-commit advice is escaped, copyable and does not execute unusual names', { timeout: 30000 }, (t) => {
   const root = makeProject(t);
   const name = "odd'$(echo-injection)";
