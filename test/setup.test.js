@@ -938,14 +938,18 @@ test('the group starter template mentions setup lines and declares none', (t) =>
   assert.deepStrictEqual(plan.projects.map((member) => member.setup), [[], [], []]);
 });
 
-test('a guard path created by a later setup step is recorded so normal remove succeeds', (t) => {
+test('a guard path created or replaced by a later setup step is recorded so normal remove succeeds', (t) => {
   const root = makeRepo(t);
   fs.writeFileSync(
     path.join(root, '.workler'),
-    'setup --if-missing generated-dir true\nsetup mkdir generated-dir\n',
+    `setup --if-missing generated-dir ${NODE} -e "0"\n` +
+      `setup ${NODE} -e "require('node:fs').mkdirSync('generated-dir')"\n` +
+      `setup --if-missing replaced-dir ${NODE} -e "require('node:fs').mkdirSync('replaced-dir')"\n` +
+      `setup ${NODE} -e "const fs=require('node:fs');fs.rmSync('replaced-dir',{recursive:true});fs.mkdirSync('replaced-dir')"\n`,
   );
   api.createWorkspace(root, { name: 'later-guard' });
   assert.ok(fs.existsSync(path.join(root, '.worktrees', 'later-guard', 'generated-dir')));
+  assert.ok(fs.existsSync(path.join(root, '.worktrees', 'later-guard', 'replaced-dir')));
   api.removeWorkspace(root, 'later-guard');
   assert.ok(!fs.existsSync(path.join(root, '.worktrees', 'later-guard')));
 });
