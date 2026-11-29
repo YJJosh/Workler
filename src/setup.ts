@@ -291,6 +291,7 @@ export interface PendingGuard {
   index: number;
   total: number;
   guardPath: string;
+  target: SetupTarget;
   /** The member's project path, for a group member's setup line. */
   project?: string;
 }
@@ -299,6 +300,9 @@ export interface PendingGuard {
 export function settleGuards(pending: PendingGuard[], options: SetupOptions = {}): void {
   for (const guard of pending) {
     if (entryExists(guard.guardPath)) {
+      if (guard.setup.ifMissing !== undefined && fs.existsSync(guard.guardPath)) {
+        recordSetupOutput(guard.target, guard.setup.ifMissing, guard.guardPath);
+      }
       continue;
     }
     Object.assign(guard.result, { ifMissing: guard.setup.ifMissing, guardMissing: true });
@@ -388,7 +392,7 @@ export function runSetupCommands(target: SetupTarget, options: SetupOptions = {}
         if (fs.existsSync(guardPath)) {
           recordSetupOutput(target, setup.ifMissing, guardPath);
         }
-        guards.push({ result: done, setup, index, total: commands.length, guardPath, ...(project === undefined ? {} : { project }) });
+        guards.push({ result: done, setup, index, total: commands.length, guardPath, target, ...(project === undefined ? {} : { project }) });
       }
       continue;
     }

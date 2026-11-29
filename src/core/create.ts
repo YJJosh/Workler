@@ -172,7 +172,7 @@ function validateOptions(options: CreateWorkspaceOptions): void {
 
 // Checked for group members too, so a group never accepts a repository that
 // `add` would refuse directly.
-function assertRepositoryDeclaresNoProjects(root: string): void {
+export function assertRepositoryDeclaresNoProjects(root: string): void {
   if (!fs.existsSync(path.join(root, CONFIG_FILE))) {
     return;
   }
@@ -216,7 +216,14 @@ export function planWorkspaceCreation(rootInput: string, options: CreateWorkspac
 function workspaceTarget(root: string, name: string): string {
   const target = path.join(root, WORKSPACES_DIR, name);
   assertInside(path.join(root, WORKSPACES_DIR), target, 'workspace path escaped .worktrees');
-  if (fs.existsSync(target)) {
+  let exists = false;
+  try {
+    fs.lstatSync(target);
+    exists = true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  if (exists) {
     throw new WorklerError('WORKSPACE_EXISTS', `workspace already exists: ${target}`, { name, path: target });
   }
   return target;

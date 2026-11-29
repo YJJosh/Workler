@@ -13,15 +13,15 @@ None of them ever merges, rebases, or force-pushes. Everything is fast-forward-o
 
 ## `workler status` — where is everything?
 
-One line per workspace: current branch (or detached SHA), ahead/behind vs its upstream, and clean/dirty:
+One line per workspace: current branch (or detached SHA), ahead/behind vs its upstream, clean/dirty, and commit preservation:
 
 ```text
-NAME       BRANCH                 UPSTREAM            STATE
-main       main                   up to date          clean
-feature-a  feature-a              ahead 2             dirty
-review-1   main                   behind 3            clean
-old-thing  (detached 1a2b3c4)     no upstream         clean
-broken     -                      -                   broken: missing .git (not a clone)
+NAME       BRANCH                 UPSTREAM            STATE                                 HISTORY
+main       main                   up to date          clean                                 -
+feature-a  feature-a              ahead 2             dirty                                 1 commit(s) not preserved in source
+review-1   main                   behind 3            clean                                 preserved in source
+old-thing  (detached 1a2b3c4)     no upstream         clean                                 preserved in source
+broken     -                      -                   broken: missing .git (not a clone)    unknown: workspace repository is missing or broken
 ```
 
 Directories under `.worktrees/` that are not usable clones are flagged as `broken` rather than hidden. Untracked files (such as the ones created by copy rules) never count as dirty.

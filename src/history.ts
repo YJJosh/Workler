@@ -28,7 +28,7 @@ function inspect(repo: string, args: string[], input?: string, allowed = [0]): s
   }
   const result = spawnSync('git', ['--no-replace-objects', '-c', 'core.commitGraph=false', ...args], {
     cwd: repo,
-    env: { ...env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+    env: { ...env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '' },
     encoding: 'utf8', input, maxBuffer: OUTPUT_LIMIT, timeout: 30_000,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -106,7 +106,7 @@ function inspectRepository(repo: string): string[] {
   unlinkedMetadata(dotGit);
   // Parse --null records and let Git read booleans: a valueless promisor is
   // true, and an explicit false is not a partial clone.
-  const config = inspect(repo, ['config', '--null', '--list', '--includes']).split('\0');
+  const config = inspect(repo, ['config', '--includes', '--null', '--list']).split('\0');
   const hasPromisor = config.some((entry) => /^remote\.[\s\S]*\.promisor(?:\n|$)/i.test(entry));
   const promisors = new Map<string, string>();
   if (hasPromisor) {
