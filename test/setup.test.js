@@ -937,3 +937,15 @@ test('the group starter template mentions setup lines and declares none', (t) =>
   assert.deepStrictEqual(plan.setup, []);
   assert.deepStrictEqual(plan.projects.map((member) => member.setup), [[], [], []]);
 });
+
+test('a guard path created by a later setup step is recorded so normal remove succeeds', (t) => {
+  const root = makeRepo(t);
+  fs.writeFileSync(
+    path.join(root, '.workler'),
+    'setup --if-missing generated-dir true\nsetup mkdir generated-dir\n',
+  );
+  api.createWorkspace(root, { name: 'later-guard' });
+  assert.ok(fs.existsSync(path.join(root, '.worktrees', 'later-guard', 'generated-dir')));
+  api.removeWorkspace(root, 'later-guard');
+  assert.ok(!fs.existsSync(path.join(root, '.worktrees', 'later-guard')));
+});

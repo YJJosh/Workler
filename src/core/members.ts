@@ -6,6 +6,7 @@ import { WorklerError } from '../errors';
 import { hasIndependentGitDirectory } from '../git';
 import { memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
+import { assertRepositoryDeclaresNoProjects } from './create';
 import { inspectProject, lockRootsOf } from './project';
 
 export interface GroupProjectsResult {
@@ -33,8 +34,13 @@ function writeConfigLines(root: string, update: (lines: string[], newline: strin
   const lines = (trailing ? before.slice(0, before.endsWith('\r\n') ? -2 : -1) : before).split(/\r?\n/);
   const after = update(lines, newline).join(newline) + (trailing ? newline : '');
   const temporary = `${configPath}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, after);
-  fs.renameSync(temporary, configPath);
+  try {
+    fs.writeFileSync(temporary, after);
+    fs.renameSync(temporary, configPath);
+  } catch (error) {
+    fs.rmSync(temporary, { force: true });
+    throw error;
+  }
   try {
     return readConfig(root).projects.map((entry) => entry.path);
   } catch (error) {
@@ -55,7 +61,12 @@ export function addGroupProject(rootInput: string, project: string): GroupProjec
   const info = requireGroup(rootInput);
   return withProjectLocks(lockRootsOf(info), `add project ${project}`, () => {
     const config = readConfig(info.root);
-    if (!canWriteConfigPath(project) || path.isAbsolute(project) || project.split('/').some((part) => part === '' || part === '.' || part === '..')) {
+    if (
+      !canWriteConfigPath(project) ||
+      path.posix.isAbsolute(project) ||
+      path.win32.isAbsolute(project) ||
+      project.split('/').some((part) => part === '' || part === '.' || part === '..')
+    ) {
       throw new WorklerError('INVALID_OPTIONS', `cannot declare "${project}": use a relative path without . or .. parts, line breaks or backslashes`, { project });
     }
     const declared = [...config.projects.map((entry) => entry.path), ...config.rules.map((rule) => rule.targetPath)];
@@ -64,12 +75,14 @@ export function addGroupProject(rootInput: string, project: string): GroupProjec
       throw new WorklerError('INVALID_OPTIONS', `"${project}" overlaps "${overlaps}" in ${CONFIG_FILE}`, { project, overlaps });
     }
     // The checks `add` makes before cloning, so a declared member never blocks new workspaces.
+    const memberRoot = memberPath(info.root, project);
     const unusable =
       sourceBrokenReason(info.root, project) ??
-      (hasIndependentGitDirectory(memberPath(info.root, project)) ? undefined : 'a linked worktree, not a repository of its own');
+      (hasIndependentGitDirectory(memberRoot) ? undefined : 'a linked worktree, not a repository of its own');
     if (unusable !== undefined) {
       throw new WorklerError('NOT_A_GIT_REPO', `cannot declare "${project}": ${unusable}`, { project, reason: unusable });
     }
+    assertRepositoryDeclaresNoProjects(memberRoot);
     const projects = writeConfigLines(info.root, (lines) => {
       const last = lines.reduce((found, line, index) => (isProjectLine(line) ? index : found), -1);
       const at = last === -1 ? lines.length : last + 1;

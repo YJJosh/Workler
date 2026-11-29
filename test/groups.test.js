@@ -2133,3 +2133,12 @@ test('a workspace copy edited into an invalid .workler is local data, not an old
   fs.appendFileSync(path.join(workspaceDir(root, 'edited'), '.workler'), 'project ../outside\n');
   assert.throws(() => api.removeWorkspace(root, 'edited'), { code: 'WORKSPACE_DIRTY' });
 });
+
+test('adding a group member rejects repos declaring project lines and Windows absolute paths', (t) => {
+  const root = makeGroup(t, { projects: ['api'] });
+  const nested = makeRepoAt(member(root, 'web'));
+  fs.writeFileSync(path.join(nested, '.workler'), 'project sub\n');
+  assert.throws(() => api.addGroupProject(root, 'web'), { code: 'CONFIG_INVALID' });
+  assert.throws(() => api.addGroupProject(root, 'C:/outside'), { code: 'INVALID_OPTIONS' });
+  assert.deepStrictEqual(api.inspectProject(root).projects, ['api']);
+});

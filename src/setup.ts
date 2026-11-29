@@ -291,6 +291,8 @@ export interface PendingGuard {
   index: number;
   total: number;
   guardPath: string;
+  target: SetupTarget;
+  recorded: boolean;
   /** The member's project path, for a group member's setup line. */
   project?: string;
 }
@@ -299,6 +301,9 @@ export interface PendingGuard {
 export function settleGuards(pending: PendingGuard[], options: SetupOptions = {}): void {
   for (const guard of pending) {
     if (entryExists(guard.guardPath)) {
+      if (!guard.recorded && guard.setup.ifMissing !== undefined && fs.existsSync(guard.guardPath)) {
+        recordSetupOutput(guard.target, guard.setup.ifMissing, guard.guardPath);
+      }
       continue;
     }
     Object.assign(guard.result, { ifMissing: guard.setup.ifMissing, guardMissing: true });
@@ -385,10 +390,11 @@ export function runSetupCommands(target: SetupTarget, options: SetupOptions = {}
       outcome.results.push(done);
       if (setup.ifMissing !== undefined && guardPath !== undefined) {
         // Recorded so `remove` can tell it from something the user put there.
-        if (fs.existsSync(guardPath)) {
+        const recorded = fs.existsSync(guardPath);
+        if (recorded) {
           recordSetupOutput(target, setup.ifMissing, guardPath);
         }
-        guards.push({ result: done, setup, index, total: commands.length, guardPath, ...(project === undefined ? {} : { project }) });
+        guards.push({ result: done, setup, index, total: commands.length, guardPath, target, recorded, ...(project === undefined ? {} : { project }) });
       }
       continue;
     }
