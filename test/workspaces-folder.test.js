@@ -502,3 +502,12 @@ test('removing one workspace never forgets the record of a different path with t
   api.removeWorkspace(root, 'task', { target: old, force: true });
   assert.ok(!fs.existsSync(old));
 });
+
+test('a new target at the path of a deleted one drops the old record', (t) => {
+  const root = makeProject(t);
+  const target = path.join(root, '.workspaces', 'task', 'clone');
+  api.createWorkspace(root, { name: 'old', target, setup: false });
+  fs.rmSync(target, { recursive: true, force: true });
+  api.createWorkspace(root, { name: 'new', target, setup: false });
+  assert.deepStrictEqual(api.listWorkspaces(root).map((info) => [info.name, info.broken]), [['main', undefined], ['new', undefined]]);
+});

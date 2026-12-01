@@ -462,9 +462,14 @@ function createSingleLocked(
     // A workspace hosting nested workspaces never ran `init`.
     addLineIfMissing(gitInfoExcludePath(root), `${workspacesDirName(root)}/`);
   }
-  // A record whose folder is gone, with this name or below the new default folder, would hide the new workspace.
+  // A record whose folder is gone, with this name or a path overlapping the new one, would hide the new
+  // workspace or turn foreign once the new clone fills its path.
+  const newPath = canonicalPath(plan.target);
   for (const record of targetWorkspaces(root)) {
-    if (record.state === 'missing' && (record.name === options.name || (placed === undefined && isAtOrBelow(record.path, canonicalPath(plan.target))))) {
+    if (
+      record.state === 'missing' &&
+      (record.name === options.name || isAtOrBelow(record.path, newPath) || isAtOrBelow(newPath, record.path))
+    ) {
       forgetTargetWorkspace(root, record.name);
     }
   }
