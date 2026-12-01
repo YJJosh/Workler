@@ -325,7 +325,8 @@ export function listWorkspaces(root: string): Workspace[] {
   assertSafeWorkspacesDirectory(root);
 
   const projects = groupProjects(root);
-  const targets = projects.length > 0 ? [] : targetWorkspaces(root).filter((workspace) => workspace.state === 'clone');
+  const recorded = projects.length > 0 ? [] : targetWorkspaces(root);
+  const targets = recorded.filter((workspace) => workspace.state === 'clone');
   const found: Workspace[] = [];
   for (const workspacesPath of existingWorkspacesDirs(root)) {
     const entries = fs.readdirSync(workspacesPath, { withFileTypes: true });
@@ -348,7 +349,9 @@ export function listWorkspaces(root: string): Workspace[] {
       if (!hasIndependentGitDirectory(workspacePath)) {
         continue;
       }
-      if (targets.some((target) => pathsReferToSameLocation(target.path, workspacePath))) {
+      // A recorded target, or a repository put where a folder above one was, is never a default workspace.
+      const canonical = canonicalPath(workspacePath);
+      if (recorded.some((target) => target.path === canonical || target.path.startsWith(canonical + path.sep))) {
         continue;
       }
 

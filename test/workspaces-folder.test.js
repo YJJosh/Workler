@@ -419,3 +419,19 @@ test('a replaced target is not listed as a clone', (t) => {
   assert.strictEqual(api.listWorkspaces(root).find((info) => info.name === 'task').isClone, false);
   assert.doesNotMatch(runCli(root, 'list').stdout, /^task/m);
 });
+
+test('a repository that replaced the folder above a target is not listed or removed as that workspace', (t) => {
+  const root = makeProject(t);
+  const task = path.join(root, '.workspaces', 'task');
+  api.createWorkspace(root, { name: 'task', target: path.join(task, 'repo'), setup: false });
+  fs.rmSync(task, { recursive: true, force: true });
+  fs.mkdirSync(task);
+  git(task, 'init', '-q');
+  fs.writeFileSync(path.join(task, 'precious.txt'), 'x');
+  assert.deepStrictEqual(api.listWorkspaces(root).map((info) => [info.name, info.path]), [
+    ['main', root],
+    ['task', path.join(task, 'repo')],
+  ]);
+  assert.strictEqual(api.removeWorkspace(root, 'task', { force: true }).missing, true);
+  assert.ok(fs.existsSync(path.join(task, 'precious.txt')));
+});
