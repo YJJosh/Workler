@@ -7,8 +7,8 @@ What Workler creates and configures, and where.
 | Path | Created by | Purpose |
 | --- | --- | --- |
 | `.workler` | `workler init` or you | Optional [copy/link rules and setup commands](/reference/configuration). Commit it when used. |
-| `.worktrees/` | `workler init` / `workler add`; in a group's source repositories also `add`, `apply`, `fetch`, `sync`, and `branch-sync` run at the group root, whose lock lives there | One subdirectory per workspace. Never commit it. |
-| `.git/info/exclude` | `workler init` / `workler add` | Gets a `.worktrees/` line so workspaces stay invisible to git without touching your committed `.gitignore`. (Outside a git repo, `init` falls back to `.gitignore`.) |
+| `.workspaces/` | `workler init` / `workler add`; in a group's source repositories also `add`, `apply`, `fetch`, `sync`, and `branch-sync` run at the group root, whose lock lives there | One subdirectory per workspace, and the project lock `.workler.lock`. Never commit it. A project that already has `.worktrees/` (Workler 0.4 or older) keeps using that folder for both instead; workspaces in either folder are read. |
+| `.git/info/exclude` | `workler init` / `workler add` | Gets a `.workspaces/` line so workspaces stay invisible to git without touching your committed `.gitignore`. (Outside a git repo, `init` falls back to `.gitignore`.) |
 | `refs/workler/<workspace>/<branch>` | `workler branch-sync` | Read-only mirrors of each workspace's local branches. Inspect with `git for-each-ref refs/workler/`; pruned automatically when a workspace is removed. |
 | `refs/workler-group/<group>/<workspace>/<branch>` | `workler branch-sync` run at a [group root](/guide/project-groups) | Read-only mirrors of the branches of this repository's clone inside a group workspace. `<group>` is the group folder's name plus a short hash of its path. A separate namespace per group, so a group workspace and one of the repository's own workspaces may share a name, and a repository that belongs to two groups keeps their mirrors apart. |
 
@@ -18,20 +18,22 @@ What Workler creates and configures, and where.
 | --- | --- |
 | `workler.root` | The project's own path (marks it as a workler root). |
 | `workler.name` | `main`. |
+| `workler-workspace.<name>.path` | For each workspace [added with `--target`](/reference/cli/add#clones-at-a-path-you-choose): where it is. `remove` drops it. |
 
 ## In each workspace
 
-Each workspace under `.worktrees/<name>` is a normal clone, plus:
+Each workspace under `.workspaces/<name>` is a normal clone, plus:
 
 | What | Value / purpose |
 | --- | --- |
 | `git config workler.root` | Path of the immediate parent project — how discovery and [nested workspaces](/guide/nested-workspaces) find their way up. |
 | `git config workler.name` | The workspace name. |
+| `git config workler.path` | Only for a workspace added with `--target`: its own path. A copy or a moved clone no longer matches it, so it is not treated as the workspace. |
 | `git config workler.copyLinks` | `true` only after `--copy-links`: `apply` keeps materializing `link` rules as [copies](/guide/rules#copying-instead-of-linking) in this workspace. |
 | `git config workler.setupOutput` | One value per `setup --if-missing` path a guarded command created here, added when the command succeeds and leaves the path behind, dropped again when the path is missing and the command runs anew (and back once that run succeeds). Each value is the identity of the entry the command made (`<device>:<inode>:<creation time>`), a space, and the path; the path counts only while the entry there is still that one. What `remove` consults before exempting a guard path. |
 | Remote `origin` | Inherits the main project's fetch URL(s), separate push URL(s), and actual remote-tracking snapshot; relative local URLs are made absolute so they retain their meaning. Synthetic refs created by the local clone are removed. (No `origin` in the main project → none here.) |
 | Remote `workler-root` | Points at the parent project's path; used by [`workler branch-sync`](/reference/cli/branch-sync). Recreated/fixed on every `branch-sync`. |
-| `.git/info/exclude` | Gets a `.worktrees/` line, so the workspace can host nested workspaces. |
+| `.git/info/exclude` | Gets `.workspaces/` and `.worktrees/` lines, so the workspace can host nested workspaces made by any Workler version. |
 | Rule outputs | Symlinks from `link` rules and files/folders from `copy` rules, while they are what `apply` makes of their source: the source exists in the main project, reached through real directories, and the destination is a link to it or a copy with its content. Anything else at a destination, a `.env` edited since it was copied or one that was there before the rule, is something `apply` refuses to replace without `--force`, so it counts as local data, as does a destination whose source is gone or behind a symbolic link. Paths created by a `setup --if-missing <path>` line are also excluded while their filesystem identity still matches `workler.setupOutput` (a path made by hand, in a workspace created with `--no-setup` say, counts as local data). Neither rule outputs nor recorded setup outputs count as dirty for tracked-only `status`/`sync`, and `remove` does not count them as local data either (`apply` and `setup` regenerate them); every other untracked or ignored file makes `remove` refuse without `--force`. |
 
 ## In a project group
@@ -41,10 +43,10 @@ A [project group](/guide/project-groups) root is a plain folder, so there is no 
 | Path | Created by | Purpose |
 | --- | --- | --- |
 | `.workler` | `workler init` or you | `project <path>` lines naming the repositories below, plus optional group-level copy/link rules and setup commands. |
-| `.worktrees/` | `workler init` / `workler add` | One subdirectory per group workspace. |
-| `.gitignore` | `workler init` / `workler add` | Gets a `.worktrees/` line (only matters if the folder sits inside some outer repository). Not written into a nested group workspace, which already lives under an ignored `.worktrees/`. |
+| `.workspaces/` | `workler init` / `workler add` | One subdirectory per group workspace. |
+| `.gitignore` | `workler init` / `workler add` | Gets a `.workspaces/` line (only matters if the folder sits inside some outer repository). Not written into a nested group workspace, which already lives under an ignored `.workspaces/`. |
 
-Each group workspace under `.worktrees/<name>` is a plain directory holding:
+Each group workspace under `.workspaces/<name>` is a plain directory holding:
 
 | What | Value / purpose |
 | --- | --- |
@@ -68,4 +70,4 @@ These keys are also how Workler recognizes a member clone. A repository at a mem
 ## What to commit, what to ignore
 
 - **If you use `.workler`, commit it.** It documents what a working checkout needs, and nested workspaces read the committed copy.
-- **Nothing else needs ignoring by hand.** `.worktrees/` is excluded via `.git/info/exclude`, which is local to your machine — teammates who don't use Workler see no trace of it.
+- **Nothing else needs ignoring by hand.** `.workspaces/` is excluded via `.git/info/exclude`, which is local to your machine — teammates who don't use Workler see no trace of it.

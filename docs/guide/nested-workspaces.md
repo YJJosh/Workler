@@ -1,12 +1,12 @@
 # Nested workspaces
 
-Workspaces are ordinary clones, so Workler also works *inside* them. Running `workler add` inside a managed workspace creates the new workspace under that workspace's own `.worktrees/` — useful when you work on multiple features and each feature workspace needs more checkouts, e.g. one per subagent:
+Workspaces are ordinary clones, so Workler also works *inside* them. Running `workler add` inside a managed workspace creates the new workspace under that workspace's own `.workspaces/` — useful when you work on multiple features and each feature workspace needs more checkouts, e.g. one per subagent:
 
 ```txt
 project/
-  .worktrees/
+  .workspaces/
     feature-a/
-      .worktrees/
+      .workspaces/
         agent-1/
         agent-2/
 ```
@@ -42,4 +42,4 @@ cd "$(workler path feature-a)"
 workler remove agent-1
 ```
 
-Removing `feature-a` itself from the root with `--force` also removes everything nested under it. The normal local-data check sees the ignored, non-empty `.worktrees/` entry and refuses, so nested checkouts cannot be deleted accidentally. (An empty `.worktrees/`, left behind by Workler's own lock after you removed the nested workspace, does not count.) Do not use two `branch-sync` passes as a backup: mirrors are transient and pruned. Run `workler status` in `feature-a`, deliberately import each child's needed commits into durable local parent branches using its exact-commit advice, save the child's local files, then remove that child normally. Repeat at the root to preserve the parent's needed commits before removing it. `--force` saves no files or history. See [commit preservation](/reference/cli/remove#history-preservation-policy).
+Removing `feature-a` itself from the root with `--force` also removes everything nested under it. The normal local-data check sees the ignored, non-empty `.workspaces/` entry and refuses, so nested checkouts cannot be deleted accidentally. (An empty `.workspaces/`, left behind by Workler's own lock after you removed the nested workspace, does not count.) Do not use two `branch-sync` passes as a backup: mirrors are transient and pruned. Run `workler status` in `feature-a`, deliberately import each child's needed commits into durable local parent branches using its exact-commit advice, save the child's local files, then remove that child normally. Repeat at the root to preserve the parent's needed commits before removing it. `--force` saves no files or history. See [commit preservation](/reference/cli/remove#history-preservation-policy).

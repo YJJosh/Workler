@@ -1,6 +1,6 @@
 # Safety, `--force`, and `--dry-run`
 
-Workler's file-rule commands are conservative by default: nothing that exists is overwritten by `add`/`apply`, and both commands support a dry-run plan. The `.worktrees` containment directory itself must be a real directory, never a symlink or junction, so clone creation and removal cannot escape the project.
+Workler's file-rule commands are conservative by default: nothing that exists is overwritten by `add`/`apply`, and both commands support a dry-run plan. The `.workspaces` containment directory itself must be a real directory, never a symlink or junction, so clone creation and removal cannot escape the project.
 
 ## Nothing is overwritten by default
 
@@ -14,7 +14,7 @@ Anything else — a symlink pointing somewhere else, a regular file, a directory
 ```text
 cannot link node_modules: destination already exists
   source:      /path/to/project/node_modules
-  destination: /path/to/project/.worktrees/feature-a/node_modules (existing directory)
+  destination: /path/to/project/.workspaces/feature-a/node_modules (existing directory)
 re-run with --force to replace the destination
 ```
 
@@ -31,7 +31,7 @@ $ workler apply feature-a --dry-run
 dry run: nothing will be changed
 conflict copy .env
   source:      /path/to/project/.env
-  destination: /path/to/project/.worktrees/feature-a/.env (existing regular file, contents differ from source)
+  destination: /path/to/project/.workspaces/feature-a/.env (existing regular file, contents differ from source)
 ok     link node_modules (already linked)
 1 conflict; re-run with --force to replace the destination
 ```
@@ -42,10 +42,10 @@ ok     link node_modules (already linked)
 $ workler add feature-b --dry-run
 dry run: nothing will be created
 would clone /path/to/project
-         to /path/to/project/.worktrees/feature-b
+         to /path/to/project/.workspaces/feature-b
 would create branch feature-b from HEAD
-would  copy .env -> /path/to/project/.worktrees/feature-b/.env
-would  link node_modules -> /path/to/project/.worktrees/feature-b/node_modules
+would  copy .env -> /path/to/project/.workspaces/feature-b/.env
+would  link node_modules -> /path/to/project/.workspaces/feature-b/node_modules
 ```
 
 One limit worth knowing: because the workspace does not exist yet, `add --dry-run` plans every rule against an empty destination, so it always reports `would` and never `conflict`. A real `add` clones the tracked files first, so a rule whose target is **committed** (a tracked `.env`, say) can still conflict at that point and stop the setup. `apply --dry-run` on the created workspace is what predicts that accurately.

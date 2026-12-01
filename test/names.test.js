@@ -7,7 +7,7 @@ const { test } = require('node:test');
 const { api, git, makeProject, runCli } = require('./helpers');
 
 function worktreeEntries(root) {
-  const dir = path.join(root, '.worktrees');
+  const dir = path.join(root, '.workspaces');
   return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
 }
 
@@ -127,7 +127,7 @@ test('remove still accepts the name of a workspace that predates these rules', {
   const root = makeProject(t);
 
   // Windows cannot create a directory named `con`, hence the skip.
-  const legacy = path.join(root, '.worktrees', 'con');
+  const legacy = path.join(root, '.workspaces', 'con');
   fs.mkdirSync(path.dirname(legacy), { recursive: true });
   git(root, 'clone', '-q', '--local', root, legacy);
   git(legacy, 'config', 'workler.root', root);

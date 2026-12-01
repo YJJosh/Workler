@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { MAIN_WORKSPACE_NAME, WORKSPACES_DIR } from '../constants';
+import { MAIN_WORKSPACE_NAME } from '../constants';
 import { managedWorkspacePaths } from '../config';
 import { gitMaybe, isGitWorkTreeFreeOfLocalData } from '../git';
 import { groupWorkspaceExtras, memberPath, requireDeclaredProject, splitWorkspaceAddress, workspaceProjects } from '../groups';
@@ -79,23 +79,24 @@ export function listWorkspaceInfos(rootInput: string, options: ListWorkspacesOpt
     });
   }
 
-  // Under a group root each target is one member; fold them per workspace.
-  const byName = new Map<string, SyncTarget[]>();
+  // Under a group root each target is one member; fold them per workspace folder.
+  const byFolder = new Map<string, SyncTarget[]>();
   for (const target of targets) {
-    const members = byName.get(target.name) ?? [];
+    const folder = target.folder ?? target.path;
+    const members = byFolder.get(folder) ?? [];
     members.push(target);
-    byName.set(target.name, members);
+    byFolder.set(folder, members);
   }
 
-  return [...byName].map(([name, members]) => {
+  return [...byFolder].map(([workspacePath, members]) => {
+    const name = members[0].name;
     const isMain = name === MAIN_WORKSPACE_NAME;
-    const workspacePath = isMain ? info.root : path.join(info.root, WORKSPACES_DIR, name);
     const projects: MemberInfo[] = [];
     const brokenReasons: string[] = [];
     const groupManaged = isMain ? [] : managedWorkspacePaths(info.root, workspacePath, recordedSetupOutputs(workspacePath, 'folder'));
     for (const member of members) {
       if (member.project === undefined) {
-        // A directory under .worktrees/ that is not a group workspace at all.
+        // A directory in a workspaces folder that is not a group workspace at all.
         brokenReasons.push(member.broken ?? 'not a group workspace');
         continue;
       }

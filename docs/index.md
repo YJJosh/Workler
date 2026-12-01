@@ -4,7 +4,7 @@ layout: home
 hero:
   name: Workler
   text: Workspaces that set themselves up.
-  tagline: A local workspace manager that clones your project into .worktrees/ and wires up the untracked files — node_modules, .env — with copy and link rules.
+  tagline: A local workspace manager that clones your project into .workspaces/ and wires up the untracked files — node_modules, .env — with copy and link rules.
   image:
     src: /logo.svg
     alt: Workler
@@ -22,7 +22,7 @@ hero:
 features:
   - icon: 🗂️
     title: Real clones, not git worktrees
-    details: Every workspace is an ordinary local clone under .worktrees/ — its own HEAD, its own index, its own local branches. Nothing shared, nothing surprising.
+    details: Every workspace is an ordinary local clone under .workspaces/ — its own HEAD, its own index, its own local branches. Nothing shared, nothing surprising.
   - icon: 🔗
     title: Copy & link rules
     details: An optional .workler file declares what a workspace needs — link node_modules back to the main project, copy .env into place — applied automatically on add.
@@ -64,11 +64,11 @@ $ workler add feature-a
 
 $ workler list
 main       main       /path/to/project
-feature-a  feature-a  /path/to/project/.worktrees/feature-a
+feature-a  feature-a  /path/to/project/.workspaces/feature-a
 
 $ cd "$(workler path feature-a)"
 ```
 
 :::
 
-`workler add feature-a` works directly in any Git repository. It clones the project into `.worktrees/feature-a`, creates and checks out a new `feature-a` branch, and applies `.workler` rules and runs its `setup` commands when that optional file is present.
+`workler add feature-a` works directly in any Git repository. It clones the project into `.workspaces/feature-a`, creates and checks out a new `feature-a` branch, and applies `.workler` rules and runs its `setup` commands when that optional file is present.

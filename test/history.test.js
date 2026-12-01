@@ -18,7 +18,7 @@ function history(root, name = 'feat') {
 function blocked(root, name = 'feat', state = 'unsafe') {
   assert.equal(history(root, name).state, state);
   assert.throws(() => api.removeWorkspace(root, name), (error) => error.code === 'WORKSPACE_HISTORY');
-  assert.ok(fs.existsSync(path.join(root, '.worktrees', name)));
+  assert.ok(fs.existsSync(path.join(root, '.workspaces', name)));
 }
 function fixture(t) {
   const root = makeProject(t);

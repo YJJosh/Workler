@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { pathsReferToSameLocation } from './fs-utils';
-import { WORKSPACES_DIR } from './constants';
+import { WORKSPACES_DIR_NAMES } from './constants';
 
 function runGit(repo: string | null, args: string[], stdio: 'pipe' | 'quiet' | 'inherit'): SpawnSyncReturns<string> {
   // cwd, not `git -C`: Git for Windows can treat an 8.3 short path and the
@@ -134,10 +134,10 @@ export function gitInfoExcludePath(repo: string): string {
 }
 
 export function isGitWorkTreeClean(repo: string): boolean {
-  // For add's "uncommitted changes" warning. Untracked .worktrees/ is the lock directory, unexcluded before `init`;
+  // For add's "uncommitted changes" warning. An untracked workspaces folder holds the lock, unexcluded before `init`;
   // --untracked-files=normal and the prefix match cover status.showUntrackedFiles=all. A Git failure is not clean.
   const status = gitMaybe(repo, ['status', '--porcelain', '--untracked-files=normal']);
-  return status !== undefined && status.split('\n').every((line) => line === '' || line.startsWith(`?? ${WORKSPACES_DIR}/`));
+  return status !== undefined && status.split('\n').every((line) => line === '' || WORKSPACES_DIR_NAMES.some((name) => line.startsWith(`?? ${name}/`)));
 }
 
 /** An entry deletion would destroy, in Git's spelling (a folder ends in `/`). */
@@ -148,7 +148,7 @@ export interface LocalDataEntry {
 
 /**
  * Remove's data-loss guard: tracked/staged changes and untracked or ignored entries (a hand-made .env counts),
- * except `managedPaths` (forward-slash, relative to `repo`) and an empty .worktrees/ left by the lock.
+ * except `managedPaths` (forward-slash, relative to `repo`) and an empty workspaces folder left by the lock.
  * Stops after `limit` entries. Undefined when Git fails, which must never read as clean.
  */
 export function gitWorkTreeLocalData(repo: string, managedPaths: readonly string[] = [], limit = Infinity): LocalDataEntry[] | undefined {
@@ -176,9 +176,9 @@ export function gitWorkTreeLocalData(repo: string, managedPaths: readonly string
     const kind = code === '??' ? 'untracked' : 'ignored';
     const isDirectory = record.endsWith('/');
     const entryPath = isDirectory ? record.slice(3, -1) : record.slice(3);
-    if (entryPath === WORKSPACES_DIR) {
+    if (WORKSPACES_DIR_NAMES.includes(entryPath)) {
       // Git lists an excluded directory without looking inside.
-      if (!isEmptyDirectory(path.join(repo, WORKSPACES_DIR))) {
+      if (!isEmptyDirectory(path.join(repo, entryPath))) {
         entries.push({ path: record.slice(3), kind });
       }
       continue;

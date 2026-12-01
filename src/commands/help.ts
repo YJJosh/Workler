@@ -1,4 +1,4 @@
-import { CONFIG_FILE, PACKAGE_NAME, VERSION, WORKSPACES_DIR } from '../constants';
+import { CONFIG_FILE, LEGACY_WORKSPACES_DIR, PACKAGE_NAME, VERSION, WORKSPACES_DIR } from '../constants';
 
 export function helpCommand(): void {
   console.log(`${PACKAGE_NAME} ${VERSION}
@@ -6,12 +6,13 @@ export function helpCommand(): void {
 Usage:
   ${PACKAGE_NAME} --version
   ${PACKAGE_NAME} init
-  ${PACKAGE_NAME} add <name> [base] [--branch <branch>] [--checkout <ref>] [--copy-links] [--force] [--no-setup] [--dry-run]
+  ${PACKAGE_NAME} add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>]
+                 [--copy-links] [--force] [--no-setup] [--dry-run]
   ${PACKAGE_NAME} apply [name[/<project>]] [--all] [--copy-links | --no-copy-links] [--force] [--dry-run]
   ${PACKAGE_NAME} setup [name[/<project>]]
   ${PACKAGE_NAME} list
   ${PACKAGE_NAME} path <name>[/<project>]
-  ${PACKAGE_NAME} remove <name> [--force]
+  ${PACKAGE_NAME} remove <name> [--target <path>] [--force]
   ${PACKAGE_NAME} shell-init
   ${PACKAGE_NAME} status
   ${PACKAGE_NAME} fetch
@@ -26,9 +27,12 @@ Flags:
   --force          add/apply: replace destinations that already exist and differ
                    remove: destructive override of file/history checks; no backup
   --no-setup       add only: skip the "setup" commands ("setup <name>" runs them later)
+  --target <path>  add: clone to <path> instead of ${WORKSPACES_DIR}/<name>
+                   remove: refuse unless the workspace is at <path>
 
 Workler does not use git worktree: it creates normal local clones under
-${WORKSPACES_DIR}/, applies copy/link rules from an optional ${CONFIG_FILE} file, and
+${WORKSPACES_DIR}/ (a project that already has ${LEGACY_WORKSPACES_DIR}/ keeps using it), applies
+copy/link rules from an optional ${CONFIG_FILE} file, and
 then runs its "setup" commands inside the new clone ("setup pnpm install";
 "setup --if-missing node_modules pnpm install" only while that path is absent).
 "apply" re-applies only the copy/link rules; "setup" re-runs only the commands.

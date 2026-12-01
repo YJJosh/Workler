@@ -13,7 +13,7 @@ test('rule paths cannot target the workspace root or bypass protected paths with
   const root = makeProject(t);
   const workspace = api.createWorkspace(root, { name: 'safe' });
 
-  for (const rule of ['link .\n', 'copy ././.git/config\n', 'copy ./.worktrees/other\n', 'copy C:\\outside\\secret\n']) {
+  for (const rule of ['link .\n', 'copy ././.git/config\n', 'copy ./.workspaces/other\n', 'copy C:\\outside\\secret\n']) {
     fs.writeFileSync(path.join(root, '.workler'), rule);
     const result = runCli(root, 'apply', 'safe', '--force');
     assert.strictEqual(result.status, 1, rule);
@@ -86,12 +86,12 @@ test('a valid in-root rule component beginning with two dots is not mistaken for
   assert.strictEqual(fs.readFileSync(path.join(workspace.path, '..local', 'settings.txt'), 'utf8'), 'inside\n');
 });
 
-test('the .worktrees containment directory cannot be a symlink or junction', (t) => {
+test('the .workspaces containment directory cannot be a symlink or junction', (t) => {
   const root = makeProject(t);
-  const outside = makeTempDir(t, 'workler-worktrees-outside-');
-  fs.rmSync(path.join(root, '.worktrees'), { recursive: true });
+  const outside = makeTempDir(t, 'workler-workspaces-outside-');
+  fs.rmSync(path.join(root, '.workspaces'), { recursive: true });
   try {
-    fs.symlinkSync(outside, path.join(root, '.worktrees'), process.platform === 'win32' ? 'junction' : 'dir');
+    fs.symlinkSync(outside, path.join(root, '.workspaces'), process.platform === 'win32' ? 'junction' : 'dir');
   } catch (error) {
     if (process.platform === 'win32' && error.code === 'EPERM') {
       t.skip('creating a junction is unavailable on this Windows host');
@@ -102,11 +102,11 @@ test('the .worktrees containment directory cannot be a symlink or junction', (t)
 
   assert.throws(
     () => api.createWorkspace(root, { name: 'must-not-escape' }),
-    (error) => error.code === 'SETUP_FAILED' && /symlinked \.worktrees directory/.test(error.message),
+    (error) => error.code === 'SETUP_FAILED' && /symlinked \.workspaces directory/.test(error.message),
   );
   assert.throws(
     () => api.listWorkspaces(root),
-    (error) => error.code === 'SETUP_FAILED' && /symlinked \.worktrees directory/.test(error.message),
+    (error) => error.code === 'SETUP_FAILED' && /symlinked \.workspaces directory/.test(error.message),
   );
   assert.deepStrictEqual(fs.readdirSync(outside), [], 'no lock or clone may be created outside the project');
 });
@@ -157,7 +157,7 @@ test('rules reject a symlinked source parent before cloning, even with --force',
     (error) => error.code === 'RULE_CONFLICT' && /source parent traverses a symlink/.test(error.message),
   );
   assert.strictEqual(
-    fs.existsSync(path.join(root, '.worktrees', 'must-not-clone')),
+    fs.existsSync(path.join(root, '.workspaces', 'must-not-clone')),
     false,
     'creation preflight must reject a known-bad source rule before clone',
   );
@@ -212,7 +212,7 @@ test('--force stages a copy before moving the conflicting destination', (t) => {
     fs.cpSync = originalCpSync;
   }
 
-  const target = path.join(root, '.worktrees', 'copy-fails');
+  const target = path.join(root, '.workspaces', 'copy-fails');
   assert.strictEqual(fs.readFileSync(path.join(target, 'data.txt'), 'utf8').replace(/\r\n/g, '\n'), 'committed\n');
   assert.deepStrictEqual(
     fs.readdirSync(target).filter((name) => name.startsWith('.workler-')),
@@ -268,12 +268,12 @@ test('remove does not count what the rules produce, ignored or not, but everythi
   assert.throws(() => api.removeWorkspace(root, 'feat'), (error) => error.code === 'WORKSPACE_DIRTY');
   fs.rmSync(path.join(workspace.path, 'out', 'notes.txt'));
 
-  // A nested workspace counts until it is removed; the empty .worktrees/ its lock leaves does not.
+  // A nested workspace counts until it is removed; the empty .workspaces/ its lock leaves does not.
   api.createWorkspace(workspace.path, { name: 'inner', setup: false });
   assert.strictEqual(clean(), false);
   assert.throws(() => api.removeWorkspace(root, 'feat'), (error) => error.code === 'WORKSPACE_DIRTY');
   api.removeWorkspace(workspace.path, 'inner');
-  assert.ok(fs.existsSync(path.join(workspace.path, '.worktrees')));
+  assert.ok(fs.existsSync(path.join(workspace.path, '.workspaces')));
 
   assert.strictEqual(clean(), true);
   const removed = runCli(root, 'remove', 'feat');
@@ -544,7 +544,7 @@ test('workspace names must be usable in the branch-sync ref namespace', (t) => {
     () => api.createWorkspace(root, { name: 'valid-name', branch: `feature/${'x'.repeat(256)}` }),
     (error) => error.code === 'INVALID_NAME' && /path component too long/.test(error.message),
   );
-  assert.deepStrictEqual(fs.readdirSync(path.join(root, '.worktrees')), []);
+  assert.deepStrictEqual(fs.readdirSync(path.join(root, '.workspaces')), []);
 });
 
 test('JavaScript API callers get structured validation errors for malformed options', (t) => {
@@ -558,7 +558,7 @@ test('JavaScript API callers get structured validation errors for malformed opti
     () => api.removeWorkspace(root, 'missing', { force: 'yes' }),
     (error) => error.code === 'INVALID_OPTIONS',
   );
-  assert.deepStrictEqual(fs.readdirSync(path.join(root, '.worktrees')), []);
+  assert.deepStrictEqual(fs.readdirSync(path.join(root, '.workspaces')), []);
 });
 
 test('fetch and sync return a failing exit status after reporting remote failures', (t) => {

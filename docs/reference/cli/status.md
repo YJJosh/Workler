@@ -10,7 +10,7 @@ workler status
 
 Prints one line per workspace — read-only, no git state is modified. Ahead/behind is measured against each branch's **upstream** (usually `origin/<branch>`), using whatever was last fetched — run [`workler fetch`](/reference/cli/fetch) first for fresh numbers.
 
-Unlike [`workler list`](/reference/cli/list), directories under `.worktrees/` that are not usable clones are shown and flagged as broken rather than hidden.
+Unlike [`workler list`](/reference/cli/list), directories under `.workspaces/` that are not usable clones are shown and flagged as broken rather than hidden.
 
 ## Output
 

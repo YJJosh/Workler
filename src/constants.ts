@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const CONFIG_FILE = '.workler';
-export const WORKSPACES_DIR = '.worktrees';
+/** Where a new project keeps its workspaces. */
+export const WORKSPACES_DIR = '.workspaces';
+/** The folder of projects made before Workler 0.5; a project that has it keeps using it. */
+export const LEGACY_WORKSPACES_DIR = '.worktrees';
+/** Folder names read everywhere, the default first. */
+export const WORKSPACES_DIR_NAMES: readonly string[] = [WORKSPACES_DIR, LEGACY_WORKSPACES_DIR];
 export const MAIN_WORKSPACE_NAME = 'main';
 export const PACKAGE_NAME = 'workler';
 
@@ -10,6 +15,9 @@ export const PACKAGE_NAME = 'workler';
 export const SETUP_OUTPUT_KEY = 'workler.setupOutput';
 /** The same record for a group workspace folder, which has no git config. */
 export const SETUP_RECORD_FILE = '.workler-setup.json';
+
+/** Git config section in a source repository: `workler-workspace.<name>.path` records a workspace made at a `target` path. */
+export const TARGET_WORKSPACE_SECTION = 'workler-workspace';
 
 /** Remote back to the checkout a workspace was cloned from; `origin` stays the real upstream. */
 export const ROOT_REMOTE = 'workler-root';

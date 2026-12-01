@@ -13,8 +13,8 @@ test('init/add/list/path/remove round-trip via the CLI', (t) => {
   const init = runCli(root, 'init');
   assert.strictEqual(init.status, 0);
   assert.match(init.stdout, /^exists {2}\.workler$/m);
-  assert.match(init.stdout, /^ready {3}\.worktrees$/m);
-  assert.match(init.stdout, /^ignored \.worktrees\/ in \.git[\\/]info[\\/]exclude$/m);
+  assert.match(init.stdout, /^ready {3}\.workspaces$/m);
+  assert.match(init.stdout, /^ignored \.workspaces\/ in \.git[\\/]info[\\/]exclude$/m);
 
   const add = runCli(root, 'add', 'feat');
   assert.strictEqual(add.status, 0);
@@ -31,11 +31,11 @@ test('init/add/list/path/remove round-trip via the CLI', (t) => {
   assert.strictEqual(wsPath.status, 0);
   assert.strictEqual(
     fs.realpathSync.native(wsPath.stdout.trim()),
-    fs.realpathSync.native(path.join(root, '.worktrees', 'feat')),
+    fs.realpathSync.native(path.join(root, '.workspaces', 'feat')),
   );
 
   // The copied .env is rule output and does not block removal; the user's own file does.
-  fs.writeFileSync(path.join(root, '.worktrees', 'feat', 'notes.txt'), 'wip\n');
+  fs.writeFileSync(path.join(root, '.workspaces', 'feat', 'notes.txt'), 'wip\n');
   const removeDirty = runCli(root, 'remove', 'feat');
   assert.strictEqual(removeDirty.status, 1);
   assert.match(removeDirty.stderr, /^workler: workspace has local changes:/m);
@@ -44,14 +44,14 @@ test('init/add/list/path/remove round-trip via the CLI', (t) => {
   const removeForced = runCli(root, 'remove', 'feat', '--force');
   assert.strictEqual(removeForced.status, 0);
   assert.match(removeForced.stdout, /^removed feat$/m);
-  assert.ok(!fs.existsSync(path.join(root, '.worktrees', 'feat')));
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'feat')));
 });
 
 test('remove names what blocks it: changed, untracked and ignored entries, a rename once', (t) => {
   const root = makeRepo(t, { workler: 'copy .env\n' });
   assert.strictEqual(runCli(root, 'init').status, 0);
   assert.strictEqual(runCli(root, 'add', 'feat').status, 0);
-  const ws = path.join(root, '.worktrees', 'feat');
+  const ws = path.join(root, '.workspaces', 'feat');
   const id = ['-c', 'user.email=test@example.invalid', '-c', 'user.name=workler tests'];
   fs.writeFileSync(path.join(ws, 'old.txt'), 'x\n');
   git(ws, 'add', 'old.txt');
@@ -91,7 +91,7 @@ test('remove names what blocks it: changed, untracked and ignored entries, a ren
 
 test('status.showUntrackedFiles=all does not turn the lock file into "uncommitted changes"', (t) => {
   const root = makeRepo(t, { includeWorkler: false });
-  // With `all`, Git lists `?? .worktrees/.workler.lock` instead of the collapsed `?? .worktrees/`.
+  // With `all`, Git lists `?? .workspaces/.workler.lock` instead of the collapsed `?? .workspaces/`.
   git(root, 'config', 'status.showUntrackedFiles', 'all');
 
   const add = runCli(root, 'add', 'plain');
@@ -112,9 +112,9 @@ test('add works directly in a plain Git repository without .workler or init', (t
   const add = runCli(subdir, 'add', 'plain');
   assert.strictEqual(add.status, 0, add.stderr);
   assert.match(add.stdout, /^no workspace rules$/m);
-  // Without init nothing excludes the .worktrees/ that add creates for its lock.
+  // Without init nothing excludes the .workspaces/ that add creates for its lock.
   assert.doesNotMatch(add.stdout, /^warning:/m);
-  assert.ok(fs.existsSync(path.join(root, '.worktrees', 'plain', '.git')));
+  assert.ok(fs.existsSync(path.join(root, '.workspaces', 'plain', '.git')));
   assert.ok(!fs.existsSync(path.join(root, '.workler')));
 
   const list = runCli(subdir, 'list');
@@ -125,7 +125,7 @@ test('add works directly in a plain Git repository without .workler or init', (t
   assert.match(status.stdout, /^plain\s+plain\s+/m);
   const remove = runCli(subdir, 'remove', 'plain', '--force');
   assert.strictEqual(remove.status, 0, remove.stderr);
-  assert.ok(!fs.existsSync(path.join(root, '.worktrees', 'plain')));
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'plain')));
 });
 
 test('add --dry-run plans without creating anything', (t) => {
@@ -137,7 +137,7 @@ test('add --dry-run plans without creating anything', (t) => {
   assert.match(dry.stdout, /^dry run: nothing will be created$/m);
   assert.match(dry.stdout, /^would create branch exp from HEAD$/m);
   assert.match(dry.stdout, /^would {2}copy \.env -> /m);
-  assert.ok(!fs.existsSync(path.join(root, '.worktrees', 'exp')));
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'exp')));
 });
 
 test('CLI errors keep their messages and exit code 1', (t) => {

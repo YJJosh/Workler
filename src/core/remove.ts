@@ -1,26 +1,30 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIG_FILE, MAIN_WORKSPACE_NAME, WORKSPACES_DIR } from '../constants';
+import { CONFIG_FILE, MAIN_WORKSPACE_NAME, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
-import { assertInside } from '../fs-utils';
+import { assertInside, pathsReferToSameLocation } from '../fs-utils';
 import { managedWorkspacePaths, pathBelow } from '../config';
 import { describeLocalData, displayPath, gitWorkTreeLocalData, LOCAL_DATA_SHOWN, type LocalDataEntry } from '../git';
 import { ancestorReason, foreignMemberReason, groupWorkspaceExtras, inspectMember, memberPath, sourceBrokenReason, workspaceProjects } from '../groups';
 import { assessHistory, describeHistory, historyAdvice, historyLabel } from '../history';
 import { withProjectLocks } from '../lock';
 import { recordedSetupOutputs } from '../setup';
-import { findWorkspace, validateWorkspaceName } from '../workspaces';
+import { forgetTargetWorkspace, listWorkspaces, targetWorkspaces, validateWorkspaceName } from '../workspaces';
 import { lockRootsOf, requireProject } from './project';
 
 export interface RemoveWorkspaceOptions {
   /** Remove even with local files or unpreserved or unknown history; saves nothing. */
   force?: boolean;
+  /** Absolute path the workspace must be at; WORKSPACE_NOT_FOUND when `name` is somewhere else. */
+  target?: string;
 }
 
 export interface RemoveWorkspaceResult {
   name: string;
   /** The path that was removed. */
   path: string;
+  /** True when a workspace made at a `target` path was already gone, and only its record was dropped. */
+  missing?: boolean;
 }
 
 export function removeWorkspace(
@@ -31,8 +35,16 @@ export function removeWorkspace(
   if (typeof name !== 'string') {
     throw new WorklerError('INVALID_NAME', 'workspace name must be a string');
   }
-  if (!options || typeof options !== 'object' || (options.force !== undefined && typeof options.force !== 'boolean')) {
-    throw new WorklerError('INVALID_OPTIONS', 'removeWorkspace options must be an object with an optional boolean force');
+  if (
+    !options ||
+    typeof options !== 'object' ||
+    (options.force !== undefined && typeof options.force !== 'boolean') ||
+    (options.target !== undefined && (typeof options.target !== 'string' || !path.isAbsolute(options.target)))
+  ) {
+    throw new WorklerError(
+      'INVALID_OPTIONS',
+      'removeWorkspace options must be an object with an optional boolean force and an optional absolute target path',
+    );
   }
   // Both checks come before validateWorkspaceName, whose errors are worded for
   // `add`. A name with "/" usually means a nested workspace or group member.
@@ -50,7 +62,32 @@ export function removeWorkspace(
   const info = requireProject(rootInput);
 
   return withProjectLocks(lockRootsOf(info), `remove ${name}`, () => {
-    const workspace = findWorkspace(info.root, name);
+    const recorded = targetWorkspaces(info.root).find((candidate) => candidate.name === name);
+    const workspace = listWorkspaces(info.root).find((candidate) => candidate.name === name);
+    const atTarget = (found: string) => options.target === undefined || pathsReferToSameLocation(options.target, found);
+    if (workspace === undefined && recorded !== undefined && atTarget(recorded.path)) {
+      if (recorded.state === 'missing') {
+        forgetTargetWorkspace(info.root, name);
+        return { name, path: recorded.path, missing: true };
+      }
+      // Never deleted, even with --force: the recorded path holds something Workler did not make.
+      throw new WorklerError(
+        'NOT_A_WORKSPACE',
+        `not the clone Workler made for ${name}: ${recorded.path}\n` +
+          'it was replaced, or another repository is there; move or delete that folder yourself, then run remove again',
+        { name, path: recorded.path },
+      );
+    }
+    if (workspace === undefined || !atTarget(workspace.path)) {
+      throw new WorklerError(
+        'WORKSPACE_NOT_FOUND',
+        options.target === undefined || workspace === undefined
+          ? `workspace not found: ${name}`
+          : `workspace ${name} is at ${workspace.path}, not ${options.target}`,
+        { name, ...(options.target === undefined ? {} : { target: options.target }) },
+      );
+    }
+    const targeted = recorded !== undefined && pathsReferToSameLocation(recorded.path, workspace.path);
     // Both lists: the workspace's own members, and any repository the group lists now that
     // sits in the workspace, such as one its setup cloned before it was declared.
     const own = info.isGroup ? workspaceProjects(workspace.path, info.projects) : [];
@@ -106,10 +143,21 @@ export function removeWorkspace(
       }
     }
 
-    assertInside(path.join(info.root, WORKSPACES_DIR), workspace.path, 'refusing to remove path outside .worktrees');
+    // A targeted clone was checked to be the recorded one; any other workspace sits in a workspaces folder.
+    if (!targeted && !WORKSPACES_DIR_NAMES.some((dir) => isInside(path.join(info.root, dir), workspace.path))) {
+      assertInside(path.join(info.root, WORKSPACES_DIR_NAMES[0]), workspace.path, 'refusing to remove path outside the workspaces folder');
+    }
     fs.rmSync(workspace.path, { recursive: true, force: true });
+    if (recorded !== undefined) {
+      forgetTargetWorkspace(info.root, name);
+    }
     return { name, path: workspace.path };
   });
+}
+
+function isInside(root: string, child: string): boolean {
+  const relative = path.relative(path.resolve(root), path.resolve(child));
+  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 interface GroupLocalData {

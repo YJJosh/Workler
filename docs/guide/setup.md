@@ -75,14 +75,14 @@ Their output streams straight to your terminal under a `setup` heading per comma
 
 ```text
 cloning /path/to/project
-     to /path/to/project/.worktrees/feature-a
+     to /path/to/project/.workspaces/feature-a
 create branch feature-a from HEAD
 linked node_modules
 copied .env.local
 skip   setup pnpm install (node_modules exists)
 setup  portler setup
 done   feature-a
-path   /path/to/project/.worktrees/feature-a
+path   /path/to/project/.workspaces/feature-a
 ```
 
 When `add`'s stdout is not a terminal — a script capturing the `path` line, say — the commands' stdout is routed to stderr, so Workler's own lines remain the only thing on stdout.
@@ -94,7 +94,7 @@ The first non-zero exit stops the run. The workspace is **kept**, not rolled bac
 ```text
 setup  pnpm install
  ERR_PNPM_NO_OFFLINE_META ...
-workler: setup command failed in /path/to/project/.worktrees/feature-a: pnpm install (exit code 1)
+workler: setup command failed in /path/to/project/.workspaces/feature-a: pnpm install (exit code 1)
 the workspace was kept; fix the problem and re-run `workler setup feature-a`
 ```
 

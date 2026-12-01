@@ -70,7 +70,8 @@ Paths are relative to the project root and must stay inside the project. Rejecte
 | Contains `..` | `paths with ".." are not allowed: "..."` |
 | `.` / the project root | `managing the project/workspace root is not allowed` |
 | `.git` (including `./.git` and case variants) | `managing .git is not allowed` |
-| `.worktrees` (including `./.worktrees`) | `managing .worktrees is not allowed` |
+| `.workspaces` (including `./.workspaces`) | `managing .workspaces is not allowed` |
+| `.worktrees` (the folder of older projects) | `managing .worktrees is not allowed` |
 | Empty path | `empty path` |
 
 Forward and backslashes both mean path separators, so a committed rule has the

@@ -34,8 +34,8 @@ export type { MemberSetupResult, SetupWorkspaceResult, WorkspaceSetupOptions, Wo
 export type { SetupCommandResult, SetupOptions, SetupOutcome, SetupTarget } from './setup';
 
 // The operations above never call this themselves.
-export { findWorklerRoot } from './workspaces';
-export type { GroupMembership } from './workspaces';
+export { findWorklerRoot, identifyWorkspace, workspacesDirName } from './workspaces';
+export type { GroupMembership, WorkspaceIdentity } from './workspaces';
 
 export { groupRefNamespace } from './groups';
 
@@ -44,4 +44,4 @@ export { projectLockPath } from './lock';
 export type { ApplyRulesOutcome, RuleApplyResult } from './rules';
 export type { SetupCommand } from './types';
 
-export { CONFIG_FILE, MAIN_WORKSPACE_NAME, WORKSPACES_DIR } from './constants';
+export { CONFIG_FILE, LEGACY_WORKSPACES_DIR, MAIN_WORKSPACE_NAME, WORKSPACES_DIR } from './constants';

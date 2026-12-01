@@ -24,7 +24,7 @@ old-thing  (detached 1a2b3c4)     no upstream         clean                     
 broken     -                      -                   broken: missing .git (not a clone)    unknown: workspace repository is missing or broken
 ```
 
-Directories under `.worktrees/` that are not usable clones are flagged as `broken` rather than hidden. Untracked files (such as the ones created by copy rules) never count as dirty.
+Directories under `.workspaces/` that are not usable clones are flagged as `broken` rather than hidden. Untracked files (such as the ones created by copy rules) never count as dirty.
 
 ## `workler fetch` — update everyone's view of the remote
 

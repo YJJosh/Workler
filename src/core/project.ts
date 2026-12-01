@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { canWriteConfigPath, pathsOverlap, quoteConfigPath, readConfig } from '../config';
-import { CONFIG_FILE, MAIN_WORKSPACE_NAME, WORKSPACES_DIR } from '../constants';
+import { CONFIG_FILE, MAIN_WORKSPACE_NAME, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
 import { addLineIfMissing, canonicalPath, pathsReferToSameLocation } from '../fs-utils';
 import { ensureGitRepo, git, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitTopLevel } from '../git';
 import { memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
-import { groupWorkspaceParent, resolveParent } from '../workspaces';
+import { groupWorkspaceParent, resolveParent, workspacesDirName } from '../workspaces';
 import type { GroupMembership } from '../workspaces';
 
 // The toplevel itself, not merely inside a repository: `git clone --local
@@ -74,7 +74,7 @@ export function inspectProject(rootInput: string): ProjectInfo {
         gitMaybe(root, ['config', '--local', '--get', 'workler.root']),
     );
   const configFileExists = fs.existsSync(path.join(root, CONFIG_FILE));
-  const workspacesDirExists = fs.existsSync(path.join(root, WORKSPACES_DIR));
+  const workspacesDirExists = WORKSPACES_DIR_NAMES.some((name) => fs.existsSync(path.join(root, name)));
 
   let projects: string[] = [];
   let configError: string | undefined;
@@ -183,9 +183,9 @@ export interface InitResult {
   configCreated: boolean;
   workspacesPath: string;
   gitRepo: boolean;
-  /** Where the ".worktrees/" ignore line went: .git/info/exclude for a git project. */
+  /** Where the workspaces folder's ignore line went: .git/info/exclude for a git project. */
   excludePath?: string;
-  /** Where the ".worktrees/" ignore line went for a non-Git folder. */
+  /** Where the workspaces folder's ignore line went for a non-Git folder. */
   gitignorePath?: string;
   /** The `project <path>` entries the config declares after init. */
   projects: string[];
@@ -228,7 +228,7 @@ export function lockRootsOf(info: Pick<ProjectInfo, 'root' | 'gitRepo' | 'parent
 
 /**
  * Adds each usable source's locks, for group commands that read or write the sources. Broken sources
- * stay unlocked: locking would create .worktrees/ at a path Workler must not touch.
+ * stay unlocked: locking would create a workspaces folder at a path Workler must not touch.
  */
 export function lockRootsWithSourcesOf(info: ProjectInfo): string[] {
   const roots = lockRootsOf(info);
@@ -262,7 +262,8 @@ export function initProject(rootInput: string): InitResult {
 
   return withProjectLocks(lockRootsOf(inspectProject(root)), 'init', () => {
     const configPath = path.join(root, CONFIG_FILE);
-    const workspacesPath = path.join(root, WORKSPACES_DIR);
+    const workspacesDir = workspacesDirName(root);
+    const workspacesPath = path.join(root, workspacesDir);
     const gitRepo = isGitProjectRoot(root);
     const found = gitRepo ? [] : discoverProjects(root);
     const unwritableProjects = found.filter((project) => !canWriteConfigPath(project));
@@ -299,7 +300,7 @@ export function initProject(rootInput: string): InitResult {
 
     if (!configExists) {
       if (discoveredProjects.length > 0) {
-        fs.writeFileSync(configPath, groupConfigTemplate(discoveredProjects));
+        fs.writeFileSync(configPath, groupConfigTemplate(discoveredProjects, workspacesDir));
         projects = discoveredProjects;
       } else {
         fs.writeFileSync(configPath, PROJECT_CONFIG_TEMPLATE);
@@ -315,10 +316,10 @@ export function initProject(rootInput: string): InitResult {
       git(root, ['config', '--local', 'workler.root', canonicalPath(root)]);
       git(root, ['config', '--local', 'workler.name', MAIN_WORKSPACE_NAME]);
       excludePath = gitInfoExcludePath(root);
-      addLineIfMissing(excludePath, `${WORKSPACES_DIR}/`);
+      addLineIfMissing(excludePath, `${workspacesDir}/`);
     } else {
       gitignorePath = path.join(root, '.gitignore');
-      addLineIfMissing(gitignorePath, `${WORKSPACES_DIR}/`);
+      addLineIfMissing(gitignorePath, `${workspacesDir}/`);
     }
 
     return {
@@ -354,13 +355,13 @@ const PROJECT_CONFIG_TEMPLATE = [
   '',
 ].join('\n');
 
-function groupConfigTemplate(projects: string[]): string {
+function groupConfigTemplate(projects: string[], workspacesDir: string): string {
   return [
     '# Workler project group',
     '#',
     '# This folder is not a Git repository; the repositories below it are',
     '# listed here. `workler add <name>` clones every one of them into',
-    `# ${WORKSPACES_DIR}/<name>/ in the same layout. Each repository keeps its own`,
+    `# ${workspacesDir}/<name>/ in the same layout. Each repository keeps its own`,
     `# ${CONFIG_FILE} for its copy/link rules.`,
     '#',
     '# Syntax:',

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIG_FILE, SETUP_RECORD_FILE, WORKSPACES_DIR } from './constants';
+import { CONFIG_FILE, SETUP_RECORD_FILE, WORKSPACES_DIR_NAMES } from './constants';
 import { WorklerError } from './errors';
 import { findSymlinkAncestor, isCorrectSymlink, pathsHaveSameContent } from './fs-utils';
 import type { ProjectEntry, SetupCommand, WorklerConfig, WorklerRule } from './types';
@@ -402,8 +402,9 @@ function validateRulePath(targetPath: string, lineNumber: number, column: number
   if (first === '.git') {
     parseError(lineNumber, column, rawLine, 'managing .git is not allowed', 'a path outside .git');
   }
-  if (first === WORKSPACES_DIR.toLowerCase()) {
-    parseError(lineNumber, column, rawLine, `managing ${WORKSPACES_DIR} is not allowed`, `a path outside ${WORKSPACES_DIR}`);
+  const workspacesDir = WORKSPACES_DIR_NAMES.find((name) => name === first);
+  if (workspacesDir !== undefined) {
+    parseError(lineNumber, column, rawLine, `managing ${workspacesDir} is not allowed`, `a path outside ${workspacesDir}`);
   }
 
   // One spelling, so `a\\b` means the same nested path on POSIX and Windows.

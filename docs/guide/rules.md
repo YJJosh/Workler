@@ -56,7 +56,7 @@ Paths must stay inside the project. The parser rejects, with the line, column, a
 - paths containing `..`
 - `.` (the whole project/workspace root)
 - `.git` (including leading `./` and case variants)
-- `.worktrees`
+- `.workspaces`
 - duplicate or parent/child-overlapping rule paths
 
 Backslashes and forward slashes are both treated as separators so committed

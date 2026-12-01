@@ -1,6 +1,6 @@
 # Workler
 
-Workler creates full, isolated Git clones under `.worktrees/`. Each workspace has its own repository state, with optional copy and link rules for sharing local dependencies or copying untracked configuration, and setup commands that run once the files are in place.
+Workler creates full, isolated Git clones under `.workspaces/`. Each workspace has its own repository state, with optional copy and link rules for sharing local dependencies or copying untracked configuration, and setup commands that run once the files are in place.
 
 [Documentation](https://yjjosh.github.io/Workler/) · [Getting started](https://yjjosh.github.io/Workler/guide/getting-started) · [CLI reference](https://yjjosh.github.io/Workler/reference/cli/) · [API reference](https://yjjosh.github.io/Workler/reference/api)
 
@@ -22,7 +22,7 @@ workler add feature-a
 cd "$(workler path feature-a)"
 ```
 
-This creates `.worktrees/feature-a` as an independent clone and checks out a new `feature-a` branch.
+This creates `.workspaces/feature-a` as an independent clone and checks out a new `feature-a` branch. (A project that already has a `.worktrees/` folder from Workler 0.4 or older keeps using it.)
 
 If a workspace needs local files or a setup step, add an optional `.workler` file before creating it:
 
