@@ -351,7 +351,7 @@ export function listWorkspaces(root: string): Workspace[] {
       }
       // A recorded target, or a repository put where a folder above one was, is never a default workspace.
       const canonical = canonicalPath(workspacePath);
-      if (recorded.some((target) => target.path === canonical || target.path.startsWith(canonical + path.sep))) {
+      if (recorded.some((target) => isAtOrBelow(target.path, canonical))) {
         continue;
       }
 
@@ -367,8 +367,11 @@ export function listWorkspaces(root: string): Workspace[] {
 
 /** A workspace `add` made at a `target` path, as its source records it. */
 export interface TargetWorkspace extends Workspace {
-  /** `clone`: the recorded clone is there. `missing`: nothing is there. `foreign`: something else is there. */
-  state: 'clone' | 'missing' | 'foreign';
+  /**
+   * `clone`: the recorded clone is there. `missing`: nothing is there. `foreign`: something else is there.
+   * `elsewhere`: the clone of another checkout sharing this Git config (a linked `git worktree`); its name is taken.
+   */
+  state: 'clone' | 'missing' | 'foreign' | 'elsewhere';
 }
 
 // git config --null prints "<key>\n<value>\0"; the subsection (the name) may hold dots and spaces.
@@ -393,16 +396,12 @@ export function targetWorkspaces(root: string): TargetWorkspace[] {
     if (!name || !path.isAbsolute(targetPath) || result.some((known) => known.name === name)) {
       continue;
     }
-    const state = targetState(root, name, targetPath);
-    if (state !== 'elsewhere') {
-      result.push({ name, path: targetPath, state });
-    }
+    result.push({ name, path: targetPath, state: targetState(root, name, targetPath) });
   }
   return result;
 }
 
-// 'elsewhere': the recorded clone of another checkout that shares this config (a linked `git worktree`).
-function targetState(root: string, name: string, targetPath: string): TargetWorkspace['state'] | 'elsewhere' {
+function targetState(root: string, name: string, targetPath: string): TargetWorkspace['state'] {
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(targetPath);
@@ -429,6 +428,11 @@ function isAtRecordedPath(recorded: string, dir: string): boolean {
 /** True when `candidate`, which may no longer exist, names the canonical `recorded` path. */
 export function namesRecordedPath(candidate: string, recorded: string): boolean {
   return sameSpelling(canonicalPathOfMaybeMissing(candidate).path, recorded);
+}
+
+/** `child` is `parent` or below it; both canonical. */
+export function isAtOrBelow(child: string, parent: string): boolean {
+  return sameSpelling(child, parent) || sameSpelling(child.slice(0, parent.length + 1), parent + path.sep);
 }
 
 function sameSpelling(left: string, right: string): boolean {

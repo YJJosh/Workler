@@ -62,7 +62,7 @@ export function removeWorkspace(
   const info = requireProject(rootInput);
 
   return withProjectLocks(lockRootsOf(info), `remove ${name}`, () => {
-    const recorded = targetWorkspaces(info.root).find((candidate) => candidate.name === name);
+    const recorded = targetWorkspaces(info.root).find((candidate) => candidate.name === name && candidate.state !== 'elsewhere');
     const atTarget = (found: string) => options.target === undefined || namesRecordedPath(options.target, canonicalPath(found));
     const named = listWorkspaces(info.root).filter((candidate) => candidate.name === name);
     const workspace = named.find((candidate) => atTarget(candidate.path)) ?? named[0];

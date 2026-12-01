@@ -435,3 +435,46 @@ test('a repository that replaced the folder above a target is not listed or remo
   assert.strictEqual(api.removeWorkspace(root, 'task', { force: true }).missing, true);
   assert.ok(fs.existsSync(path.join(task, 'precious.txt')));
 });
+
+test('a default workspace is not hidden by a record whose folder was deleted inside it', (t) => {
+  const root = makeProject(t);
+  api.createWorkspace(root, { name: 'api-task1', target: path.join(root, '.workspaces', 'task1', 'api'), setup: false });
+  fs.rmSync(path.join(root, '.workspaces', 'task1'), { recursive: true, force: true });
+  const created = api.createWorkspace(root, { name: 'task1', setup: false });
+  assert.deepStrictEqual(api.listWorkspaces(root).map((info) => [info.name, info.path]), [
+    ['main', root],
+    ['task1', created.path],
+  ]);
+});
+
+test('a linked worktree cannot take a name another checkout recorded in the shared config', (t) => {
+  const root = makeProject(t);
+  const linked = path.join(fs.realpathSync.native(makeTempDir(t)), 'linked');
+  git(root, 'worktree', 'add', '-q', '-b', 'side', linked);
+  api.createWorkspace(root, { name: 'foo', target: path.join(root, '.workspaces', 'task', 'foo'), setup: false });
+  assert.throws(
+    () => api.createWorkspace(linked, { name: 'foo', target: path.join(linked, '.workspaces', 'task', 'foo'), setup: false }),
+    (error) => error.code === 'WORKSPACE_EXISTS',
+  );
+  assert.deepStrictEqual(api.listWorkspaces(linked).map((info) => info.name), ['main']);
+  assert.deepStrictEqual(api.listWorkspaces(root).map((info) => info.name), ['main', 'foo']);
+});
+
+test('a target in the workspaces folder of a plain .workler folder is refused', (t) => {
+  const root = makeProject(t);
+  const plain = fs.realpathSync.native(makeTempDir(t));
+  fs.writeFileSync(path.join(plain, '.workler'), '');
+  assert.throws(
+    () => api.createWorkspace(root, { name: 'x', target: path.join(plain, '.workspaces', 'task', 'x'), setup: false }),
+    (error) => error.code === 'INVALID_OPTIONS',
+  );
+});
+
+test('a stale lock in the unused workspaces folder is cleared', (t) => {
+  const root = makeProject(t);
+  fs.mkdirSync(path.join(root, '.worktrees'));
+  const stale = path.join(root, '.workspaces', '.workler.lock');
+  fs.writeFileSync(stale, JSON.stringify({ pid: require('./helpers').deadPid(), hostname: require('node:os').hostname(), operation: 'old', createdAt: 'then' }));
+  api.createWorkspace(root, { name: 'feat', setup: false });
+  assert.ok(!fs.existsSync(stale));
+});

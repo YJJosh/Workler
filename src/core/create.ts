@@ -4,8 +4,8 @@ import { readConfig, readRules, readSetupCommands } from '../config';
 import { CONFIG_FILE, PACKAGE_NAME, ROOT_REMOTE, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
 import { addLineIfMissing, assertInside, canonicalPath } from '../fs-utils';
-import { findGitTopLevel, git, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, localBranchExists } from '../git';
-import { forProject, hasGroupConfig, memberPath, sourceBrokenReason } from '../groups';
+import { findGitTopLevel, git, isGitTopLevel, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, localBranchExists } from '../git';
+import { forProject, memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
 import { validateBranchName, validateNewWorkspaceName, validateStartRef, validateWorkspaceRefName } from '../names';
 import { applyRules } from '../rules';
@@ -16,6 +16,7 @@ import {
   canonicalPathOfMaybeMissing,
   entryExists,
   forgetTargetWorkspace,
+  isAtOrBelow,
   isWorkspacesDirName,
   groupWorkspaceParent,
   listWorkspaces,
@@ -310,8 +311,8 @@ function resolveTarget(root: string, name: string, target: string): ResolvedTarg
   }
   // A project group would adopt a clone in its workspaces folder as a member of its own workspace.
   for (let dir = path.dirname(resolved); path.dirname(dir) !== dir; dir = path.dirname(dir)) {
-    if (isWorkspacesDirName(path.basename(dir)) && isGroupRoot(path.dirname(dir))) {
-      throw refuse(`is inside the workspaces folder of the project group ${path.dirname(dir)}`);
+    if (isWorkspacesDirName(path.basename(dir)) && isPlainWorklerRoot(path.dirname(dir))) {
+      throw refuse(`is inside the workspaces folder of the project group or .workler folder ${path.dirname(dir)}`);
     }
   }
   const top = findGitTopLevel(canonicalPath(anchor));
@@ -333,12 +334,9 @@ function resolveTarget(root: string, name: string, target: string): ResolvedTarg
   return { path: resolved, enclosing, workspacesDir: parts[0] };
 }
 
-function isGroupRoot(dir: string): boolean {
-  try {
-    return hasGroupConfig(dir);
-  } catch {
-    return false;
-  }
+// A plain folder with a .workler lists every repository in its workspaces folder as its own.
+function isPlainWorklerRoot(dir: string): boolean {
+  return fs.existsSync(path.join(dir, CONFIG_FILE)) && !isGitTopLevel(dir);
 }
 
 function warnIfLinkedSource(root: string, warnings: string[], label: string): void {
@@ -464,8 +462,11 @@ function createSingleLocked(
     // A workspace hosting nested workspaces never ran `init`.
     addLineIfMissing(gitInfoExcludePath(root), `${workspacesDirName(root)}/`);
   }
-  if (targetWorkspaces(root).some((workspace) => workspace.name === options.name && workspace.state === 'missing')) {
-    forgetTargetWorkspace(root, options.name);
+  // A record whose folder is gone, with this name or below the new default folder, would hide the new workspace.
+  for (const record of targetWorkspaces(root)) {
+    if (record.state === 'missing' && (record.name === options.name || (placed === undefined && isAtOrBelow(record.path, canonicalPath(plan.target))))) {
+      forgetTargetWorkspace(root, record.name);
+    }
   }
 
   fs.mkdirSync(path.dirname(plan.target), { recursive: true });

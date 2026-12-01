@@ -4,7 +4,7 @@ import { MAIN_WORKSPACE_NAME } from './constants';
 import { canonicalPath } from './fs-utils';
 import { git, gitMaybe } from './git';
 import { groupProjects, isGroupWorkspaceDirectory, memberBrokenReason, memberPath, sourceBrokenReason, workspaceProjects } from './groups';
-import { existingWorkspacesDirs, listWorkspaces, targetWorkspaces } from './workspaces';
+import { existingWorkspacesDirs, isAtOrBelow, listWorkspaces, targetWorkspaces } from './workspaces';
 import type { Workspace } from './types';
 
 export interface SyncTarget extends Workspace {
@@ -43,8 +43,8 @@ export function listSyncTargets(root: string): SyncTarget[] {
 function listRepositorySyncTargets(root: string): SyncTarget[] {
   const targets: SyncTarget[] = listWorkspaces(root).map((workspace) => ({ ...workspace }));
   const known = new Set(targets.map((target) => target.path));
-  const recorded = targetWorkspaces(root);
-  const holdsRecordedTarget = (dir: string) => recorded.some((target) => target.path.startsWith(canonicalPath(dir) + path.sep));
+  const recorded = targetWorkspaces(root).filter((target) => target.state !== 'elsewhere');
+  const holdsRecordedTarget = (dir: string) => recorded.some((target) => isAtOrBelow(target.path, canonicalPath(dir)));
 
   for (const workspacesPath of existingWorkspacesDirs(root)) {
     for (const entry of fs.readdirSync(workspacesPath, { withFileTypes: true })) {
