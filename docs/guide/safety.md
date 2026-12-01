@@ -1,6 +1,6 @@
 # Safety, `--force`, and `--dry-run`
 
-Workler's file-rule commands are conservative by default: nothing that exists is overwritten by `add`/`apply`, and both commands support a dry-run plan. The `.workspaces` containment directory itself must be a real directory, never a symlink or junction, so clone creation and removal cannot escape the project.
+Workler's file-rule commands are conservative by default: nothing that exists is overwritten by `add`/`apply`, and both commands support a dry-run plan. The `.workspaces` (or `.worktrees`) containment directory itself must be a real directory, never a symlink or junction, so creating and removing default workspaces cannot escape the project. A workspace [added with `--target`](/reference/cli/add#clones-at-a-path-you-choose) lives where you put it; `remove` deletes it only while it is still the recorded clone at its recorded path.
 
 ## Nothing is overwritten by default
 

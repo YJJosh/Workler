@@ -25,7 +25,7 @@ workler shell-init                                   # eval output to get `wcd <
 - `add <name> [base]`: new branch `<name>` from `HEAD` or `<base>` (`origin/x` sets upstream)
 - `add <name> --branch <b>`: workspace on `<b>` (created from `HEAD` if missing; add `[base]` for a new branch from it)
 - `add <name> --checkout <ref>`: no new branch (existing branch, or tag/commit on detached `HEAD`)
-- `--target <path>`: clone there instead (inside a repo: `.workspaces/<folder>/<clone>`); still addressed by `<name>`
+- `--target <path>`: clone there instead (inside a repo: two folders below its workspaces folder, `.workspaces/<folder>/<clone>` or `.worktrees/...` where that exists); still addressed by `<name>`
 
 Multi-workspace commands (main project + every workspace):
 - `status`: branch, ahead/behind, tracked clean/dirty, and offline `HISTORY` preservation proof

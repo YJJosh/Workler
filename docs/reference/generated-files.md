@@ -8,7 +8,7 @@ What Workler creates and configures, and where.
 | --- | --- | --- |
 | `.workler` | `workler init` or you | Optional [copy/link rules and setup commands](/reference/configuration). Commit it when used. |
 | `.workspaces/` | `workler init` / `workler add`; in a group's source repositories also `add`, `apply`, `fetch`, `sync`, and `branch-sync` run at the group root, whose lock lives there | One subdirectory per workspace, and the project lock `.workler.lock`. Never commit it. A project that already has `.worktrees/` (Workler 0.4 or older) keeps using that folder for both instead; workspaces in either folder are read. |
-| `.git/info/exclude` | `workler init` / `workler add` | Gets a `.workspaces/` line so workspaces stay invisible to git without touching your committed `.gitignore`. (Outside a git repo, `init` falls back to `.gitignore`.) |
+| `.git/info/exclude` | `workler init` / `workler add` | Gets a line for the workspaces folder (`.workspaces/`, or `.worktrees/` where that is the folder) so workspaces stay invisible to git without touching your committed `.gitignore`. (Outside a git repo, `init` falls back to `.gitignore`.) |
 | `refs/workler/<workspace>/<branch>` | `workler branch-sync` | Read-only mirrors of each workspace's local branches. Inspect with `git for-each-ref refs/workler/`; pruned automatically when a workspace is removed. |
 | `refs/workler-group/<group>/<workspace>/<branch>` | `workler branch-sync` run at a [group root](/guide/project-groups) | Read-only mirrors of the branches of this repository's clone inside a group workspace. `<group>` is the group folder's name plus a short hash of its path. A separate namespace per group, so a group workspace and one of the repository's own workspaces may share a name, and a repository that belongs to two groups keeps their mirrors apart. |
 
@@ -70,4 +70,4 @@ These keys are also how Workler recognizes a member clone. A repository at a mem
 ## What to commit, what to ignore
 
 - **If you use `.workler`, commit it.** It documents what a working checkout needs, and nested workspaces read the committed copy.
-- **Nothing else needs ignoring by hand.** `.workspaces/` is excluded via `.git/info/exclude`, which is local to your machine — teammates who don't use Workler see no trace of it.
+- **Nothing else needs ignoring by hand.** The workspaces folder is excluded via `.git/info/exclude`, which is local to your machine — teammates who don't use Workler see no trace of it.

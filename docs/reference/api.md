@@ -68,8 +68,10 @@ The API and the CLI share the same core: `workler add` and
 ### `initProject(root): InitResult`
 
 Same as the optional `workler init` helper: creates `.workler` (if missing),
-`.workspaces/`, marks the repository with `workler.*` Git config, and adds
-`.workspaces/` to `.git/info/exclude` (or `.gitignore` for non-Git roots).
+the workspaces folder (`.workspaces/`, or the existing `.worktrees/` of an
+older project; `workspacesPath` in the result), marks the repository with
+`workler.*` Git config, and adds that folder to `.git/info/exclude` (or
+`.gitignore` for non-Git roots).
 Ordinary Git repositories do not need initialization. Idempotent;
 the result reports whether the config file was created. In a non-Git folder
 it declares the repositories `discoverProjects` finds: the result lists them

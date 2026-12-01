@@ -16,7 +16,7 @@ workler add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path
 
 The workspace/branch names and every rule and setup line are validated **before** the clone, so invalid names, malformed rules, and existing source symlink-ancestor traversal fail immediately without leaving a half-built clone behind.
 
-If configuring the clone fails (a rule conflict, say), the clone is left at `.workspaces/<name>` for inspection — remove it with `workler remove <name> --force`.
+If configuring the clone fails (a rule conflict, say), the clone is left where it was made (`.workspaces/<name>`, `.worktrees/<name>`, or the `--target` path) for inspection — remove it with `workler remove <name> --force`.
 
 If a setup command fails, the workspace is complete and is **kept**. `add` prints the command and its exit code, exits non-zero, and the remaining commands do not run; fix the cause and re-run them with [`workler setup <name>`](/reference/cli/setup).
 
