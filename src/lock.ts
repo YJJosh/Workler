@@ -80,11 +80,15 @@ export function acquireProjectLock(root: string, operation: string): ProjectLock
       continue;
     }
     const holder = readLockHolder(other);
-    if (isStale(other, holder)) {
-      fs.rmSync(other, { force: true });
-    } else {
+    if (!isStale(other, holder)) {
       lock.release();
       throw new LockError(other, holder);
+    }
+    try {
+      fs.rmSync(other, { force: true });
+    } catch (error) {
+      lock.release();
+      throw error;
     }
   }
   return lock;

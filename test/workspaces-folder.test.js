@@ -478,3 +478,27 @@ test('a stale lock in the unused workspaces folder is cleared', (t) => {
   api.createWorkspace(root, { name: 'feat', setup: false });
   assert.ok(!fs.existsSync(stale));
 });
+
+test('a default workspace hosting a nested target of the same source stays listed and removable', (t) => {
+  const root = makeProject(t);
+  const outer = api.createWorkspace(root, { name: 'outer', setup: false });
+  const target = path.join(outer.path, '.workspaces', 'task', 'clone');
+  api.createWorkspace(root, { name: 'task', target, setup: false });
+  assert.deepStrictEqual(api.listWorkspaces(root).map((info) => info.name), ['main', 'outer', 'task']);
+  assert.strictEqual(api.resolveWorkspacePath(root, 'outer'), outer.path);
+});
+
+test('removing one workspace never forgets the record of a different path with the same name', (t) => {
+  const root = makeProject(t);
+  const target = path.join(root, '.workspaces', 'task', 'clone');
+  api.createWorkspace(root, { name: 'task', target, setup: false });
+  fs.rmSync(target, { recursive: true, force: true });
+  fs.mkdirSync(path.join(root, '.worktrees'));
+  // A same-name default workspace, made by hand as an older Workler would have.
+  const old = path.join(root, '.worktrees', 'task');
+  git(path.dirname(old), 'clone', '-q', root, old);
+  assert.throws(() => api.removeWorkspace(root, 'task', { target: path.join(root, 'nowhere') }), (error) => error.code === 'WORKSPACE_NOT_FOUND');
+  assert.deepStrictEqual(api.removeWorkspace(root, 'task', { target }), { name: 'task', path: target, missing: true });
+  api.removeWorkspace(root, 'task', { target: old, force: true });
+  assert.ok(!fs.existsSync(old));
+});

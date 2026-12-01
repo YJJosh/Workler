@@ -65,8 +65,9 @@ export function removeWorkspace(
     const recorded = targetWorkspaces(info.root).find((candidate) => candidate.name === name && candidate.state !== 'elsewhere');
     const atTarget = (found: string) => options.target === undefined || namesRecordedPath(options.target, canonicalPath(found));
     const named = listWorkspaces(info.root).filter((candidate) => candidate.name === name);
-    const workspace = named.find((candidate) => atTarget(candidate.path)) ?? named[0];
-    if (workspace === undefined && recorded !== undefined && atTarget(recorded.path)) {
+    const workspace = named.find((candidate) => atTarget(candidate.path)) ?? (options.target === undefined ? named[0] : undefined);
+    const recordAsked = recorded !== undefined && recorded.state !== 'clone' && (options.target === undefined ? workspace === undefined : atTarget(recorded.path));
+    if (recorded !== undefined && recordAsked) {
       if (recorded.state === 'missing') {
         forgetTargetWorkspace(info.root, name);
         return { name, path: recorded.path, missing: true };
@@ -79,12 +80,12 @@ export function removeWorkspace(
         { name, path: recorded.path },
       );
     }
-    if (workspace === undefined || !atTarget(workspace.path)) {
+    if (workspace === undefined) {
       throw new WorklerError(
         'WORKSPACE_NOT_FOUND',
-        options.target === undefined || workspace === undefined
+        options.target === undefined || named.length === 0
           ? `workspace not found: ${name}`
-          : `workspace ${name} is at ${workspace.path}, not ${options.target}`,
+          : `workspace ${name} is at ${named[0].path}, not ${options.target}`,
         { name, ...(options.target === undefined ? {} : { target: options.target }) },
       );
     }
@@ -149,7 +150,8 @@ export function removeWorkspace(
       throw new Error(`refusing to remove path outside the workspaces folder: ${workspace.path}`);
     }
     fs.rmSync(workspace.path, { recursive: true, force: true });
-    if (recorded !== undefined) {
+    // Only the record of the path just removed; one for another path keeps protecting it.
+    if (targeted) {
       forgetTargetWorkspace(info.root, name);
     }
     return { name, path: workspace.path };

@@ -349,9 +349,10 @@ export function listWorkspaces(root: string): Workspace[] {
       if (!hasIndependentGitDirectory(workspacePath)) {
         continue;
       }
-      // A recorded target, or a repository put where a folder above one was, is never a default workspace.
+      // A recorded target, or a repository put where a folder above one was, is never a default workspace,
+      // unless it is this source's own clone made there, which may host a nested target.
       const canonical = canonicalPath(workspacePath);
-      if (recorded.some((target) => isAtOrBelow(target.path, canonical))) {
+      if (recorded.some((target) => isAtOrBelow(target.path, canonical)) && !isOwnDefaultClone(root, workspacePath)) {
         continue;
       }
 
@@ -363,6 +364,14 @@ export function listWorkspaces(root: string): Workspace[] {
     left.name < right.name ? -1 : left.name > right.name ? 1 : left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
   );
   return [...result, ...found];
+}
+
+function isOwnDefaultClone(root: string, workspacePath: string): boolean {
+  const identity = recordedIdentity(workspacePath);
+  return identity !== undefined &&
+    identity.target === undefined &&
+    identity.name === path.basename(workspacePath) &&
+    pathsReferToSameLocation(identity.root, root);
 }
 
 /** A workspace `add` made at a `target` path, as its source records it. */
