@@ -2,14 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CONFIG_FILE, MAIN_WORKSPACE_NAME, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
-import { assertInside, pathsReferToSameLocation } from '../fs-utils';
+import { canonicalPath, pathsReferToSameLocation } from '../fs-utils';
 import { managedWorkspacePaths, pathBelow } from '../config';
 import { describeLocalData, displayPath, gitWorkTreeLocalData, LOCAL_DATA_SHOWN, type LocalDataEntry } from '../git';
 import { ancestorReason, foreignMemberReason, groupWorkspaceExtras, inspectMember, memberPath, sourceBrokenReason, workspaceProjects } from '../groups';
 import { assessHistory, describeHistory, historyAdvice, historyLabel } from '../history';
 import { withProjectLocks } from '../lock';
 import { recordedSetupOutputs } from '../setup';
-import { forgetTargetWorkspace, listWorkspaces, targetWorkspaces, validateWorkspaceName } from '../workspaces';
+import { forgetTargetWorkspace, listWorkspaces, namesRecordedPath, targetWorkspaces, validateWorkspaceName } from '../workspaces';
 import { lockRootsOf, requireProject } from './project';
 
 export interface RemoveWorkspaceOptions {
@@ -63,8 +63,9 @@ export function removeWorkspace(
 
   return withProjectLocks(lockRootsOf(info), `remove ${name}`, () => {
     const recorded = targetWorkspaces(info.root).find((candidate) => candidate.name === name);
-    const workspace = listWorkspaces(info.root).find((candidate) => candidate.name === name);
-    const atTarget = (found: string) => options.target === undefined || pathsReferToSameLocation(options.target, found);
+    const atTarget = (found: string) => options.target === undefined || namesRecordedPath(options.target, canonicalPath(found));
+    const named = listWorkspaces(info.root).filter((candidate) => candidate.name === name);
+    const workspace = named.find((candidate) => atTarget(candidate.path)) ?? named[0];
     if (workspace === undefined && recorded !== undefined && atTarget(recorded.path)) {
       if (recorded.state === 'missing') {
         forgetTargetWorkspace(info.root, name);
@@ -145,7 +146,7 @@ export function removeWorkspace(
 
     // A targeted clone was checked to be the recorded one; any other workspace sits in a workspaces folder.
     if (!targeted && !WORKSPACES_DIR_NAMES.some((dir) => isInside(path.join(info.root, dir), workspace.path))) {
-      assertInside(path.join(info.root, WORKSPACES_DIR_NAMES[0]), workspace.path, 'refusing to remove path outside the workspaces folder');
+      throw new Error(`refusing to remove path outside the workspaces folder: ${workspace.path}`);
     }
     fs.rmSync(workspace.path, { recursive: true, force: true });
     if (recorded !== undefined) {

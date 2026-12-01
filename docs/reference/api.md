@@ -139,8 +139,9 @@ parent with sibling clones of other repositories is left alone. Inside a Git
 work tree the path must be at least two folders below the workspaces folder
 that repository uses (`workspacesDirName`), as in `.workspaces/<folder>/<clone>`;
 that folder gets an ignore line in its `.git/info/exclude`. Anywhere else in a
-work tree, inside a `.git` folder, below a file, a new folder name ending in a
-dot or space, a relative path, or a project group root throw
+work tree, inside a `.git` folder or a project group's workspaces folder, below
+a file, a new folder name ending in a dot or space, a relative path, or a
+project group root throw
 `INVALID_OPTIONS` (`details.target`). The source
 records the workspace (`git config workler-workspace.<name>.path`) before
 cloning, and the clone records `workler.path`, so `listWorkspaces`,
@@ -407,6 +408,11 @@ does not block sibling workspaces — nor does anything stop a concurrent
   `<root>/.worktrees/.workler.lock` when that folder exists
   (`projectLockPath(root)` returns it) recording the holder's pid,
   hostname, operation, start time, and a unique ownership token.
+- Workler 0.4 and older always lock `.worktrees/.workler.lock`. In a project
+  that has `.worktrees/`, every version takes the same lock. In a new project
+  with only `.workspaces/`, an older version takes a different lock than this
+  one, so do not run both on it at once; the older version also creates
+  `.worktrees/`, and from then on this version uses that folder too.
 - If the lock is already held, the operation fails immediately with
   `LockError` (`code: "LOCKED"`, with `lockPath` and `holder`). There is
   no built-in waiting — retry at whatever cadence suits the caller.

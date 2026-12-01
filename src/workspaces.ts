@@ -245,14 +245,28 @@ export function isWorkspacesDirName(name: string): boolean {
   return WORKSPACES_DIR_NAMES.includes(name);
 }
 
-function entryExists(filePath: string): boolean {
+export function entryExists(filePath: string): boolean {
   try {
     fs.lstatSync(filePath);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
     throw error;
   }
+}
+
+/** `filePath` with its nearest existing ancestor resolved through links; `missing` holds the parts below it. */
+export function canonicalPathOfMaybeMissing(filePath: string): { path: string; anchor: string; missing: string[] } {
+  let anchor = path.resolve(filePath);
+  const missing: string[] = [];
+  while (!entryExists(anchor)) {
+    const parent = path.dirname(anchor);
+    if (parent === anchor) break;
+    missing.unshift(path.basename(anchor));
+    anchor = parent;
+  }
+  return { path: path.join(canonicalPath(anchor), ...missing), anchor, missing };
 }
 
 /**
@@ -405,8 +419,16 @@ function targetState(root: string, name: string, targetPath: string): TargetWork
 // The recorded path is canonical from creation. Resolving it again would follow a link put in place
 // of a parent folder since, and accept a clone that was moved.
 function isAtRecordedPath(recorded: string, dir: string): boolean {
-  const current = canonicalPath(dir);
-  return process.platform === 'win32' ? current.toLowerCase() === recorded.toLowerCase() : current === recorded;
+  return sameSpelling(canonicalPath(dir), recorded);
+}
+
+/** True when `candidate`, which may no longer exist, names the canonical `recorded` path. */
+export function namesRecordedPath(candidate: string, recorded: string): boolean {
+  return sameSpelling(canonicalPathOfMaybeMissing(candidate).path, recorded);
+}
+
+function sameSpelling(left: string, right: string): boolean {
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
 // --null keeps a path's leading or trailing spaces, which `gitMaybe` would trim.

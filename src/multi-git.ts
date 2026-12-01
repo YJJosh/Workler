@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MAIN_WORKSPACE_NAME } from './constants';
-import { git, gitMaybe, hasIndependentGitDirectory } from './git';
+import { git, gitMaybe } from './git';
 import { groupProjects, isGroupWorkspaceDirectory, memberBrokenReason, memberPath, sourceBrokenReason, workspaceProjects } from './groups';
 import { existingWorkspacesDirs, listWorkspaces, targetWorkspaces } from './workspaces';
 import type { Workspace } from './types';
@@ -80,7 +80,8 @@ function listRepositorySyncTargets(root: string): SyncTarget[] {
   return main ? [main, ...rest] : rest;
 }
 
-// A folder holding `target` clones (<folder>/<repo>) is not a failed `add`. An empty one still is.
+// A folder of folders holds `target` clones (<folder>/<repo>), or held them; a failed `add` leaves
+// an empty folder or a partial clone. An empty one is still reported.
 function isFolderOfClones(dir: string): boolean {
   let entries: fs.Dirent[];
   try {
@@ -88,9 +89,7 @@ function isFolderOfClones(dir: string): boolean {
   } catch (_) {
     return false;
   }
-  return entries.length > 0 &&
-    entries.every((entry) => entry.isDirectory()) &&
-    entries.every((entry) => hasIndependentGitDirectory(path.join(dir, entry.name)));
+  return entries.length > 0 && entries.every((entry) => entry.isDirectory());
 }
 
 // The sources as "main", then every member of every group workspace. Missing

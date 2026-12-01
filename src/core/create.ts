@@ -5,7 +5,7 @@ import { CONFIG_FILE, PACKAGE_NAME, ROOT_REMOTE, WORKSPACES_DIR_NAMES } from '..
 import { WorklerError } from '../errors';
 import { addLineIfMissing, assertInside, canonicalPath } from '../fs-utils';
 import { findGitTopLevel, git, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, localBranchExists } from '../git';
-import { forProject, memberPath, sourceBrokenReason } from '../groups';
+import { forProject, hasGroupConfig, memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
 import { validateBranchName, validateNewWorkspaceName, validateStartRef, validateWorkspaceRefName } from '../names';
 import { applyRules } from '../rules';
@@ -13,7 +13,10 @@ import type { ApplyRulesOutcome, RuleApplyResult } from '../rules';
 import type { SetupOutcome } from '../setup';
 import type { SetupCommand } from '../types';
 import {
+  canonicalPathOfMaybeMissing,
+  entryExists,
   forgetTargetWorkspace,
+  isWorkspacesDirName,
   groupWorkspaceParent,
   listWorkspaces,
   recordTargetWorkspace,
@@ -245,17 +248,6 @@ function assertTargetAllowed(info: ProjectInfo, options: CreateWorkspaceOptions)
   }
 }
 
-function entryExists(filePath: string): boolean {
-  try {
-    fs.lstatSync(filePath);
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
-    throw error;
-  }
-}
-
 function workspaceTarget(root: string, name: string): string {
   for (const dir of WORKSPACES_DIR_NAMES) {
     const existing = path.join(root, dir, name);
@@ -292,14 +284,7 @@ interface ResolvedTarget {
 // The nearest existing ancestor is resolved through links, so the recorded path is where the clone really is.
 function resolveTarget(root: string, name: string, target: string): ResolvedTarget {
   assertNameFree(root, name);
-  let anchor = path.resolve(target);
-  const rest: string[] = [];
-  while (!entryExists(anchor)) {
-    const parent = path.dirname(anchor);
-    if (parent === anchor) break;
-    rest.unshift(path.basename(anchor));
-    anchor = parent;
-  }
+  const { path: resolved, anchor, missing: rest } = canonicalPathOfMaybeMissing(target);
   if (rest.length === 0) {
     throw new WorklerError('WORKSPACE_EXISTS', `target already exists: ${target}`, { name, path: target });
   }
@@ -316,10 +301,15 @@ function resolveTarget(root: string, name: string, target: string): ResolvedTarg
   if (!anchorIsDirectory) {
     throw new WorklerError('INVALID_OPTIONS', `target is below something that is not a folder: ${anchor}`, { target, path: anchor });
   }
-  const resolved = path.join(canonicalPath(anchor), ...rest);
   const refuse = (why: string) => new WorklerError('INVALID_OPTIONS', `target ${why}: ${resolved}`, { target, path: resolved });
   if (resolved.split(path.sep).some((part) => part.toLowerCase() === '.git')) {
     throw refuse('is inside a .git folder');
+  }
+  // A project group would adopt a clone in its workspaces folder as a member of its own workspace.
+  for (let dir = path.dirname(resolved); path.dirname(dir) !== dir; dir = path.dirname(dir)) {
+    if (isWorkspacesDirName(path.basename(dir)) && isGroupRoot(path.dirname(dir))) {
+      throw refuse(`is inside the workspaces folder of the project group ${path.dirname(dir)}`);
+    }
   }
   const top = findGitTopLevel(canonicalPath(anchor));
   if (top === undefined) {
@@ -340,6 +330,14 @@ function resolveTarget(root: string, name: string, target: string): ResolvedTarg
   return { path: resolved, enclosing, workspacesDir: parts[0] };
 }
 
+function isGroupRoot(dir: string): boolean {
+  try {
+    return hasGroupConfig(dir);
+  } catch {
+    return false;
+  }
+}
+
 function warnIfLinkedSource(root: string, warnings: string[], label: string): void {
   if (!hasIndependentGitDirectory(root)) {
     warnings.push(`${label} uses a linked Git directory; the offline removal history proof does not support this layout, so normal removal will refuse. Use an independent source checkout.`);
@@ -347,7 +345,12 @@ function warnIfLinkedSource(root: string, warnings: string[], label: string): vo
 }
 
 function planLocked(root: string, options: CreateWorkspaceOptions): WorkspacePlan {
-  const target = options.target === undefined ? workspaceTarget(root, options.name) : resolveTarget(root, options.name, options.target).path;
+  return planSingle(root, options).plan;
+}
+
+function planSingle(root: string, options: CreateWorkspaceOptions): { plan: WorkspacePlan; placed?: ResolvedTarget } {
+  const placed = options.target === undefined ? undefined : resolveTarget(root, options.name, options.target);
+  const target = placed === undefined ? workspaceTarget(root, options.name) : placed.path;
 
   // A bad rule or ref fails here, before a clone could be left behind.
   applyRules(root, target, { force: options.force === true, copyLinks: options.copyLinks === true, dryRun: true });
@@ -360,15 +363,16 @@ function planLocked(root: string, options: CreateWorkspaceOptions): WorkspacePla
     warnings.push('main project has uncommitted changes; the clone will only contain committed tracked files');
   }
 
-  return {
+  const plan: WorkspacePlan = {
     root,
     name: options.name,
     target,
-    ...(options.target === undefined ? {} : { targeted: true }),
+    ...(placed === undefined ? {} : { targeted: true }),
     checkout,
     setup: readSetupCommands(root),
     warnings,
   };
+  return { plan, placed };
 }
 
 // All-or-nothing: a problem in any member fails before anything is cloned.
@@ -446,12 +450,11 @@ function createSingleLocked(
   options: CreateWorkspaceOptions,
   progress: (message: string) => void,
 ): CreateWorkspaceResult {
-  const plan = planLocked(root, options);
+  const { plan, placed } = planSingle(root, options);
   for (const warning of plan.warnings) {
     progress(`warning: ${warning}`);
   }
 
-  const placed = options.target === undefined ? undefined : resolveTarget(root, options.name, options.target);
   if (placed?.enclosing !== undefined) {
     addLineIfMissing(gitInfoExcludePath(placed.enclosing), `${placed.workspacesDir}/`);
   } else if (placed === undefined) {
@@ -463,18 +466,20 @@ function createSingleLocked(
   }
 
   fs.mkdirSync(path.dirname(plan.target), { recursive: true });
-  // Recorded first, so `remove --force` finds whatever a failed clone leaves.
+  // Recorded first, and the clone marked by `git clone -c` from its first config write, so whatever
+  // a failed clone leaves is still this workspace for `remove`.
+  const marks: string[] = [];
   if (placed !== undefined) {
     recordTargetWorkspace(root, options.name, plan.target);
+    for (const [key, value] of [['workler.root', canonicalPath(root)], ['workler.name', options.name], ['workler.path', plan.target]]) {
+      marks.push('-c', `${key}=${value}`);
+    }
   }
 
   progress(`cloning ${root}`);
   progress(`     to ${plan.target}`);
   try {
-    git(null, ['clone', '--local', root, plan.target]);
-    if (placed !== undefined) {
-      markTargetClone(root, plan.target, options.name);
-    }
+    git(null, ['clone', '--local', ...marks, root, plan.target]);
   } catch (error) {
     const partial = fs.existsSync(plan.target)
       ? '\nthe partial clone was left in place so you can inspect or remove it manually'
@@ -517,12 +522,6 @@ function createSingleLocked(
     copyLinks: options.copyLinks === true,
     rules,
   };
-}
-
-function markTargetClone(root: string, target: string, name: string): void {
-  git(target, ['config', '--local', 'workler.root', canonicalPath(root)]);
-  git(target, ['config', '--local', 'workler.name', name]);
-  git(target, ['config', '--local', 'workler.path', target]);
 }
 
 function headState(repo: string): { branch?: string; head?: string; detached: boolean } {

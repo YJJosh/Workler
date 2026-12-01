@@ -334,3 +334,42 @@ test('a target folder ending in a space is refused, and an empty workspaces subf
   fs.mkdirSync(path.join(root, '.workspaces', 'empty'));
   assert.strictEqual(api.listWorkspaces(root).find((info) => info.name === 'empty').broken, 'missing .git (not a clone)');
 });
+
+test('a target inside a project group workspaces folder is refused', (t) => {
+  const group = fs.realpathSync.native(makeTempDir(t));
+  const member = path.join(group, 'api');
+  fs.mkdirSync(member);
+  git(member, 'init', '-q', '-b', 'main');
+  git(member, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  fs.writeFileSync(path.join(group, '.workler'), 'project api\n');
+  assert.throws(
+    () => api.createWorkspace(member, { name: 'task', target: path.join(group, '.workspaces', 'task', 'api'), setup: false }),
+    (error) => error.code === 'INVALID_OPTIONS' && /project group/.test(error.message),
+  );
+});
+
+test('remove --target accepts the spelling used at add after the folder is gone', (t) => {
+  const root = makeProject(t);
+  const link = path.join(fs.realpathSync.native(makeTempDir(t)), 'link');
+  fs.symlinkSync(path.join(root, '.workspaces'), link, 'junction');
+  fs.mkdirSync(path.join(root, '.workspaces'), { recursive: true });
+  const aliased = path.join(link, 'task', 'src');
+  const created = api.createWorkspace(root, { name: 'task', target: aliased, setup: false });
+  assert.strictEqual(created.path, path.join(root, '.workspaces', 'task', 'src'));
+  fs.rmSync(path.join(root, '.workspaces', 'task'), { recursive: true, force: true });
+  assert.deepStrictEqual(api.removeWorkspace(root, 'task', { target: aliased }), { name: 'task', path: created.path, missing: true });
+});
+
+test('a folder left after removing a deeper target clone is not a workspace, and its mirrors are pruned', (t) => {
+  const root = makeProject(t);
+  const target = path.join(root, '.workspaces', 'task', 'nested', 'repo');
+  api.createWorkspace(root, { name: 'task', target, setup: false });
+  assert.strictEqual(runCli(root, 'branch-sync').status, 0);
+  assert.notStrictEqual(git(root, 'for-each-ref', 'refs/workler/task/'), '');
+  git(target, 'push', '-q', 'workler-root', 'task');
+  api.removeWorkspace(root, 'task');
+  assert.ok(fs.existsSync(path.join(root, '.workspaces', 'task', 'nested')));
+  assert.deepStrictEqual(api.listWorkspaces(root).map((info) => info.name), ['main']);
+  assert.strictEqual(runCli(root, 'branch-sync').status, 0);
+  assert.strictEqual(git(root, 'for-each-ref', 'refs/workler/task/'), '');
+});
