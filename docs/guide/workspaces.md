@@ -76,7 +76,7 @@ workler add task1 --branch task1 --target /work/app/.workspaces/task1/lib
 Rules for the target:
 
 - Nothing may exist at `<path>`. Its parent may, and anything already there, like sibling clones, is left alone.
-- Inside a Git repository, `<path>` must be below that repository's `.workspaces/` (or `.worktrees/`) folder; anywhere else in a work tree it would be untracked data there. `add` adds the folder to that repository's `.git/info/exclude`.
+- Inside a Git repository, `<path>` must be at least two folders below the workspaces folder that repository uses (`.workspaces/<folder>/<clone>`); anywhere else in a work tree it would be untracked data there, and directly in `.workspaces/` is where default workspaces go. `add` adds the folder to that repository's `.git/info/exclude`.
 - The name is still unique per source repository: `add` refuses a name any workspace of that repository already has.
 - A project group cannot use `--target`; its workspaces are folders of clones already.
 

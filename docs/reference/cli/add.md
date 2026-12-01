@@ -64,7 +64,7 @@ Rule lines use the same status words as [`workler apply`](/reference/cli/apply):
 ## Errors
 
 - Workspace `<name>` already exists (in either workspaces folder, or at a target), or the name is invalid (`main`, path separators, only dots).
-- `--target`: something already exists at the path; or the path is inside a Git work tree but not below its `.workspaces/` or `.worktrees/` folder, inside a `.git` folder, or below a file; or the project is a project group.
+- `--target`: something already exists at the path; or the path is inside a Git work tree but not two folders below the workspaces folder it uses, inside a `.git` folder, has a new folder name ending in a dot or space, or below a file; or the project is a project group.
 - Branch `<name>` already exists (for the create-a-branch forms) — use `--checkout <name>` instead.
 - The `[base]`/`--branch`/`--checkout` ref does not exist.
 - A rule destination conflicts (see [Safety](/guide/safety)) — re-run `workler apply <name> --force` after resolving.
@@ -72,7 +72,7 @@ Rule lines use the same status words as [`workler apply`](/reference/cli/apply):
 
 ## Clones at a path you choose
 
-`--target <path>` clones to `<path>` (relative to the current folder) instead of `.workspaces/<name>`. Nothing may exist at `<path>`; missing parent folders are created, and an existing parent with other clones in it is left alone. Inside a Git work tree, `<path>` must be below that repository's `.workspaces/` or `.worktrees/` folder, which then gets an ignore line in its `.git/info/exclude`. The clone records its own path (`git config workler.path`) and the main project records the workspace (`git config workler-workspace.<name>.path`), so every command finds it by name. The workspace name stays unique per repository. Not available in a project group. See [Clones at a path you choose](/guide/workspaces#clones-at-a-path-you-choose) for a task folder that holds clones of several repositories.
+`--target <path>` clones to `<path>` (relative to the current folder) instead of `.workspaces/<name>`. Nothing may exist at `<path>`; missing parent folders are created, and an existing parent with other clones in it is left alone. Inside a Git work tree, `<path>` must be at least two folders below the workspaces folder that repository uses (`.workspaces/<folder>/<clone>`, or `.worktrees/<folder>/<clone>` in a repository that has `.worktrees/`), which then gets an ignore line in its `.git/info/exclude`. The top level of a workspaces folder is where default workspaces go, and making the other folder would move that repository's lock. Folder names in the part of `<path>` that does not exist yet cannot end with a dot or a space. The clone records its own path (`git config workler.path`) and the main project records the workspace (`git config workler-workspace.<name>.path`), so every command finds it by name. The workspace name stays unique per repository. Not available in a project group. See [Clones at a path you choose](/guide/workspaces#clones-at-a-path-you-choose) for a task folder that holds clones of several repositories.
 
 ```bash
 workler add task1 --target .workspaces/task1/app

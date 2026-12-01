@@ -136,10 +136,12 @@ result carries `path`, `branch` (undefined when detached), `head`,
 links in its existing parent folders resolved). Nothing may exist there
 (`WORKSPACE_EXISTS`); missing parent folders are created, and an existing
 parent with sibling clones of other repositories is left alone. Inside a Git
-work tree the path must be below that repository's `.workspaces/` or
-`.worktrees/`, which gets an ignore line in its `.git/info/exclude`; anywhere
-else in a work tree, inside a `.git` folder, below a file, a relative path, or
-a project group root throw `INVALID_OPTIONS` (`details.target`). The source
+work tree the path must be at least two folders below the workspaces folder
+that repository uses (`workspacesDirName`), as in `.workspaces/<folder>/<clone>`;
+that folder gets an ignore line in its `.git/info/exclude`. Anywhere else in a
+work tree, inside a `.git` folder, below a file, a new folder name ending in a
+dot or space, a relative path, or a project group root throw
+`INVALID_OPTIONS` (`details.target`). The source
 records the workspace (`git config workler-workspace.<name>.path`) before
 cloning, and the clone records `workler.path`, so `listWorkspaces`,
 `resolveWorkspacePath`, `removeWorkspace`, `setupWorkspace` and the CLI find it

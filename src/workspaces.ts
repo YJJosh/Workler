@@ -95,9 +95,9 @@ export function resolveParent(root: string): ParentResolution {
   }
 
   // A clone made at a `target` path records where; a copy or move elsewhere is no workspace.
-  const recordedTarget = gitMaybe(root, ['config', '--local', '--get', 'workler.path']);
+  const recordedTarget = gitConfigPath(root, 'workler.path');
   if (recordedTarget !== undefined) {
-    return pathsReferToSameLocation(recordedTarget, root) ? { parent } : {};
+    return isAtRecordedPath(recordedTarget, root) ? { parent } : {};
   }
   const workspaceParent = path.dirname(canonicalPath(root));
   if (!WORKSPACES_DIR_NAMES.some((dir) => pathsReferToSameLocation(workspaceParent, path.join(parent, dir)))) {
@@ -395,11 +395,24 @@ function targetState(root: string, name: string, targetPath: string): TargetWork
   const identity = recordedIdentity(targetPath);
   return identity !== undefined &&
     identity.name === name &&
-    identity.target !== undefined &&
-    pathsReferToSameLocation(identity.target, targetPath) &&
+    identity.target === targetPath &&
+    isAtRecordedPath(targetPath, targetPath) &&
     pathsReferToSameLocation(identity.root, root)
     ? 'clone'
     : 'foreign';
+}
+
+// The recorded path is canonical from creation. Resolving it again would follow a link put in place
+// of a parent folder since, and accept a clone that was moved.
+function isAtRecordedPath(recorded: string, dir: string): boolean {
+  const current = canonicalPath(dir);
+  return process.platform === 'win32' ? current.toLowerCase() === recorded.toLowerCase() : current === recorded;
+}
+
+// --null keeps a path's leading or trailing spaces, which `gitMaybe` would trim.
+function gitConfigPath(repo: string, key: string): string | undefined {
+  const value = gitMaybeUntrimmed(repo, ['config', '--local', '--null', '--get', key]);
+  return value ? value.replace(/\0$/, '') || undefined : undefined;
 }
 
 function recordedIdentity(repo: string): { root: string; name: string; target?: string } | undefined {
@@ -408,7 +421,7 @@ function recordedIdentity(repo: string): { root: string; name: string; target?: 
   if (!root || !name) {
     return undefined;
   }
-  const target = gitMaybe(repo, ['config', '--local', '--get', 'workler.path']);
+  const target = gitConfigPath(repo, 'workler.path');
   return { root, name, ...(target ? { target } : {}) };
 }
 
@@ -416,8 +429,9 @@ export function recordTargetWorkspace(root: string, name: string, targetPath: st
   git(root, ['config', '--local', `${TARGET_WORKSPACE_SECTION}.${name}.path`, targetPath]);
 }
 
+/** Throws when Git cannot write the config, so a caller never reports a record as dropped that is still there. */
 export function forgetTargetWorkspace(root: string, name: string): void {
-  gitMaybe(root, ['config', '--local', '--remove-section', `${TARGET_WORKSPACE_SECTION}.${name}`]);
+  git(root, ['config', '--local', '--remove-section', `${TARGET_WORKSPACE_SECTION}.${name}`]);
 }
 
 /** Where a Workler clone came from. */
@@ -440,7 +454,8 @@ export interface WorkspaceIdentity {
  */
 export function identifyWorkspace(dir: string): WorkspaceIdentity | undefined {
   const resolved = path.resolve(dir);
-  if (!hasIndependentGitDirectory(resolved) || !isGitTopLevel(resolved)) {
+  // Its own .git directory makes `dir` a repository top level.
+  if (!hasIndependentGitDirectory(resolved)) {
     return undefined;
   }
   const identity = recordedIdentity(resolved);
@@ -454,6 +469,10 @@ export function identifyWorkspace(dir: string): WorkspaceIdentity | undefined {
   const source = canonicalPath(parent);
   const clone = canonicalPath(resolved);
   const target = identity.target !== undefined;
+  // A copy of a workspace in the same folder carries the original's name.
+  if (!target && memberOf === undefined && path.basename(clone) !== identity.name) {
+    return undefined;
+  }
   if (target) {
     const listed = targetWorkspaces(source).find((workspace) => workspace.name === identity.name);
     if (listed === undefined || listed.state !== 'clone' || !pathsReferToSameLocation(listed.path, clone)) {

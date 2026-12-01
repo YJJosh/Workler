@@ -66,6 +66,16 @@ function isStale(lockPath: string, holder: LockHolder | undefined): boolean {
 }
 
 export function acquireProjectLock(root: string, operation: string): ProjectLock {
+  const lock = acquireLockFile(root, operation);
+  // An older Workler creates .worktrees/ for its own lock; once that exists, the lock lives there.
+  if (projectLockPath(root) === lock.path) {
+    return lock;
+  }
+  lock.release();
+  return acquireLockFile(root, operation);
+}
+
+function acquireLockFile(root: string, operation: string): ProjectLock {
   const lockPath = projectLockPath(root);
   // init locks before the workspaces folder exists. Reject existing symlinks or junctions
   // before mkdir; checking again afterwards narrows the substitution race.

@@ -110,7 +110,7 @@ test('createWorkspace with a target clones there, applies the rules and records 
   ]);
   assert.throws(() => api.createWorkspace(root, { name: 'task1', branch: 'x', setup: false }), (error) => error.code === 'WORKSPACE_EXISTS');
   assert.throws(
-    () => api.createWorkspace(root, { name: 'task1', branch: 'x', target: path.join(root, '.workspaces', 'other'), setup: false }),
+    () => api.createWorkspace(root, { name: 'task1', branch: 'x', target: path.join(root, '.workspaces', 'other', 'x'), setup: false }),
     (error) => error.code === 'WORKSPACE_EXISTS',
   );
   assert.throws(() => api.createWorkspace(root, { name: 'task2', target, setup: false }), (error) => error.code === 'WORKSPACE_EXISTS');
@@ -296,3 +296,41 @@ function spawnGitConfig(repo, key) {
     return undefined;
   }
 }
+
+test('a target in a repository must be two folders below the workspaces folder that repository uses', (t) => {
+  const root = makeProject(t);
+  for (const target of [path.join(root, '.workspaces', 'direct'), path.join(root, '.worktrees', 'task', 'x')]) {
+    assert.throws(() => api.createWorkspace(root, { name: 'x', target, setup: false }), (error) => error.code === 'INVALID_OPTIONS', target);
+  }
+  assert.ok(!fs.existsSync(path.join(root, '.worktrees')));
+});
+
+test('a target clone moved behind a link, or a copied workspace, is not identified as the workspace', (t) => {
+  const root = makeProject(t);
+  const task = path.join(root, '.workspaces', 'task');
+  const target = path.join(task, 'repo');
+  api.createWorkspace(root, { name: 'task', target, setup: false });
+  const moved = path.join(root, '.workspaces', 'moved');
+  fs.renameSync(task, moved);
+  fs.symlinkSync(moved, task, 'junction');
+  assert.strictEqual(api.identifyWorkspace(path.join(moved, 'repo')), undefined);
+  assert.strictEqual(api.listWorkspaces(root).find((info) => info.name === 'task').broken, 'not the recorded clone (replaced or unrelated)');
+  assert.throws(() => api.removeWorkspace(root, 'task', { force: true }), (error) => error.code === 'NOT_A_WORKSPACE');
+  assert.ok(fs.existsSync(path.join(moved, 'repo', '.git')));
+
+  const local = api.createWorkspace(root, { name: 'local', setup: false });
+  const copy = path.join(root, '.workspaces', 'localcopy');
+  fs.cpSync(local.path, copy, { recursive: true, verbatimSymlinks: true });
+  assert.strictEqual(api.identifyWorkspace(local.path).name, 'local');
+  assert.strictEqual(api.identifyWorkspace(copy), undefined);
+});
+
+test('a target folder ending in a space is refused, and an empty workspaces subfolder is still reported', (t) => {
+  const root = makeProject(t);
+  assert.throws(
+    () => api.createWorkspace(root, { name: 'away', target: path.join(root, '.workspaces', 'task', 'away '), setup: false }),
+    (error) => error.code === 'INVALID_OPTIONS',
+  );
+  fs.mkdirSync(path.join(root, '.workspaces', 'empty'));
+  assert.strictEqual(api.listWorkspaces(root).find((info) => info.name === 'empty').broken, 'missing .git (not a clone)');
+});

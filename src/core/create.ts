@@ -15,7 +15,6 @@ import type { SetupCommand } from '../types';
 import {
   forgetTargetWorkspace,
   groupWorkspaceParent,
-  isWorkspacesDirName,
   listWorkspaces,
   recordTargetWorkspace,
   setGroupWorkspaceCopiesLinks,
@@ -304,6 +303,10 @@ function resolveTarget(root: string, name: string, target: string): ResolvedTarg
   if (rest.length === 0) {
     throw new WorklerError('WORKSPACE_EXISTS', `target already exists: ${target}`, { name, path: target });
   }
+  // Git trims such a path when it reports a top level, and Windows cannot create it.
+  if (rest.some((part) => /[. ]$/.test(part))) {
+    throw new WorklerError('INVALID_OPTIONS', `target folder names cannot end with a dot or a space: ${target}`, { target });
+  }
   let anchorIsDirectory = false;
   try {
     anchorIsDirectory = fs.statSync(anchor).isDirectory();
@@ -325,8 +328,14 @@ function resolveTarget(root: string, name: string, target: string): ResolvedTarg
   // A clone elsewhere in a work tree would be untracked data there, at risk from `git clean`.
   const enclosing = canonicalPath(top);
   const parts = path.relative(enclosing, resolved).split(path.sep);
-  if (parts.length < 2 || !isWorkspacesDirName(parts[0])) {
-    throw refuse(`is inside the Git work tree ${enclosing}; use a path below its .workspaces/ folder, or outside any repository`);
+  // A folder directly in the workspaces folder is where default workspaces go. The folder must be the
+  // one the repository uses: making the other one would move its lock to a new file mid-operation.
+  const used = workspacesDirName(enclosing);
+  if (parts.length < 3 || parts[0] !== used) {
+    throw refuse(
+      `is inside the Git work tree ${enclosing}; use a path at least two folders below its ${used}/ folder ` +
+        `(${used}/<folder>/<clone>), or outside any repository`,
+    );
   }
   return { path: resolved, enclosing, workspacesDir: parts[0] };
 }

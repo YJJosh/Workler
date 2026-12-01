@@ -27,8 +27,10 @@ export function addCommand(args: string[]): void {
 
 --target <path> clones to that folder instead of <workspaces folder>/<name>.
 Nothing may exist at <path>; its parent may, and sibling clones there stay
-as they are. Inside a Git repository, <path> must be below its .workspaces/
-(or .worktrees/) folder. The workspace keeps <name>: list, path, apply,
+as they are. Inside a Git repository, <path> must be at least two folders
+below the workspaces folder that repository uses (.workspaces/<folder>/<clone>,
+or .worktrees/... where that exists). Folder names cannot end with a dot or
+a space. The workspace keeps <name>: list, path, apply,
 setup, status, branch-sync and remove <name> find it at <path>.`);
     return;
   }

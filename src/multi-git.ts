@@ -80,7 +80,7 @@ function listRepositorySyncTargets(root: string): SyncTarget[] {
   return main ? [main, ...rest] : rest;
 }
 
-// A folder made for `target` clones (<name>/<repo>), empty or holding repositories, is not a failed `add`.
+// A folder holding `target` clones (<folder>/<repo>) is not a failed `add`. An empty one still is.
 function isFolderOfClones(dir: string): boolean {
   let entries: fs.Dirent[];
   try {
@@ -88,7 +88,8 @@ function isFolderOfClones(dir: string): boolean {
   } catch (_) {
     return false;
   }
-  return entries.every((entry) => entry.isDirectory()) &&
+  return entries.length > 0 &&
+    entries.every((entry) => entry.isDirectory()) &&
     entries.every((entry) => hasIndependentGitDirectory(path.join(dir, entry.name)));
 }
 
