@@ -390,12 +390,16 @@ export function targetWorkspaces(root: string): TargetWorkspace[] {
     if (!name || !path.isAbsolute(targetPath) || result.some((known) => known.name === name)) {
       continue;
     }
-    result.push({ name, path: targetPath, state: targetState(root, name, targetPath) });
+    const state = targetState(root, name, targetPath);
+    if (state !== 'elsewhere') {
+      result.push({ name, path: targetPath, state });
+    }
   }
   return result;
 }
 
-function targetState(root: string, name: string, targetPath: string): TargetWorkspace['state'] {
+// 'elsewhere': the recorded clone of another checkout that shares this config (a linked `git worktree`).
+function targetState(root: string, name: string, targetPath: string): TargetWorkspace['state'] | 'elsewhere' {
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(targetPath);
@@ -407,13 +411,10 @@ function targetState(root: string, name: string, targetPath: string): TargetWork
     return 'foreign';
   }
   const identity = recordedIdentity(targetPath);
-  return identity !== undefined &&
-    identity.name === name &&
-    identity.target === targetPath &&
-    isAtRecordedPath(targetPath, targetPath) &&
-    pathsReferToSameLocation(identity.root, root)
-    ? 'clone'
-    : 'foreign';
+  if (identity === undefined || identity.name !== name || identity.target !== targetPath || !isAtRecordedPath(targetPath, targetPath)) {
+    return 'foreign';
+  }
+  return pathsReferToSameLocation(identity.root, root) ? 'clone' : 'elsewhere';
 }
 
 // The recorded path is canonical from creation. Resolving it again would follow a link put in place
@@ -438,12 +439,20 @@ function gitConfigPath(repo: string, key: string): string | undefined {
 }
 
 function recordedIdentity(repo: string): { root: string; name: string; target?: string } | undefined {
-  const root = gitMaybe(repo, ['config', '--local', '--get', 'workler.root']);
-  const name = gitMaybe(repo, ['config', '--local', '--get', 'workler.name']);
+  const listed = gitMaybeUntrimmed(repo, ['config', '--local', '--null', '--get-regexp', '^workler\\.(root|name|path)$']);
+  const values = new Map<string, string>();
+  for (const record of (listed ?? '').split('\0')) {
+    const newline = record.indexOf('\n');
+    if (newline !== -1) {
+      values.set(record.slice(0, newline), record.slice(newline + 1));
+    }
+  }
+  const root = values.get('workler.root')?.trim();
+  const name = values.get('workler.name')?.trim();
   if (!root || !name) {
     return undefined;
   }
-  const target = gitConfigPath(repo, 'workler.path');
+  const target = values.get('workler.path');
   return { root, name, ...(target ? { target } : {}) };
 }
 

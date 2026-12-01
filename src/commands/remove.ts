@@ -33,6 +33,9 @@ If its folder is already gone, remove only forgets it.`);
 
   const root = findWorklerRoot(process.cwd());
   const target = parsed.flags.target as string | undefined;
+  if (target === '') {
+    throw new Error('--target needs a value');
+  }
   const result = removeWorkspace(root, parsed.positionals[0], {
     force: parsed.flags.force === true,
     ...(target === undefined ? {} : { target: path.resolve(target) }),

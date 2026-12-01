@@ -36,6 +36,9 @@ setup, status, branch-sync and remove <name> find it at <path>.`);
   }
 
   const target = parsed.flags.target as string | undefined;
+  if (target === '') {
+    throw new Error('--target needs a value');
+  }
   const options: CreateWorkspaceOptions = {
     name: parsed.positionals[0],
     base: parsed.positionals[1],

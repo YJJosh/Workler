@@ -64,7 +64,7 @@ Rule lines use the same status words as [`workler apply`](/reference/cli/apply):
 ## Errors
 
 - Workspace `<name>` already exists (in either workspaces folder, or at a target), or the name is invalid (`main`, path separators, only dots).
-- `--target`: something already exists at the path; or the path is inside a Git work tree but not two folders below the workspaces folder it uses, inside a `.git` folder or a project group's workspaces folder, has a new folder name ending in a dot or space, or below a file; or the project is a project group.
+- `--target`: something already exists at the path; or the path is inside a Git work tree but not two folders below the workspaces folder it uses, inside a Git directory (a `.git` folder or a bare repository) or a project group's workspaces folder, has a new folder name ending in a dot or space, or below a file; or the project is a project group.
 - Branch `<name>` already exists (for the create-a-branch forms) — use `--checkout <name>` instead.
 - The `[base]`/`--branch`/`--checkout` ref does not exist.
 - A rule destination conflicts (see [Safety](/guide/safety)) — re-run `workler apply <name> --force` after resolving.

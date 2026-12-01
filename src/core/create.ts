@@ -302,8 +302,11 @@ function resolveTarget(root: string, name: string, target: string): ResolvedTarg
     throw new WorklerError('INVALID_OPTIONS', `target is below something that is not a folder: ${anchor}`, { target, path: anchor });
   }
   const refuse = (why: string) => new WorklerError('INVALID_OPTIONS', `target ${why}: ${resolved}`, { target, path: resolved });
-  if (resolved.split(path.sep).some((part) => part.toLowerCase() === '.git')) {
-    throw refuse('is inside a .git folder');
+  if (
+    resolved.split(path.sep).some((part) => part.toLowerCase() === '.git') ||
+    gitMaybe(canonicalPath(anchor), ['rev-parse', '--is-inside-git-dir']) === 'true'
+  ) {
+    throw refuse('is inside a Git directory');
   }
   // A project group would adopt a clone in its workspaces folder as a member of its own workspace.
   for (let dir = path.dirname(resolved); path.dirname(dir) !== dir; dir = path.dirname(dir)) {
@@ -481,7 +484,11 @@ function createSingleLocked(
   try {
     git(null, ['clone', '--local', ...marks, root, plan.target]);
   } catch (error) {
-    const partial = fs.existsSync(plan.target)
+    const left = fs.existsSync(plan.target);
+    if (placed !== undefined && !left) {
+      forgetTargetWorkspace(root, options.name);
+    }
+    const partial = left
       ? '\nthe partial clone was left in place so you can inspect or remove it manually'
       : '';
     throw new WorklerError(

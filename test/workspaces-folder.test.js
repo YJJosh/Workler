@@ -373,3 +373,49 @@ test('a folder left after removing a deeper target clone is not a workspace, and
   assert.strictEqual(runCli(root, 'branch-sync').status, 0);
   assert.strictEqual(git(root, 'for-each-ref', 'refs/workler/task/'), '');
 });
+
+test('a live lock in the other workspaces folder still blocks, after .worktrees appears', (t) => {
+  const root = makeProject(t);
+  const held = api.projectLockPath(root);
+  assert.strictEqual(held, path.join(root, '.workspaces', '.workler.lock'));
+  fs.writeFileSync(held, JSON.stringify({ pid: process.pid, hostname: require('node:os').hostname(), operation: 'test', createdAt: 'now', token: 'x' }));
+  fs.mkdirSync(path.join(root, '.worktrees'));
+  assert.throws(() => api.createWorkspace(root, { name: 'feat', setup: false }), (error) => error.code === 'LOCKED' && error.lockPath === held);
+  fs.rmSync(held);
+  assert.strictEqual(api.createWorkspace(root, { name: 'feat', setup: false }).path, path.join(root, '.worktrees', 'feat'));
+});
+
+test('a task folder with a recorded target below it and a stray file is not a broken workspace', (t) => {
+  const root = makeProject(t);
+  const target = path.join(root, '.workspaces', 'task', 'services', 'app');
+  api.createWorkspace(root, { name: 'task', target, setup: false });
+  fs.writeFileSync(path.join(root, '.workspaces', 'task', 'notes.txt'), 'x');
+  assert.deepStrictEqual(api.listWorkspaces(root).map((info) => [info.name, info.path, info.broken]), [
+    ['main', root, undefined],
+    ['task', target, undefined],
+  ]);
+});
+
+test('a target inside a bare repository is refused, and an empty --target is an error', (t) => {
+  const root = makeProject(t);
+  const bare = path.join(fs.realpathSync.native(makeTempDir(t)), 'x.git');
+  git(path.dirname(bare), 'init', '-q', '--bare', bare);
+  assert.throws(
+    () => api.createWorkspace(root, { name: 'x', target: path.join(bare, 'refs', 'heads', 'x'), setup: false }),
+    (error) => error.code === 'INVALID_OPTIONS',
+  );
+  const cli = runCli(root, 'add', 'x', '--target=');
+  assert.strictEqual(cli.status, 1);
+  assert.match(cli.stderr, /--target needs a value/);
+});
+
+test('a replaced target is not listed as a clone', (t) => {
+  const root = makeProject(t);
+  const target = path.join(root, '.workspaces', 'task', 'repo');
+  api.createWorkspace(root, { name: 'task', target, setup: false });
+  fs.rmSync(target, { recursive: true, force: true });
+  fs.mkdirSync(target);
+  git(target, 'init', '-q');
+  assert.strictEqual(api.listWorkspaces(root).find((info) => info.name === 'task').isClone, false);
+  assert.doesNotMatch(runCli(root, 'list').stdout, /^task/m);
+});

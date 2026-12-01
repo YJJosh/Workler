@@ -4,7 +4,7 @@ import { MAIN_WORKSPACE_NAME } from '../constants';
 import { managedWorkspacePaths } from '../config';
 import { gitMaybe, isGitWorkTreeFreeOfLocalData } from '../git';
 import { groupWorkspaceExtras, memberPath, requireDeclaredProject, splitWorkspaceAddress, workspaceProjects } from '../groups';
-import { listSyncTargets } from '../multi-git';
+import { listSyncTargets, TARGET_FOREIGN } from '../multi-git';
 import { recordedSetupOutputs } from '../setup';
 import type { SyncTarget } from '../multi-git';
 import { findWorkspace } from '../workspaces';
@@ -137,7 +137,7 @@ export function listWorkspaceInfos(rootInput: string, options: ListWorkspacesOpt
 type TargetDetails = Omit<WorkspaceInfo, 'name' | 'isMain' | 'projects'>;
 
 function inspectTarget(target: SyncTarget, isMain: boolean, managedPaths: readonly string[]): TargetDetails {
-  const isClone = isMain || fs.existsSync(path.join(target.path, '.git'));
+  const isClone = isMain || (target.broken !== TARGET_FOREIGN && fs.existsSync(path.join(target.path, '.git')));
 
   if (target.broken) {
     return { path: target.path, isClone, broken: target.broken, detached: false };

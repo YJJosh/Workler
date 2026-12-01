@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { WORKSPACES_DIR_NAMES } from './constants';
 import { LockError } from './errors';
 import type { LockHolder } from './errors';
 import { assertSafeWorkspacesDirectory, workspacesDirPath } from './workspaces';
@@ -66,13 +67,25 @@ function isStale(lockPath: string, holder: LockHolder | undefined): boolean {
 }
 
 export function acquireProjectLock(root: string, operation: string): ProjectLock {
-  const lock = acquireLockFile(root, operation);
+  let lock = acquireLockFile(root, operation);
   // An older Workler creates .worktrees/ for its own lock; once that exists, the lock lives there.
-  if (projectLockPath(root) === lock.path) {
-    return lock;
+  if (projectLockPath(root) !== lock.path) {
+    lock.release();
+    lock = acquireLockFile(root, operation);
   }
-  lock.release();
-  return acquireLockFile(root, operation);
+  // A live lock in the other folder was taken before the folder in use changed; it still counts.
+  for (const name of WORKSPACES_DIR_NAMES) {
+    const other = path.join(root, name, LOCK_FILE_NAME);
+    if (other === lock.path || !fs.existsSync(other)) {
+      continue;
+    }
+    const holder = readLockHolder(other);
+    if (!isStale(other, holder)) {
+      lock.release();
+      throw new LockError(other, holder);
+    }
+  }
+  return lock;
 }
 
 function acquireLockFile(root: string, operation: string): ProjectLock {

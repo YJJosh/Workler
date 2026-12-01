@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MAIN_WORKSPACE_NAME } from './constants';
+import { canonicalPath } from './fs-utils';
 import { git, gitMaybe } from './git';
 import { groupProjects, isGroupWorkspaceDirectory, memberBrokenReason, memberPath, sourceBrokenReason, workspaceProjects } from './groups';
 import { existingWorkspacesDirs, listWorkspaces, targetWorkspaces } from './workspaces';
@@ -17,6 +18,8 @@ export interface SyncTarget extends Workspace {
 
 /** `broken` of a workspace made at a `target` whose folder is gone: `remove` only forgets it. */
 export const TARGET_MISSING = 'missing (moved or deleted)';
+/** `broken` of a workspace made at a `target` where something else now sits: never deleted. */
+export const TARGET_FOREIGN = 'not the recorded clone (replaced or unrelated)';
 
 export function targetLabel(target: SyncTarget): string {
   return target.project === undefined ? target.name : `${target.name}/${target.project}`;
@@ -40,6 +43,8 @@ export function listSyncTargets(root: string): SyncTarget[] {
 function listRepositorySyncTargets(root: string): SyncTarget[] {
   const targets: SyncTarget[] = listWorkspaces(root).map((workspace) => ({ ...workspace }));
   const known = new Set(targets.map((target) => target.path));
+  const recorded = targetWorkspaces(root);
+  const holdsRecordedTarget = (dir: string) => recorded.some((target) => target.path.startsWith(canonicalPath(dir) + path.sep));
 
   for (const workspacesPath of existingWorkspacesDirs(root)) {
     for (const entry of fs.readdirSync(workspacesPath, { withFileTypes: true })) {
@@ -54,7 +59,7 @@ function listRepositorySyncTargets(root: string): SyncTarget[] {
             continue;
           }
         } catch (_) {
-          if (!isFolderOfClones(workspacePath)) {
+          if (!holdsRecordedTarget(workspacePath) && !isFolderOfClones(workspacePath)) {
             targets.push({ name: entry.name, path: workspacePath, broken: 'missing .git (not a clone)' });
           }
         }
@@ -63,12 +68,12 @@ function listRepositorySyncTargets(root: string): SyncTarget[] {
   }
 
   // Listed while broken, so branch-sync keeps their mirrors and `remove` can forget them.
-  for (const target of targetWorkspaces(root)) {
+  for (const target of recorded) {
     if (target.state !== 'clone') {
       targets.push({
         name: target.name,
         path: target.path,
-        broken: target.state === 'missing' ? TARGET_MISSING : 'not the recorded clone (replaced or unrelated)',
+        broken: target.state === 'missing' ? TARGET_MISSING : TARGET_FOREIGN,
       });
     }
   }

@@ -67,6 +67,7 @@ In a [project group](/guide/project-groups), the guard covers every member clone
 | Flag | Description |
 | --- | --- |
 | `--force` | Destructively delete despite local files, unpreserved history or unknown inspections; makes no backup |
+| `--target <path>` | Refuse unless the workspace is at `<path>`. See [Workspaces added with `--target`](#workspaces-added-with-target) |
 
 ## Output
 
