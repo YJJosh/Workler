@@ -310,7 +310,7 @@ function resolveTarget(root: string, name: string, target: string): ResolvedTarg
     throw refuse('is inside a Git directory');
   }
   // A project group would adopt a clone in its workspaces folder as a member of its own workspace.
-  for (let dir = path.dirname(resolved); path.dirname(dir) !== dir; dir = path.dirname(dir)) {
+  for (let dir = resolved; path.dirname(dir) !== dir; dir = path.dirname(dir)) {
     if (isWorkspacesDirName(path.basename(dir)) && isPlainWorklerRoot(path.dirname(dir))) {
       throw refuse(`is inside the workspaces folder of the project group or .workler folder ${path.dirname(dir)}`);
     }
@@ -464,7 +464,7 @@ function createSingleLocked(
   }
   // A record whose folder is gone, with this name or a path overlapping the new one, would hide the new
   // workspace or turn foreign once the new clone fills its path.
-  const newPath = canonicalPath(plan.target);
+  const newPath = canonicalPathOfMaybeMissing(plan.target).path;
   for (const record of targetWorkspaces(root)) {
     if (
       record.state === 'missing' &&

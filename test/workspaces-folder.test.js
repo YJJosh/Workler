@@ -511,3 +511,16 @@ test('a new target at the path of a deleted one drops the old record', (t) => {
   api.createWorkspace(root, { name: 'new', target, setup: false });
   assert.deepStrictEqual(api.listWorkspaces(root).map((info) => [info.name, info.broken]), [['main', undefined], ['new', undefined]]);
 });
+
+test('a target cannot be the workspaces folder of a project group itself', (t) => {
+  const root = makeProject(t);
+  const group = fs.realpathSync.native(makeTempDir(t));
+  fs.writeFileSync(path.join(group, '.workler'), '');
+  for (const folder of ['.workspaces', '.worktrees']) {
+    assert.throws(
+      () => api.createWorkspace(root, { name: 'hijack', target: path.join(group, folder), setup: false }),
+      (error) => error.code === 'INVALID_OPTIONS',
+      folder,
+    );
+  }
+});
