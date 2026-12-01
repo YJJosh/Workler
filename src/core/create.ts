@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig, readRules, readSetupCommands } from '../config';
-import { CONFIG_FILE, PACKAGE_NAME, ROOT_REMOTE, WORKSPACES_DIR } from '../constants';
+import { CONFIG_FILE, PACKAGE_NAME, ROOT_REMOTE, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
 import { addLineIfMissing, assertInside, canonicalPath } from '../fs-utils';
-import { git, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, localBranchExists } from '../git';
+import { findGitTopLevel, git, isGitTopLevel, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, localBranchExists } from '../git';
 import { forProject, memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
 import { validateBranchName, validateNewWorkspaceName, validateStartRef, validateWorkspaceRefName } from '../names';
@@ -12,7 +12,20 @@ import { applyRules } from '../rules';
 import type { ApplyRulesOutcome, RuleApplyResult } from '../rules';
 import type { SetupOutcome } from '../setup';
 import type { SetupCommand } from '../types';
-import { groupWorkspaceParent, setGroupWorkspaceCopiesLinks, setWorkspaceCopiesLinks } from '../workspaces';
+import {
+  canonicalPathOfMaybeMissing,
+  entryExists,
+  forgetTargetWorkspace,
+  isAtOrBelow,
+  isWorkspacesDirName,
+  groupWorkspaceParent,
+  listWorkspaces,
+  recordTargetWorkspace,
+  setGroupWorkspaceCopiesLinks,
+  setWorkspaceCopiesLinks,
+  targetWorkspaces,
+  workspacesDirName,
+} from '../workspaces';
 import { lockRootsWithSourcesOf, requireProject } from './project';
 import type { ProjectInfo } from './project';
 import { runWorkspaceSetup, validateWorkspaceSetupOptions } from './setup';
@@ -26,6 +39,13 @@ export interface CreateWorkspaceOptions extends WorkspaceSetupOptions {
   branch?: string;
   /** Existing ref to check out; tags and commits are detached. Not with `base` or `branch`. */
   checkout?: string;
+  /**
+   * Absolute path for the clone instead of `<workspaces folder>/<name>`. Nothing may exist there; its parent may,
+   * holding sibling clones that stay untouched. Inside a Git work tree it must be below that repository's
+   * `.workspaces/` or `.worktrees/`. Recorded in the source, so `listWorkspaces`, `removeWorkspace` and
+   * branch-sync find it by `name`. A Git repository only: INVALID_OPTIONS for a project group.
+   */
+  target?: string;
   /** Replace conflicting rule destinations, like `add --force`. */
   force?: boolean;
   /** Copy what `link` rules would symlink; remembered for later `apply` runs. */
@@ -52,7 +72,7 @@ export interface MemberPlan {
   project: string;
   /** The source repository, <group>/<project>. */
   root: string;
-  /** <group>/.worktrees/<name>/<project>. */
+  /** <group>/.workspaces/<name>/<project>. */
   target: string;
   checkout: CheckoutPlan;
   setup: SetupCommand[];
@@ -61,8 +81,10 @@ export interface MemberPlan {
 export interface WorkspacePlan {
   root: string;
   name: string;
-  /** <root>/.worktrees/<name>. */
+  /** <root>/.workspaces/<name> (or .worktrees/<name>), or the `target` option, canonical. */
   target: string;
+  /** True when made at the `target` option's path. */
+  targeted?: boolean;
   /** Absent for a project group; see `projects`. */
   checkout?: CheckoutPlan;
   /** Project group only: one plan per declared project, in file order. */
@@ -124,7 +146,7 @@ function validateOptions(options: CreateWorkspaceOptions): void {
   if (typeof options.name !== 'string') {
     throw new WorklerError('INVALID_OPTIONS', 'workspace name must be a string');
   }
-  for (const key of ['base', 'branch', 'checkout'] as const) {
+  for (const key of ['base', 'branch', 'checkout', 'target'] as const) {
     if (options[key] !== undefined && typeof options[key] !== 'string') {
       throw new WorklerError('INVALID_OPTIONS', `${key} must be a string when provided`);
     }
@@ -141,6 +163,9 @@ function validateOptions(options: CreateWorkspaceOptions): void {
     throw new WorklerError('INVALID_OPTIONS', 'onRuleResult must be a function when provided');
   }
   validateWorkspaceSetupOptions(options);
+  if (options.target !== undefined && (!path.isAbsolute(options.target) || options.target.includes('\0'))) {
+    throw new WorklerError('INVALID_OPTIONS', `target must be an absolute path: ${options.target}`, { target: options.target });
+  }
 
   if (options.branch && options.checkout) {
     throw new WorklerError('INVALID_OPTIONS', '--branch and --checkout cannot be used together');
@@ -210,23 +235,108 @@ function requireCloneableProject(rootInput: string): ProjectInfo {
 export function planWorkspaceCreation(rootInput: string, options: CreateWorkspaceOptions): WorkspacePlan {
   validateOptions(options);
   const info = requireCloneableProject(rootInput);
+  assertTargetAllowed(info, options);
   return info.isGroup ? planGroupLocked(info.root, info.projects, options) : planLocked(info.root, options);
 }
 
+function assertTargetAllowed(info: ProjectInfo, options: CreateWorkspaceOptions): void {
+  if (options.target !== undefined && info.isGroup) {
+    throw new WorklerError(
+      'INVALID_OPTIONS',
+      'target is not supported for a project group; its workspaces are folders in its own workspaces folder',
+      { root: info.root, target: options.target },
+    );
+  }
+}
+
 function workspaceTarget(root: string, name: string): string {
-  const target = path.join(root, WORKSPACES_DIR, name);
-  assertInside(path.join(root, WORKSPACES_DIR), target, 'workspace path escaped .worktrees');
-  let exists = false;
-  try {
-    fs.lstatSync(target);
-    exists = true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  for (const dir of WORKSPACES_DIR_NAMES) {
+    const existing = path.join(root, dir, name);
+    if (entryExists(existing)) {
+      throw new WorklerError('WORKSPACE_EXISTS', `workspace already exists: ${existing}`, { name, path: existing });
+    }
   }
-  if (exists) {
-    throw new WorklerError('WORKSPACE_EXISTS', `workspace already exists: ${target}`, { name, path: target });
-  }
+  assertNameFree(root, name);
+  const workspacesDir = path.join(root, workspacesDirName(root));
+  const target = path.join(workspacesDir, name);
+  assertInside(workspacesDir, target, `workspace path escaped ${path.basename(workspacesDir)}`);
   return target;
+}
+
+// One name per source: branch-sync mirrors a workspace under refs/workler/<name>/. A recorded
+// target whose folder is gone frees its name; `add` drops that record.
+function assertNameFree(root: string, name: string): void {
+  const taken =
+    listWorkspaces(root).find((workspace) => workspace.name === name) ??
+    targetWorkspaces(root).find((workspace) => workspace.name === name && workspace.state !== 'missing');
+  if (taken !== undefined) {
+    throw new WorklerError('WORKSPACE_EXISTS', `workspace already exists: ${name} (${taken.path})`, { name, path: taken.path });
+  }
+}
+
+interface ResolvedTarget {
+  path: string;
+  /** The repository whose work tree holds the target, if any. */
+  enclosing?: string;
+  /** That repository's workspaces folder name the target sits in. */
+  workspacesDir?: string;
+}
+
+// The nearest existing ancestor is resolved through links, so the recorded path is where the clone really is.
+function resolveTarget(root: string, name: string, target: string): ResolvedTarget {
+  assertNameFree(root, name);
+  const { path: resolved, anchor, missing: rest } = canonicalPathOfMaybeMissing(target);
+  if (rest.length === 0) {
+    throw new WorklerError('WORKSPACE_EXISTS', `target already exists: ${target}`, { name, path: target });
+  }
+  // Git trims such a path when it reports a top level, and Windows cannot create it.
+  if (rest.some((part) => /[. ]$/.test(part))) {
+    throw new WorklerError('INVALID_OPTIONS', `target folder names cannot end with a dot or a space: ${target}`, { target });
+  }
+  let anchorIsDirectory = false;
+  try {
+    anchorIsDirectory = fs.statSync(anchor).isDirectory();
+  } catch (_) {
+    // A broken link on the way is not a folder to create the target in.
+  }
+  if (!anchorIsDirectory) {
+    throw new WorklerError('INVALID_OPTIONS', `target is below something that is not a folder: ${anchor}`, { target, path: anchor });
+  }
+  const refuse = (why: string) => new WorklerError('INVALID_OPTIONS', `target ${why}: ${resolved}`, { target, path: resolved });
+  if (
+    resolved.split(path.sep).some((part) => part.toLowerCase() === '.git') ||
+    gitMaybe(canonicalPath(anchor), ['rev-parse', '--is-inside-git-dir']) === 'true'
+  ) {
+    throw refuse('is inside a Git directory');
+  }
+  // A project group would adopt a clone in its workspaces folder as a member of its own workspace.
+  for (let dir = resolved; path.dirname(dir) !== dir; dir = path.dirname(dir)) {
+    if (isWorkspacesDirName(path.basename(dir)) && isPlainWorklerRoot(path.dirname(dir))) {
+      throw refuse(`is inside the workspaces folder of the project group or .workler folder ${path.dirname(dir)}`);
+    }
+  }
+  const top = findGitTopLevel(canonicalPath(anchor));
+  if (top === undefined) {
+    return { path: resolved };
+  }
+  // A clone elsewhere in a work tree would be untracked data there, at risk from `git clean`.
+  const enclosing = canonicalPath(top);
+  const parts = path.relative(enclosing, resolved).split(path.sep);
+  // A folder directly in the workspaces folder is where default workspaces go. The folder must be the
+  // one the repository uses: making the other one would move its lock to a new file mid-operation.
+  const used = workspacesDirName(enclosing);
+  if (parts.length < 3 || parts[0] !== used) {
+    throw refuse(
+      `is inside the Git work tree ${enclosing}; use a path at least two folders below its ${used}/ folder ` +
+        `(${used}/<folder>/<clone>), or outside any repository`,
+    );
+  }
+  return { path: resolved, enclosing, workspacesDir: parts[0] };
+}
+
+// A plain folder with a .workler lists every repository in its workspaces folder as its own.
+function isPlainWorklerRoot(dir: string): boolean {
+  return fs.existsSync(path.join(dir, CONFIG_FILE)) && !isGitTopLevel(dir);
 }
 
 function warnIfLinkedSource(root: string, warnings: string[], label: string): void {
@@ -236,7 +346,12 @@ function warnIfLinkedSource(root: string, warnings: string[], label: string): vo
 }
 
 function planLocked(root: string, options: CreateWorkspaceOptions): WorkspacePlan {
-  const target = workspaceTarget(root, options.name);
+  return planSingle(root, options).plan;
+}
+
+function planSingle(root: string, options: CreateWorkspaceOptions): { plan: WorkspacePlan; placed?: ResolvedTarget } {
+  const placed = options.target === undefined ? undefined : resolveTarget(root, options.name, options.target);
+  const target = placed === undefined ? workspaceTarget(root, options.name) : placed.path;
 
   // A bad rule or ref fails here, before a clone could be left behind.
   applyRules(root, target, { force: options.force === true, copyLinks: options.copyLinks === true, dryRun: true });
@@ -249,7 +364,16 @@ function planLocked(root: string, options: CreateWorkspaceOptions): WorkspacePla
     warnings.push('main project has uncommitted changes; the clone will only contain committed tracked files');
   }
 
-  return { root, name: options.name, target, checkout, setup: readSetupCommands(root), warnings };
+  const plan: WorkspacePlan = {
+    root,
+    name: options.name,
+    target,
+    ...(placed === undefined ? {} : { targeted: true }),
+    checkout,
+    setup: readSetupCommands(root),
+    warnings,
+  };
+  return { plan, placed };
 }
 
 // All-or-nothing: a problem in any member fails before anything is cloned.
@@ -295,6 +419,7 @@ export function createWorkspace(rootInput: string, options: CreateWorkspaceOptio
   const root = info.root;
   const progress = options.onProgress ?? (() => {});
 
+  assertTargetAllowed(info, options);
   const result = withProjectLocks(lockRootsWithSourcesOf(info), `add ${options.name}`, () =>
     info.isGroup ? createGroupLocked(root, info.projects, options, progress) : createSingleLocked(root, options, progress),
   );
@@ -326,22 +451,50 @@ function createSingleLocked(
   options: CreateWorkspaceOptions,
   progress: (message: string) => void,
 ): CreateWorkspaceResult {
-  const plan = planLocked(root, options);
+  const { plan, placed } = planSingle(root, options);
   for (const warning of plan.warnings) {
     progress(`warning: ${warning}`);
   }
 
-  // A workspace hosting nested workspaces never ran `init`.
-  addLineIfMissing(gitInfoExcludePath(root), `${WORKSPACES_DIR}/`);
+  if (placed?.enclosing !== undefined) {
+    addLineIfMissing(gitInfoExcludePath(placed.enclosing), `${placed.workspacesDir}/`);
+  } else if (placed === undefined) {
+    // A workspace hosting nested workspaces never ran `init`.
+    addLineIfMissing(gitInfoExcludePath(root), `${workspacesDirName(root)}/`);
+  }
+  // A record whose folder is gone, with this name or a path overlapping the new one, would hide the new
+  // workspace or turn foreign once the new clone fills its path.
+  const newPath = canonicalPathOfMaybeMissing(plan.target).path;
+  for (const record of targetWorkspaces(root)) {
+    if (
+      record.state === 'missing' &&
+      (record.name === options.name || isAtOrBelow(record.path, newPath) || isAtOrBelow(newPath, record.path))
+    ) {
+      forgetTargetWorkspace(root, record.name);
+    }
+  }
 
   fs.mkdirSync(path.dirname(plan.target), { recursive: true });
+  // Recorded first, and the clone marked by `git clone -c` from its first config write, so whatever
+  // a failed clone leaves is still this workspace for `remove`.
+  const marks: string[] = [];
+  if (placed !== undefined) {
+    recordTargetWorkspace(root, options.name, plan.target);
+    for (const [key, value] of [['workler.root', canonicalPath(root)], ['workler.name', options.name], ['workler.path', plan.target]]) {
+      marks.push('-c', `${key}=${value}`);
+    }
+  }
 
   progress(`cloning ${root}`);
   progress(`     to ${plan.target}`);
   try {
-    git(null, ['clone', '--local', root, plan.target]);
+    git(null, ['clone', '--local', ...marks, root, plan.target]);
   } catch (error) {
-    const partial = fs.existsSync(plan.target)
+    const left = fs.existsSync(plan.target);
+    if (placed !== undefined && !left) {
+      forgetTargetWorkspace(root, options.name);
+    }
+    const partial = left
       ? '\nthe partial clone was left in place so you can inspect or remove it manually'
       : '';
     throw new WorklerError(
@@ -390,8 +543,8 @@ function headState(repo: string): { branch?: string; head?: string; detached: bo
   return { branch: detached ? undefined : abbrev, head: gitMaybe(repo, ['rev-parse', 'HEAD']), detached };
 }
 
-// True for <group>/.worktrees/<name> of a group root, not a group that only sits in a folder named
-// .worktrees. A parent whose .workler does not parse is no group root.
+// True for <group>/.workspaces/<name> of a group root, not a group that only sits in a folder named
+// .workspaces. A parent whose .workler does not parse is no group root.
 function isNestedGroupWorkspace(root: string): boolean {
   try {
     return groupWorkspaceParent(root) !== undefined;
@@ -416,7 +569,7 @@ function createGroupLocked(
   // No info/exclude without a repository; .gitignore matters when the group
   // sits in an outer repository. A nested group workspace is ignored already.
   if (!isNestedGroupWorkspace(root)) {
-    addLineIfMissing(path.join(root, '.gitignore'), `${WORKSPACES_DIR}/`);
+    addLineIfMissing(path.join(root, '.gitignore'), `${workspacesDirName(root)}/`);
   }
 
   fs.mkdirSync(plan.target, { recursive: true });
@@ -665,8 +818,10 @@ function configureWorkspace(root: string, target: string, name: string): void {
   git(target, ['config', '--local', 'workler.root', canonicalRoot]);
   git(target, ['config', '--local', 'workler.name', name]);
 
-  // Clones do not inherit .git/info/exclude, and may host nested workspaces.
-  addLineIfMissing(gitInfoExcludePath(target), `${WORKSPACES_DIR}/`);
+  // Clones do not inherit .git/info/exclude, and may host nested workspaces; an older Workler there uses .worktrees.
+  for (const dir of WORKSPACES_DIR_NAMES) {
+    addLineIfMissing(gitInfoExcludePath(target), `${dir}/`);
+  }
 
   // `clone --local` points origin at the main checkout, so `push origin` would push into it: inherit
   // the main project's real origin, or have none. The way back is always the workler-root remote.

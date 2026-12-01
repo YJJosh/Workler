@@ -62,7 +62,7 @@ With `--dry-run`, actions become `would ...` lines, conflicts are listed with bo
 dry run: nothing will be changed
 conflict copy .env
   source:      /path/to/project/.env
-  destination: /path/to/project/.worktrees/feature-a/.env (existing regular file, contents differ from source)
+  destination: /path/to/project/.workspaces/feature-a/.env (existing regular file, contents differ from source)
 ok     link node_modules (already linked)
 1 conflict; re-run with --force to replace the destination
 ```

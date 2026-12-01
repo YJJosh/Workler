@@ -65,7 +65,7 @@ test('setup lines parse in order, keep the command verbatim, and ignore full-lin
   assert.strictEqual(setupLines.length, 3);
   assert.ok(lines.indexOf(setupLines[0]) > ruleLine);
   assert.strictEqual(setupLines[2], 'would  setup echo "a # b" # not a comment: handed to the shell as written');
-  assert.ok(!fs.existsSync(path.join(root, '.worktrees', 'feat')));
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'feat')));
 
   const quiet = runCli(root, 'add', 'feat', '--dry-run', '--no-setup');
   assert.strictEqual(quiet.status, 0, quiet.stderr);
@@ -79,7 +79,7 @@ test('an empty setup command is a config error reported before anything is clone
     () => api.createWorkspace(root, { name: 'feat' }),
     (error) => error.code === 'CONFIG_INVALID' && error.details.line === 2 && error.details.column === 6,
   );
-  assert.ok(!fs.existsSync(path.join(root, '.worktrees', 'feat')));
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'feat')));
 
   const add = runCli(root, 'add', 'feat');
   assert.strictEqual(add.status, 1);
@@ -147,7 +147,7 @@ test('a failing setup command keeps the workspace, exits non-zero, and hints at 
   assert.match(add.stderr, /^workler: setup command failed in .*feat: .*process\.exit\(3\)"? \(exit code 3\)$/m);
   assert.match(add.stderr, /^the workspace was kept; fix the problem and re-run `workler setup feat`$/m);
 
-  const wsPath = path.join(root, '.worktrees', 'feat');
+  const wsPath = path.join(root, '.workspaces', 'feat');
   assert.ok(fs.existsSync(path.join(wsPath, '.git')));
   assert.strictEqual(git(wsPath, 'config', '--get', 'workler.name'), 'feat');
   assert.deepStrictEqual(readLog(wsPath).map((fields) => fields[0]), ['one']);
@@ -158,20 +158,20 @@ test('a failing setup command keeps the workspace, exits non-zero, and hints at 
     (error) =>
       error.code === 'SETUP_COMMAND_FAILED' &&
       error.details.name === 'feat2' &&
-      error.details.path === path.join(root, '.worktrees', 'feat2') &&
+      error.details.path === path.join(root, '.workspaces', 'feat2') &&
       error.details.exitCode === 3 &&
       error.details.index === 1 &&
       error.details.commandCount === 3 &&
       error.details.results.length === 2,
   );
-  assert.ok(fs.existsSync(path.join(root, '.worktrees', 'feat2', '.git')));
+  assert.ok(fs.existsSync(path.join(root, '.workspaces', 'feat2', '.git')));
 });
 
 test('a command that cannot be started reports the results of the commands before it', (t) => {
   // Moving the workspace away before the third command makes its spawn fail with ENOENT.
   // The hook runs between commands: Windows refuses to rename a running process's cwd.
   const root = makeProject(t, { workler: `setup ${logCommand('one')}\nsetup ${logCommand('two')}\nsetup ${logCommand('never')}\n` });
-  const target = path.join(root, '.worktrees', 'feat');
+  const target = path.join(root, '.workspaces', 'feat');
   assert.throws(
     () =>
       api.createWorkspace(root, {
@@ -202,7 +202,7 @@ test('--no-setup / setup: false skip the commands, and add says how many it skip
   const lines = add.stdout.split('\n');
   const skipped = lines.indexOf('skip   setup (2 commands, --no-setup)');
   assert.ok(skipped >= 0 && skipped < lines.indexOf('done   quiet'), add.stdout);
-  assert.ok(!fs.existsSync(path.join(root, '.worktrees', 'quiet', 'setup.log')));
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'quiet', 'setup.log')));
 
   const dry = runCli(root, 'add', 'dry', '--dry-run', '--no-setup');
   assert.strictEqual(dry.status, 0, dry.stderr);
@@ -386,7 +386,7 @@ test('a guarded command that created its path before failing says the re-run wou
   assert.strictEqual(add.status, 1);
   assert.match(add.stderr, /exit code 7/);
   assert.match(add.stderr, /node_modules now exists, so `workler setup` would skip this command; remove it before re-running/);
-  const ws = path.join(root, '.worktrees', 'feat');
+  const ws = path.join(root, '.workspaces', 'feat');
   assert.ok(fs.existsSync(path.join(ws, 'node_modules')));
 
   const again = runCli(root, 'setup', 'feat');
@@ -411,7 +411,7 @@ test('a guarded command that exits 0 without creating its path is reported, and 
     add.stdout,
     /^warning: \.venv is still missing after `.*` succeeded, so it will run again on every setup; the guard and the command both start from the folder the command runs in$/m,
   );
-  const ws = path.join(root, '.worktrees', 'feat');
+  const ws = path.join(root, '.workspaces', 'feat');
   assert.ok(fs.existsSync(path.join(ws, 'venv')));
   assert.throws(() => git(ws, 'config', '--get-all', 'workler.setupOutput'), 'nothing on record');
 
@@ -461,7 +461,7 @@ test('a guard is judged once every setup line has run, so a later line that crea
   assert.deepStrictEqual(warnings.length, 1, groupAdd.stdout);
   assert.match(warnings[0], /^warning: in tools, \.cache is still missing after `.*` succeeded/);
 
-  fs.rmSync(path.join(group, '.worktrees', 'feat', 'projects', 'api', '.venv'), { recursive: true });
+  fs.rmSync(path.join(group, '.workspaces', 'feat', 'projects', 'api', '.venv'), { recursive: true });
   const seen = [];
   api.setupWorkspace(group, 'feat', { onSetupGuardMissing: (command, index, total, project) => seen.push(`${project} ${command.ifMissing}`) });
   assert.deepStrictEqual(seen, ['tools .cache']);
@@ -477,7 +477,7 @@ test('a guard that is a link to a missing target stops the run instead of counti
   const add = runCli(root, 'add', 'feat');
   assert.strictEqual(add.status, 0, add.stderr);
   assert.match(add.stdout, /^skip   setup .* \(node_modules exists\)$/m);
-  const ws = path.join(root, '.worktrees', 'feat');
+  const ws = path.join(root, '.workspaces', 'feat');
   assert.ok(fs.lstatSync(path.join(ws, 'node_modules')).isSymbolicLink());
 
   fs.rmSync(path.join(root, 'node_modules'), { recursive: true });
@@ -612,7 +612,7 @@ test("add at a group root runs each member's setup commands in its clone, then t
   const after = lines.slice(lines.indexOf('no workspace rules') + 1);
   assert.deepStrictEqual(
     after.map((line) => line.replace(/^setup {2}.*/, 'setup')),
-    ['project projects/api', 'setup', 'project tools', 'setup', 'setup', 'group setup', 'setup', 'done   feat2', `path   ${path.join(root, '.worktrees', 'feat2')}`, ''],
+    ['project projects/api', 'setup', 'project tools', 'setup', 'setup', 'group setup', 'setup', 'done   feat2', `path   ${path.join(root, '.workspaces', 'feat2')}`, ''],
   );
 
   const dry = runCli(root, 'add', 'feat3', '--dry-run');
@@ -623,7 +623,7 @@ test("add at a group root runs each member's setup commands in its clone, then t
     planned.map((line) => line.replace(/^would {2}setup .*/, 'would setup')),
     ['project projects/api', 'would setup', 'project tools', 'would setup', 'would setup', 'group setup', 'would setup', ''],
   );
-  assert.strictEqual(fs.existsSync(path.join(root, '.worktrees', 'feat3')), false);
+  assert.strictEqual(fs.existsSync(path.join(root, '.workspaces', 'feat3')), false);
 
   // A nested group workspace runs the lines from the copied .workler and the clones' committed files.
   const nested = api.createWorkspace(feat, { name: 'agent' });
@@ -642,7 +642,7 @@ test('a failing member command stops the whole run, names the project, and the r
   assert.strictEqual(add.status, 1);
   assert.match(add.stderr, /^workler: projects\/api: setup command failed in .*api: .*process\.exit\(3\)"? \(exit code 3\)$/m);
   assert.match(add.stderr, /^the workspace was kept; fix the problem and re-run `workler setup feat`$/m);
-  const feat = path.join(root, '.worktrees', 'feat');
+  const feat = path.join(root, '.workspaces', 'feat');
   assert.ok(fs.existsSync(path.join(feat, 'tools', '.git')));
   assert.deepStrictEqual(logLabels(path.join(feat, 'tools')), []);
   assert.deepStrictEqual(logLabels(feat), []);
@@ -668,7 +668,7 @@ test('a failing member command stops the whole run, names the project, and the r
       error.details.project === 'projects/api' &&
       error.details.name === 'feat2' &&
       error.details.exitCode === 3 &&
-      error.details.path === path.join(root, '.worktrees', 'feat2', 'projects', 'api'),
+      error.details.path === path.join(root, '.workspaces', 'feat2', 'projects', 'api'),
   );
 });
 
@@ -729,7 +729,7 @@ test("setup commands do not inherit the caller's package-manager variables", (t)
 
   const add = runCli(root, 'add', 'cli');
   assert.strictEqual(add.status, 0, add.stderr);
-  assert.deepStrictEqual(readLog(path.join(root, '.worktrees', 'cli')), [['undefined', 'undefined', 'kept', 'https://registry.example', '/pnpm']]);
+  assert.deepStrictEqual(readLog(path.join(root, '.workspaces', 'cli')), [['undefined', 'undefined', 'kept', 'https://registry.example', '/pnpm']]);
 });
 
 test('WORKLER_NO_SETUP in the environment skips the commands for add, never for workler setup', (t) => {
@@ -740,7 +740,7 @@ test('WORKLER_NO_SETUP in the environment skips the commands for add, never for 
   assert.strictEqual(add.status, 0, add.stderr);
   assert.match(add.stdout, /^skip {3}setup \(1 command, WORKLER_NO_SETUP\)$/m);
   assert.ok(!add.stdout.includes('setup  '));
-  const feat = path.join(root, '.worktrees', 'feat');
+  const feat = path.join(root, '.workspaces', 'feat');
   assert.ok(!fs.existsSync(path.join(feat, 'setup.log')));
 
   const setup = runCli(root, 'setup', 'feat');
@@ -755,7 +755,7 @@ test('WORKLER_NO_SETUP in the environment skips the commands for add, never for 
     const run = runCli(root, 'add', name);
     assert.strictEqual(run.status, 0, run.stderr);
     assert.ok(!run.stdout.includes('skip   setup'), run.stdout);
-    assert.deepStrictEqual(readLog(path.join(root, '.worktrees', name)).map((fields) => fields[0]), ['one']);
+    assert.deepStrictEqual(readLog(path.join(root, '.workspaces', name)).map((fields) => fields[0]), ['one']);
   }
 
   // The API reads no environment: it runs unless told not to.
@@ -804,7 +804,7 @@ test('setupStdio "pipe" hands the API each command\'s output and keeps the calle
   assert.strictEqual(child.status, 0, child.stderr);
   assert.strictEqual(child.stdout.trim(), 'consumer done');
   assert.strictEqual(child.stderr, '');
-  assert.deepStrictEqual(readLog(path.join(root, '.worktrees', 'child')).map((fields) => fields[0]), ['one']);
+  assert.deepStrictEqual(readLog(path.join(root, '.workspaces', 'child')).map((fields) => fields[0]), ['one']);
 });
 
 test('a failing setup command tells API consumers which workspace was created', (t) => {
@@ -815,7 +815,7 @@ test('a failing setup command tells API consumers which workspace was created', 
   assert.strictEqual(error.details.exitCode, 3);
   const created = error.details.workspace;
   assert.strictEqual(created.name, 'feat');
-  assert.strictEqual(created.path, path.join(root, '.worktrees', 'feat'));
+  assert.strictEqual(created.path, path.join(root, '.workspaces', 'feat'));
   assert.strictEqual(created.root, root);
   assert.strictEqual(created.branch, 'feat');
   assert.strictEqual(created.detached, false);
@@ -829,7 +829,7 @@ test('a failing setup command tells API consumers which workspace was created', 
   const groupError = caught(() => api.createWorkspace(group, { name: 'feat' }));
   assert.strictEqual(groupError.code, 'SETUP_COMMAND_FAILED');
   assert.strictEqual(groupError.details.project, 'tools');
-  assert.strictEqual(groupError.details.workspace.path, path.join(group, '.worktrees', 'feat'));
+  assert.strictEqual(groupError.details.workspace.path, path.join(group, '.workspaces', 'feat'));
   assert.deepStrictEqual(groupError.details.workspace.projects.map((member) => member.project), GROUP_PROJECTS);
   assert.ok(groupError.details.workspace.projects.every((member) => !('setup' in member)));
 
@@ -948,8 +948,8 @@ test('a guard path created or replaced by a later setup step is recorded so norm
       `setup ${NODE} -e "const fs=require('node:fs');fs.rmSync('replaced-dir',{recursive:true});fs.mkdirSync('replaced-dir')"\n`,
   );
   api.createWorkspace(root, { name: 'later-guard' });
-  assert.ok(fs.existsSync(path.join(root, '.worktrees', 'later-guard', 'generated-dir')));
-  assert.ok(fs.existsSync(path.join(root, '.worktrees', 'later-guard', 'replaced-dir')));
+  assert.ok(fs.existsSync(path.join(root, '.workspaces', 'later-guard', 'generated-dir')));
+  assert.ok(fs.existsSync(path.join(root, '.workspaces', 'later-guard', 'replaced-dir')));
   api.removeWorkspace(root, 'later-guard');
-  assert.ok(!fs.existsSync(path.join(root, '.worktrees', 'later-guard')));
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'later-guard')));
 });

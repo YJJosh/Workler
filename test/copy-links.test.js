@@ -44,12 +44,12 @@ test('add --copy-links plans and creates copies via the CLI', (t) => {
   const plan = runCli(root, 'add', 'solo', '--copy-links', '--dry-run');
   assert.strictEqual(plan.status, 0, plan.stderr);
   assert.match(plan.stdout, /would {2}copy node_modules -> .*\(link rule, copied instead\)/);
-  assert.ok(!fs.existsSync(path.join(root, '.worktrees', 'solo')));
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'solo')));
 
   const add = runCli(root, 'add', 'solo', '--copy-links');
   assert.strictEqual(add.status, 0, add.stderr);
   assert.match(add.stdout, /^copied node_modules \(link rule, copied instead\)$/m);
-  assert.ok(isRealDirectory(path.join(root, '.worktrees', 'solo', 'node_modules')));
+  assert.ok(isRealDirectory(path.join(root, '.workspaces', 'solo', 'node_modules')));
 });
 
 test('apply --copy-links converts an existing linked workspace without --force, and the mode sticks', (t) => {

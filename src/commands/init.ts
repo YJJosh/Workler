@@ -1,5 +1,6 @@
+import path from 'node:path';
 import { quoteConfigPath } from '../config';
-import { CONFIG_FILE, WORKSPACES_DIR } from '../constants';
+import { CONFIG_FILE } from '../constants';
 import { discoverProjects, initProject } from '../core/project';
 import { WorklerError } from '../errors';
 import { relativeToCwd } from '../fs-utils';
@@ -47,9 +48,9 @@ export function initCommand(args: string[]): void {
   console.log(`ready   ${relativeToCwd(result.workspacesPath)}`);
 
   if (result.gitRepo && result.excludePath) {
-    console.log(`ignored ${WORKSPACES_DIR}/ in ${relativeToCwd(result.excludePath)}`);
+    console.log(`ignored ${path.basename(result.workspacesPath)}/ in ${relativeToCwd(result.excludePath)}`);
   } else if (result.projects.length > 0 && result.gitignorePath) {
-    console.log(`ignored ${WORKSPACES_DIR}/ in ${relativeToCwd(result.gitignorePath)}`);
+    console.log(`ignored ${path.basename(result.workspacesPath)}/ in ${relativeToCwd(result.gitignorePath)}`);
   } else {
     console.log('warning: current folder is not a git repo yet; wrote .gitignore instead of .git/info/exclude');
   }

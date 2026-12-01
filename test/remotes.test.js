@@ -140,7 +140,7 @@ test('a nested workspace points workler-root at its immediate parent', (t) => {
   const nested = api.createWorkspace(parent.path, { name: 'inner' });
 
   assert.strictEqual(remotes(nested.path)['workler-root'], parent.path);
-  assert.strictEqual(nested.path, path.join(parent.path, '.worktrees', 'inner'));
+  assert.strictEqual(nested.path, path.join(parent.path, '.workspaces', 'inner'));
 });
 
 test('branch-sync works over the remote add created, without re-adding it', (t) => {

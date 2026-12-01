@@ -2,7 +2,7 @@
 
 Workler is a local workspace manager. It gives you several parallel checkouts of the same project — one per feature, experiment, or coding agent — each one ready to run.
 
-It does **not** use `git worktree`. Instead, it creates normal local clones under `.worktrees/`. An optional `.workler` file can copy or link untracked things a checkout needs—`node_modules`, `.env`, or local data—into place immediately.
+It does **not** use `git worktree`. Instead, it creates normal local clones under `.workspaces/`. An optional `.workler` file can copy or link untracked things a checkout needs—`node_modules`, `.env`, or local data—into place immediately.
 
 ## The problem
 
@@ -30,7 +30,7 @@ workler add feature-a
 
 Workler:
 
-1. **Clones** the main project into `.worktrees/feature-a` — a full, independent local clone with its own `HEAD`, index, and local branches.
+1. **Clones** the main project into `.workspaces/feature-a` — a full, independent local clone with its own `HEAD`, index, and local branches.
 2. **Creates and checks out a branch** — by default a new branch named after the workspace, started from the main project's current `HEAD`. Bases, existing branches, tags, and detached checkouts are available via `[base]`, `--branch`, and `--checkout` (see [Workspaces & branches](/guide/workspaces)).
 3. **Applies the rules** — `link node_modules` symlinks the workspace's `node_modules` back to the main project's, `copy .env` copies the file in.
 4. **Runs the setup commands** — `pnpm install` here, but only in a workspace where the link found no `node_modules` to point at (see [Setup commands](/guide/setup)).

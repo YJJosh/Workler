@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { pathsReferToSameLocation } from './fs-utils';
 import { displayPath } from './git';
 import { memberPath, sourceBrokenReason } from './groups';
+import { TARGET_MISSING } from './multi-git';
 import type { SyncTarget } from './multi-git';
 
 /** Commit preservation, NOT working-tree cleanliness or a backup guarantee. */
@@ -170,8 +171,12 @@ export function assessHistory(source: string, workspace: string): HistoryAssessm
 }
 
 export function targetHistory(root: string, target: SyncTarget): HistoryAssessment | undefined {
-  // An absent member has no history to delete, but it is not "safe" either.
-  if (target.name === 'main' || (target.project !== undefined && target.broken === 'missing (not cloned)')) return undefined;
+  // An absent member or target clone has no history to delete, but it is not "safe" either.
+  if (
+    target.name === 'main' ||
+    (target.project !== undefined && target.broken === 'missing (not cloned)') ||
+    (target.project === undefined && target.broken === TARGET_MISSING)
+  ) return undefined;
   if (target.broken) return { state: 'unknown', reason: 'workspace repository is missing or broken' };
   if (target.project !== undefined && sourceBrokenReason(root, target.project) !== undefined) {
     return { state: 'unknown', reason: 'source repository is missing, broken or linked' };

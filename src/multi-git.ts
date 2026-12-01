@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { MAIN_WORKSPACE_NAME, WORKSPACES_DIR } from './constants';
+import { MAIN_WORKSPACE_NAME } from './constants';
+import { canonicalPath } from './fs-utils';
 import { git, gitMaybe } from './git';
 import { groupProjects, isGroupWorkspaceDirectory, memberBrokenReason, memberPath, sourceBrokenReason, workspaceProjects } from './groups';
-import { listWorkspaces } from './workspaces';
+import { existingWorkspacesDirs, isAtOrBelow, listWorkspaces, targetWorkspaces } from './workspaces';
 import type { Workspace } from './types';
 
 export interface SyncTarget extends Workspace {
@@ -11,7 +12,14 @@ export interface SyncTarget extends Workspace {
   broken?: string;
   /** Under a group root: the declared project; `name` is the workspace or "main". */
   project?: string;
+  /** Under a group root: the group workspace folder, or the group root for "main". */
+  folder?: string;
 }
+
+/** `broken` of a workspace made at a `target` whose folder is gone: `remove` only forgets it. */
+export const TARGET_MISSING = 'missing (moved or deleted)';
+/** `broken` of a workspace made at a `target` where something else now sits: never deleted. */
+export const TARGET_FOREIGN = 'not the recorded clone (replaced or unrelated)';
 
 export function targetLabel(target: SyncTarget): string {
   return target.project === undefined ? target.name : `${target.name}/${target.project}`;
@@ -35,9 +43,10 @@ export function listSyncTargets(root: string): SyncTarget[] {
 function listRepositorySyncTargets(root: string): SyncTarget[] {
   const targets: SyncTarget[] = listWorkspaces(root).map((workspace) => ({ ...workspace }));
   const known = new Set(targets.map((target) => target.path));
+  const recorded = targetWorkspaces(root).filter((target) => target.state !== 'elsewhere');
+  const holdsRecordedTarget = (dir: string) => recorded.some((target) => isAtOrBelow(target.path, canonicalPath(dir)));
 
-  const workspacesPath = path.join(root, WORKSPACES_DIR);
-  if (fs.existsSync(workspacesPath)) {
+  for (const workspacesPath of existingWorkspacesDirs(root)) {
     for (const entry of fs.readdirSync(workspacesPath, { withFileTypes: true })) {
       if (!entry.isDirectory()) {
         continue;
@@ -50,9 +59,22 @@ function listRepositorySyncTargets(root: string): SyncTarget[] {
             continue;
           }
         } catch (_) {
-          targets.push({ name: entry.name, path: workspacePath, broken: 'missing .git (not a clone)' });
+          if (!holdsRecordedTarget(workspacePath) && !isFolderOfClones(workspacePath)) {
+            targets.push({ name: entry.name, path: workspacePath, broken: 'missing .git (not a clone)' });
+          }
         }
       }
+    }
+  }
+
+  // Listed while broken, so branch-sync keeps their mirrors and `remove` can forget them.
+  for (const target of recorded) {
+    if (target.state !== 'clone') {
+      targets.push({
+        name: target.name,
+        path: target.path,
+        broken: target.state === 'missing' ? TARGET_MISSING : TARGET_FOREIGN,
+      });
     }
   }
 
@@ -61,6 +83,18 @@ function listRepositorySyncTargets(root: string): SyncTarget[] {
     left.name < right.name ? -1 : left.name > right.name ? 1 : left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
   );
   return main ? [main, ...rest] : rest;
+}
+
+// A folder of folders holds `target` clones (<folder>/<repo>), or held them; a failed `add` leaves
+// an empty folder or a partial clone. An empty one is still reported.
+function isFolderOfClones(dir: string): boolean {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (_) {
+    return false;
+  }
+  return entries.length > 0 && entries.every((entry) => entry.isDirectory());
 }
 
 // The sources as "main", then every member of every group workspace. Missing
@@ -73,30 +107,36 @@ function listGroupSyncTargets(root: string, projects: string[]): SyncTarget[] {
       name: MAIN_WORKSPACE_NAME,
       path: source,
       project,
+      folder: root,
       broken: sourceBrokenReason(root, project),
     });
   }
 
-  const workspacesPath = path.join(root, WORKSPACES_DIR);
-  if (!fs.existsSync(workspacesPath)) {
-    return targets;
+  const workspaces: Array<{ name: string; path: string }> = [];
+  for (const workspacesPath of existingWorkspacesDirs(root)) {
+    for (const entry of fs.readdirSync(workspacesPath, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        workspaces.push({ name: entry.name, path: path.join(workspacesPath, entry.name) });
+      }
+    }
   }
-  const entries = fs.readdirSync(workspacesPath, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
-  for (const entry of entries) {
-    const workspacePath = path.join(workspacesPath, entry.name);
+  workspaces.sort((left, right) =>
+    left.name < right.name ? -1 : left.name > right.name ? 1 : left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
+  );
+  for (const workspace of workspaces) {
+    const workspacePath = workspace.path;
     const members = workspaceProjects(workspacePath, projects);
     if (!isGroupWorkspaceDirectory(workspacePath, members)) {
-      targets.push({ name: entry.name, path: workspacePath, broken: 'not a group workspace (no declared project is cloned here)' });
+      targets.push({ name: workspace.name, path: workspacePath, folder: workspacePath, broken: 'not a group workspace (no declared project is cloned here)' });
       continue;
     }
     for (const project of members) {
       const member = memberPath(workspacePath, project);
       targets.push({
-        name: entry.name,
+        name: workspace.name,
         path: member,
         project,
+        folder: workspacePath,
         broken: memberBrokenReason(workspacePath, project),
       });
     }

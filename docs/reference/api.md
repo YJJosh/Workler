@@ -47,14 +47,17 @@ The API and the CLI share the same core: `workler add` and
   Unexpected host failures from Node/Git (for example an I/O permission error)
   may remain ordinary `Error` instances and should still be caught. Codes include
   `ROOT_NOT_FOUND`, `NOT_INITIALIZED`, `NOT_A_GIT_REPO`, `MAIN_WORKSPACE`,
-  `WORKSPACE_EXISTS`, `WORKSPACE_NOT_FOUND`, `WORKSPACE_DIRTY`, `WORKSPACE_HISTORY`,
+  `WORKSPACE_EXISTS`, `WORKSPACE_NOT_FOUND`, `NOT_A_WORKSPACE`, `WORKSPACE_DIRTY`, `WORKSPACE_HISTORY`,
   `BRANCH_EXISTS`, `BAD_REF`, `INVALID_NAME`, `INVALID_OPTIONS`,
   `CONFIG_INVALID`, `RULE_CONFLICT`, `SETUP_FAILED`, `SETUP_COMMAND_FAILED`,
   and `LOCKED`.
-- **Workspaces live in `<root>/.worktrees/<name>`** — the same
+- **Workspaces live in `<root>/.workspaces/<name>`** — the same
   project-local layout the CLI uses, including nested workspaces (pass a
-  workspace's path as the root to manage its own `.worktrees/`). The
-  `.worktrees` containment directory must not be a symlink or junction.
+  workspace's path as the root to manage its own `.workspaces/`). A project
+  that already has `<root>/.worktrees/` (Workler 0.4 or older) keeps using
+  that folder; `workspacesDirName(root)` says which one. Both are read. A
+  workspace made with the `target` option lives at that path instead. Neither
+  containment directory may be a symlink or junction.
 - **A root may be a [project group](/guide/project-groups)**: a non-Git
   folder whose `.workler` declares `project <path>` lines. The same functions
   then create, list, and remove group workspaces; the results carry a
@@ -65,8 +68,10 @@ The API and the CLI share the same core: `workler add` and
 ### `initProject(root): InitResult`
 
 Same as the optional `workler init` helper: creates `.workler` (if missing),
-`.worktrees/`, marks the repository with `workler.*` Git config, and adds
-`.worktrees/` to `.git/info/exclude` (or `.gitignore` for non-Git roots).
+the workspaces folder (`.workspaces/`, or the existing `.worktrees/` of an
+older project; `workspacesPath` in the result), marks the repository with
+`workler.*` Git config, and adds that folder to `.git/info/exclude` (or
+`.gitignore` for non-Git roots).
 Ordinary Git repositories do not need initialization. Idempotent;
 the result reports whether the config file was created. In a non-Git folder
 it declares the repositories `discoverProjects` finds: the result lists them
@@ -119,7 +124,7 @@ checks those members too, without asking for `force`.
 ### `createWorkspace(root, options): CreateWorkspaceResult`
 
 Same semantics as [`workler add`](/reference/cli/add). `options`:
-`{ name, base?, branch?, checkout?, force?, copyLinks?, setup?, setupStdout?, setupStdio?, onSetupOutput? }` with the exact `add` rules.
+`{ name, base?, branch?, checkout?, target?, force?, copyLinks?, setup?, setupStdout?, setupStdio?, onSetupOutput? }` with the exact `add` rules.
 `checkout` is exclusive, while `base` and `branch` may be combined to create
 an explicitly named branch from an explicit start point; `name` alone creates
 a new branch from `HEAD`. Optional `onProgress(message)` and
@@ -127,6 +132,28 @@ a new branch from `HEAD`. Optional `onProgress(message)` and
 result carries `path`, `branch` (undefined when detached), `head`,
 `detached`, `copyLinks`, the structured copy/link `rules` outcome, and the
 `setup` outcome (undefined when `setup: false` skipped the commands).
+
+`target` is `add --target`: an absolute path for the clone instead of
+`<root>/.workspaces/<name>`; the result's `path` is it, canonical (symbolic
+links in its existing parent folders resolved). Nothing may exist there
+(`WORKSPACE_EXISTS`); missing parent folders are created, and an existing
+parent with sibling clones of other repositories is left alone. Inside a Git
+work tree the path must be at least two folders below the workspaces folder
+that repository uses (`workspacesDirName`), as in `.workspaces/<folder>/<clone>`;
+that folder gets an ignore line in its `.git/info/exclude`. Anywhere else in a
+work tree, inside a Git directory (a `.git` folder or a bare repository) or the workspaces folder of a non-Git folder with a `.workler` (such as a project group), below
+a file, a new folder name ending in a dot or space, a relative path, or a
+project group root throw
+`INVALID_OPTIONS` (`details.target`). The source
+records the workspace (`git config workler-workspace.<name>.path`) before
+cloning, and the clone records `workler.path`, so `listWorkspaces`,
+`resolveWorkspacePath`, `removeWorkspace`, `setupWorkspace` and the CLI find it
+by `name`, and a failed clone is still found by `removeWorkspace(root, name,
+{ force: true })`. The name stays unique per repository: any workspace of
+`root` already named `name` throws `WORKSPACE_EXISTS`. It uses `root`'s lock,
+like any other `createWorkspace`. To add a repository to a folder that already
+holds another repository's clone, call `createWorkspace` on that repository
+with a sibling `target`.
 
 `copyLinks: true` is `add --copy-links`: `link` rules are applied as
 independent copies, and their results carry `copiedLink: true` while
@@ -247,10 +274,12 @@ group's own commands.
 
 ### `listWorkspaces(root, options?): WorkspaceInfo[]`
 
-The main project plus every entry under `.worktrees/`, including broken
-ones: `{ name, path, isMain, isClone, broken?, branch?, head?,
+The main project plus every entry under `.workspaces/` and `.worktrees/`, and
+every workspace made with a `target`, including broken ones (a target whose
+folder is gone has `broken: 'missing (moved or deleted)'`, one where something
+else now sits has `broken: 'not the recorded clone (replaced or unrelated)'`): `{ name, path, isMain, isClone, broken?, branch?, head?,
 shortHead?, detached, clean?, history?, projects? }`. `clean` uses the same **file** guard as `remove`
-(untracked and ignored files count as dirty, except, in a workspace, what the project's `.workler` produces: copy and link destinations that are what `apply` makes of their source (a link to it, or a copy with its content, the source reached through real directories), and `setup --if-missing` paths a guarded command created there, per the workspace's record; in the main checkout everything counts, since the rules' sources live there, not their outputs; an empty `.worktrees/`, Workler's own lock directory, does not count either), so for a non-main workspace
+(untracked and ignored files count as dirty, except, in a workspace, what the project's `.workler` produces: copy and link destinations that are what `apply` makes of their source (a link to it, or a copy with its content, the source reached through real directories), and `setup --if-missing` paths a guarded command created there, per the workspace's record; in the main checkout everything counts, since the rules' sources live there, not their outputs; an empty `.workspaces/`, Workler's own lock directory, does not count either), so for a non-main workspace
 `clean === true` means file-clean, **not removable**: history must also be safe.
 
 Under a project group every entry has `projects`, one `{ project, path,
@@ -298,7 +327,16 @@ Throws `WORKSPACE_NOT_FOUND` for unknown names. Under a project group,
 (`"feat/projects/api"`, `"main/tools"`); an undeclared project throws
 `WORKSPACE_NOT_FOUND` too.
 
-### `removeWorkspace(root, name, { force? }): RemoveWorkspaceResult`
+### `removeWorkspace(root, name, { force?, target? }): RemoveWorkspaceResult`
+
+Returns `{ name, path, missing? }`. A workspace made with a `target` is found
+by `name` and goes through the same checks. With `target` (an absolute path),
+a workspace of that name somewhere else throws `WORKSPACE_NOT_FOUND`. When the
+target's folder is already gone, only the record is dropped and the result has
+`missing: true`. When something else sits at the recorded path, it throws
+`NOT_A_WORKSPACE` even with `force`: Workler never deletes a folder it did not
+make. Only the clone is deleted, never the folder that holds it or sibling
+clones, and never the source's branches.
 
 Same as `workler remove`: refuses to remove `main`, and refuses a
 workspace with local data (uncommitted changes, untracked and ignored files;
@@ -331,9 +369,28 @@ folder's name plus a short hash of its canonical path. Use it to inspect the
 mirrors of one group; a repository that belongs to two groups has one such
 namespace per group.
 
+### `identifyWorkspace(dir): WorkspaceIdentity | undefined`
+
+Which repository the Workler clone at exactly `dir` belongs to: `{ root,
+name, path, target, group? }`, with `root` the source repository and `name`
+the workspace name to pass to `removeWorkspace(root, name)`. `target` is true
+for a clone made with the `target` option, and `group` is set for a member
+clone of a project group workspace (remove it with its group workspace).
+Undefined for a main project, a group workspace folder, an unrelated
+repository, and a copied or moved clone (a `target` clone must still be at its
+recorded path and recorded in its source). Reads only.
+
+### `workspacesDirName(root): string`
+
+The workspaces folder name `root` uses for new workspaces and for its lock:
+`".worktrees"` when `<root>/.worktrees` exists (a project from Workler 0.4 or
+older), otherwise `".workspaces"`. Reads only; Workler never renames either
+folder.
+
 ### Constants
 
-`CONFIG_FILE` (`".workler"`), `WORKSPACES_DIR` (`".worktrees"`) and
+`CONFIG_FILE` (`".workler"`), `WORKSPACES_DIR` (`".workspaces"`, the folder
+of new projects), `LEGACY_WORKSPACES_DIR` (`".worktrees"`) and
 `MAIN_WORKSPACE_NAME` (`"main"`, the reserved name of the main project in
 listings) are exported so callers do not hard-code them.
 
@@ -349,9 +406,15 @@ lock: `createWorkspace` releases it before the first command starts, and
 does not block sibling workspaces — nor does anything stop a concurrent
 `removeWorkspace` of the workspace being set up.
 
-- The lock is a JSON file at `<root>/.worktrees/.workler.lock`
+- The lock is a JSON file at `<root>/.workspaces/.workler.lock`, or
+  `<root>/.worktrees/.workler.lock` when that folder exists
   (`projectLockPath(root)` returns it) recording the holder's pid,
   hostname, operation, start time, and a unique ownership token.
+- Workler 0.4 and older always lock `.worktrees/.workler.lock`. In a project
+  that has `.worktrees/`, every version takes the same lock. In a new project
+  with only `.workspaces/`, an older version takes a different lock than this
+  one, so do not run both on it at once; the older version also creates
+  `.worktrees/`, and from then on this version uses that folder too.
 - If the lock is already held, the operation fails immediately with
   `LockError` (`code: "LOCKED"`, with `lockPath` and `holder`). There is
   no built-in waiting — retry at whatever cadence suits the caller.
@@ -363,10 +426,10 @@ does not block sibling workspaces — nor does anything stop a concurrent
   delete the file manually
   if you know the process is gone.
 - Locks are scoped per project root: nested projects lock their own
-  `.worktrees/`, independent of the parent. A parent `fetch`, `sync`, or
+  `.workspaces/`, independent of the parent. A parent `fetch`, `sync`, or
   `branch-sync` also touches its child repositories, so do not run one
   concurrently with a mutation addressed directly to a nested project.
-- A project group locks its own `.worktrees/`. `remove <name>` and
+- A project group locks its own `.workspaces/`. `remove <name>` and
   `apply <name>` hold that lock while they delete or rewrite the workspace,
   so every mutating operation rooted inside it (`add`, `remove`, `apply`,
   `fetch`, `sync`, `branch-sync`, `init`, and the API functions behind them)
@@ -376,8 +439,8 @@ does not block sibling workspaces — nor does anything stop a concurrent
   when `add` runs there (a nested group), and it continues up through every
   enclosing group. A bare `apply` inside a member clone takes the group's
   locks and the source repository's, not the clone's own: it changes the
-  clone itself from the source's rules, not the clone's `.worktrees/`. A
-  workspace nested deeper, inside a member clone's own `.worktrees/`, follows
+  clone itself from the source's rules, not the clone's `.workspaces/`. A
+  workspace nested deeper, inside a member clone's own `.workspaces/`, follows
   the nested-project rule above.
 - `add`, `apply`, `fetch`, `sync`, and `branch-sync` at a group root also
   take the lock of every usable source repository, in declared order: `add`

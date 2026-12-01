@@ -19,7 +19,7 @@ test('initProject creates config, workspaces dir, and git marks', (t) => {
   assert.ok(fs.statSync(result.workspacesPath).isDirectory());
   assert.strictEqual(git(root, 'config', '--get', 'workler.name'), 'main');
   assert.strictEqual(git(root, 'config', '--get', 'workler.root'), root);
-  assert.match(fs.readFileSync(result.excludePath, 'utf8'), /^\.worktrees\/$/m);
+  assert.match(fs.readFileSync(result.excludePath, 'utf8'), /^\.workspaces\/$/m);
 
   assert.strictEqual(api.initProject(root).configCreated, false);
 });
@@ -58,7 +58,7 @@ test('operations use the explicit root and never touch process.cwd()', (t) => {
   process.chdir(neutral);
   try {
     const ws = api.createWorkspace(root, { name: 'feat' });
-    assert.strictEqual(ws.path, path.join(root, '.worktrees', 'feat'));
+    assert.strictEqual(ws.path, path.join(root, '.workspaces', 'feat'));
     assert.deepStrictEqual(
       api.listWorkspaces(root).map((w) => w.name),
       ['main', 'feat'],
@@ -76,7 +76,7 @@ test('operations work in a plain Git repository without .workler or init', (t) =
   const workspace = api.createWorkspace(root, { name: 'x' });
   assert.strictEqual(workspace.rules.ruleCount, 0);
   assert.deepStrictEqual(api.listWorkspaces(root).map((item) => item.name), ['main', 'x']);
-  assert.match(fs.readFileSync(path.join(root, '.git', 'info', 'exclude'), 'utf8'), /^\.worktrees\/$/m);
+  assert.match(fs.readFileSync(path.join(root, '.git', 'info', 'exclude'), 'utf8'), /^\.workspaces\/$/m);
   api.removeWorkspace(root, 'x', { force: true });
 
   const ordinaryDir = makeTempDir(t);
@@ -172,7 +172,7 @@ test('rule conflicts fail setup but leave the clone inspectable; force replaces'
   fs.writeFileSync(path.join(root, 'data.txt'), 'changed\n');
   fs.writeFileSync(path.join(root, '.workler'), 'copy data.txt\n');
 
-  const target = path.join(root, '.worktrees', 'feat');
+  const target = path.join(root, '.workspaces', 'feat');
   assert.throws(
     () => api.createWorkspace(root, { name: 'feat' }),
     (e) => e.code === 'SETUP_FAILED' && /left in place/.test(e.message) && /cannot copy data\.txt/.test(e.message),
@@ -194,7 +194,7 @@ test('invalid .workler reports file, line, and column before cloning', (t) => {
     () => api.createWorkspace(root, { name: 'feat' }),
     (e) => e.code === 'CONFIG_INVALID' && /\.workler:1:1/.test(e.message),
   );
-  assert.strictEqual(fs.existsSync(path.join(root, '.worktrees', 'feat')), false);
+  assert.strictEqual(fs.existsSync(path.join(root, '.workspaces', 'feat')), false);
 });
 
 test('listWorkspaces reports branch, head, clean, and broken metadata', (t) => {
@@ -202,8 +202,8 @@ test('listWorkspaces reports branch, head, clean, and broken metadata', (t) => {
   api.createWorkspace(root, { name: 'clean-ws' });
   const dirty = api.createWorkspace(root, { name: 'dirty-ws' });
   fs.appendFileSync(path.join(dirty.path, 'README.md'), 'local change\n');
-  fs.mkdirSync(path.join(root, '.worktrees', 'junk'));
-  fs.writeFileSync(path.join(root, '.worktrees', 'junk', 'file.txt'), 'not a clone\n');
+  fs.mkdirSync(path.join(root, '.workspaces', 'junk'));
+  fs.writeFileSync(path.join(root, '.workspaces', 'junk', 'file.txt'), 'not a clone\n');
 
   const byName = Object.fromEntries(api.listWorkspaces(root).map((w) => [w.name, w]));
 

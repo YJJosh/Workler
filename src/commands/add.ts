@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { parseCommandArgs } from '../cli-utils';
 import { readRules } from '../config';
 import { PACKAGE_NAME } from '../constants';
@@ -12,20 +13,32 @@ import { findWorklerRoot } from '../workspaces';
 import { printRuleResult, printRuleSummary, setupCallbacks } from './rule-output';
 
 export function addCommand(args: string[]): void {
-  const usage = `${PACKAGE_NAME} add <name> [base] [--branch <branch>] [--checkout <ref>] [--copy-links] [--force] [--no-setup] [--dry-run]`;
+  const usage = `${PACKAGE_NAME} add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>] [--copy-links] [--force] [--no-setup] [--dry-run]`;
   const parsed = parseCommandArgs(args, {
     command: 'add',
     usage,
     booleanFlags: ['--copy-links', '--force', '--no-setup', '--dry-run'],
-    valueFlags: ['--branch', '--checkout'],
+    valueFlags: ['--branch', '--checkout', '--target'],
     minPositionals: 1,
     maxPositionals: 2,
   });
   if (parsed.help) {
-    console.log(`usage: ${usage}`);
+    console.log(`usage: ${usage}
+
+--target <path> clones to that folder instead of <workspaces folder>/<name>.
+Nothing may exist at <path>; its parent may, and sibling clones there stay
+as they are. Inside a Git repository, <path> must be at least two folders
+below the workspaces folder that repository uses (.workspaces/<folder>/<clone>,
+or .worktrees/... where that exists). Folder names cannot end with a dot or
+a space. The workspace keeps <name>: list, path, apply,
+setup, status, branch-sync and remove <name> find it at <path>.`);
     return;
   }
 
+  const target = parsed.flags.target as string | undefined;
+  if (target === '') {
+    throw new Error('--target needs a value');
+  }
   const options: CreateWorkspaceOptions = {
     name: parsed.positionals[0],
     base: parsed.positionals[1],
@@ -33,6 +46,7 @@ export function addCommand(args: string[]): void {
     checkout: parsed.flags.checkout as string | undefined,
     force: parsed.flags.force === true,
     copyLinks: parsed.flags['copy-links'] === true,
+    ...(target === undefined ? {} : { target: path.resolve(target) }),
   };
   const dryRun = parsed.flags['dry-run'] === true;
   // The flag wins the wording when both are present; the effect is the same.

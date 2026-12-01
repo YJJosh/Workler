@@ -18,7 +18,7 @@ This is the building block behind the [`wcd` shell helper](/guide/shell-helper).
 
 ```text
 $ workler path feature-a
-/path/to/project/.worktrees/feature-a
+/path/to/project/.workspaces/feature-a
 ```
 
 ## Errors

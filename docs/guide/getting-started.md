@@ -17,15 +17,15 @@ Run `add` from any Git repository. There is no initialization step and no requir
 workler add feature-a
 ```
 
-Workler excludes `.worktrees/` locally, clones the project into `.worktrees/feature-a`, and creates and checks out a new branch named `feature-a`:
+Workler excludes `.workspaces/` locally, clones the project into `.workspaces/feature-a`, and creates and checks out a new branch named `feature-a`:
 
 ```text
 cloning /path/to/project
-     to /path/to/project/.worktrees/feature-a
+     to /path/to/project/.workspaces/feature-a
 create branch feature-a from HEAD
 no workspace rules
 done   feature-a
-path   /path/to/project/.worktrees/feature-a
+path   /path/to/project/.workspaces/feature-a
 ```
 
 The workspace is a full, independent clone with its own `HEAD`, index, local branches, and fetch state.
@@ -60,7 +60,7 @@ When a workspace also needs a command to become usable — installing dependenci
 setup --if-missing node_modules pnpm install
 ```
 
-[`workler init`](/reference/cli/init) is an optional convenience that creates a commented starter `.workler`, prepares `.worktrees/`, and records the local Git settings. You do not need it before using any command in a Git repository.
+[`workler init`](/reference/cli/init) is an optional convenience that creates a commented starter `.workler`, prepares `.workspaces/`, and records the local Git settings. You do not need it before using any command in a Git repository.
 
 See [Copy & link rules](/guide/rules) and [Setup commands](/guide/setup) for the complete syntax and safety behavior.
 

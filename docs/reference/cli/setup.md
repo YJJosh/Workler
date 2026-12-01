@@ -65,7 +65,7 @@ When stdout is not a terminal, the commands' stdout goes to stderr so Workler's 
 - A command exits non-zero or is killed by a signal — the error names the command and the exit code (in a group, prefixed with the member's project path), and the remaining commands do not run:
 
 ```text
-workler: setup command failed in /path/to/project/.worktrees/feature-a: pnpm install (exit code 1)
+workler: setup command failed in /path/to/project/.workspaces/feature-a: pnpm install (exit code 1)
 the workspace was kept; fix the problem and re-run `workler setup feature-a`
 ```
 

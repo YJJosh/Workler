@@ -5,12 +5,12 @@ description: Create isolated workspaces (full local clones) of a git repository,
 
 # Workler
 
-Workler creates full local clones under `.worktrees/<name>` — **not** `git worktree`. Each clone has its own `HEAD`, index, local branches, and fetch state (multiple workspaces can sit on the same branch via `--checkout`), and with Portler its dev `@` volumes are isolated per clone rather than shared like linked git worktrees.
+Workler creates full local clones under `.workspaces/<name>` (`.worktrees/<name>` in projects that already have that folder) — **not** `git worktree`. Each clone has its own `HEAD`, index, local branches, and fetch state (multiple workspaces can sit on the same branch via `--checkout`), and with Portler its dev `@` volumes are isolated per clone rather than shared like linked git worktrees.
 
 An optional `.workler` at the project root holds `copy`/`link` rules (quote paths with spaces or `#`) and `setup` commands (e.g. `setup --if-missing node_modules pnpm install`); neither `workler init` nor `.workler` is required.
 
 ```
-workler add <name> [base] [--branch <b>] [--checkout <ref>] [--no-setup] [--copy-links] [--force] [--dry-run]
+workler add <name> [base] [--branch <b>] [--checkout <ref>] [--target <path>] [--no-setup] [--copy-links] [--force] [--dry-run]
 workler path <name>                                  # print workspace path
 workler list                                         # workspaces with branch and path
 workler apply [name] [--all] [--force] [--dry-run]   # re-apply copy/link rules
@@ -25,6 +25,7 @@ workler shell-init                                   # eval output to get `wcd <
 - `add <name> [base]`: new branch `<name>` from `HEAD` or `<base>` (`origin/x` sets upstream)
 - `add <name> --branch <b>`: workspace on `<b>` (created from `HEAD` if missing; add `[base]` for a new branch from it)
 - `add <name> --checkout <ref>`: no new branch (existing branch, or tag/commit on detached `HEAD`)
+- `--target <path>`: clone there instead (inside a repo: two folders below its workspaces folder, `.workspaces/<folder>/<clone>` or `.worktrees/...` where that exists); still addressed by `<name>`
 
 Multi-workspace commands (main project + every workspace):
 - `status`: branch, ahead/behind, tracked clean/dirty, and offline `HISTORY` preservation proof
@@ -34,7 +35,7 @@ Multi-workspace commands (main project + every workspace):
 ## Working in a workspace
 
 - Flow: `workler add my-task`, `cd "$(workler path my-task)"`, commit locally, review with `git diff <base>`. Never push unless asked.
-- One workspace per task or agent; `add` clones committed work only. `workler add` inside a workspace nests one under its own `.worktrees/`.
+- One workspace per task or agent; `add` clones committed work only. `workler add` inside a workspace nests one under its own `.workspaces/`.
 - Unfamiliar repos: inspect `.workler` (and every member's in a group) before `setup` shell commands run, or add with `--no-setup`, inspect them, then run `workler setup <name>`. Failed setup keeps the workspace — fix and re-run `workler setup <name>`.
 - Copy/link rules never overwrite a differing destination without `--force` (`--dry-run` previews). Setup commands aren't covered by this and can edit any file they reach (through a `link`, even files in the main checkout); `--dry-run` only lists them.
 
@@ -43,7 +44,7 @@ Multi-workspace commands (main project + every workspace):
 Remove only workspaces you created. Never pass `--force` without asking — it deletes everything (including nested workspaces) with no backup.
 
 1. **Stop Portler** (if used): inside the workspace (or affected group members), run `portler down`, then `portler clean` (`.portler/` is local data; `workler remove --force` would delete the folder while services keep running).
-2. **Remove nested workspaces first**: nonempty `.worktrees/` blocks removal; remove children at their own level after importing their history into the parent.
+2. **Remove nested workspaces first**: nonempty `.workspaces/` blocks removal; remove children at their own level after importing their history into the parent.
 3. **Check `workler status`** at the source/group root: `HISTORY` runs `remove`'s offline proof — every ref, `HEAD`, and reflog commit must be reachable from a direct local source branch/tag or detached source `HEAD` (mirrors, remote-tracking refs, loose objects, and pushed commits do not count; `unknown` blocks — fix inspection instead of forcing).
 4. **Import unpreserved commits deliberately**: review listed commits and ask before discarding rewritten/dropped work (never auto-restore). Run the exact-commit Bash/Git Bash fetch command `status`/refusal prints into an unused source branch (never force-fetch over one or rely on a workspace branch name; in groups, import into that member's source), then rerun `status`.
 5. **Save local files separately**: `clean` (tracked only) and `preserved in source` are not permission to delete; importing history does **not** back up dirty, staged, untracked, or ignored files. `remove` neither refuses nor lists `.workler` outputs, so check what `setup --if-missing` folders hold.
@@ -53,7 +54,7 @@ Full removal rules, limits, and PowerShell/cmd quoting notes: `reference/cli/rem
 
 ## Project groups & Portler
 
-- **Project groups:** a plain folder whose `.workler` lists `project <path>` lines. `workler add feat` clones every member into `.worktrees/feat/` in the same layout on branch `feat`; address one member as `<name>/<project path>` (e.g. `workler path feat/projects/api`). Each member keeps its own `.workler`.
+- **Project groups:** a plain folder whose `.workler` lists `project <path>` lines. `workler add feat` clones every member into `.workspaces/feat/` in the same layout on branch `feat`; address one member as `<name>/<project path>` (e.g. `workler path feat/projects/api`). Each member keeps its own `.workler`.
 - **Portler:** each workspace gets its own ports (and isolated dev `@` volumes, above). Under `--prod`, a top-level `name:` shares volumes across all clones — pass a separate `--volume-set` before changing data. Add `setup portler setup` in `.workler` to run Portler setup in new workspaces.
 
 ## Documentation

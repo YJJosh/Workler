@@ -2,21 +2,22 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { WORKSPACES_DIR } from './constants';
+import { WORKSPACES_DIR_NAMES } from './constants';
 import { LockError } from './errors';
 import type { LockHolder } from './errors';
-import { assertSafeWorkspacesDirectory } from './workspaces';
+import { assertSafeWorkspacesDirectory, workspacesDirPath } from './workspaces';
 
-// A JSON file created with O_EXCL in <root>/.worktrees/. listWorkspaces only
-// reads directories, so it never shows up as a workspace.
+// A JSON file created with O_EXCL in the project's workspaces folder (workspacesDirName). listWorkspaces
+// only reads directories, so it never shows up as a workspace.
 
 const LOCK_FILE_NAME = '.workler.lock';
 // A new lock is briefly empty or partial while its owner writes it, so
 // malformed content is reclaimed only after this age.
 const MALFORMED_LOCK_STALE_MS = 30_000;
 
+/** In the folder `workspacesDirName` picks, so every Workler version that agrees on the folder shares the lock. */
 export function projectLockPath(root: string): string {
-  return path.join(root, WORKSPACES_DIR, LOCK_FILE_NAME);
+  return path.join(workspacesDirPath(root), LOCK_FILE_NAME);
 }
 
 export interface ProjectLock {
@@ -66,8 +67,37 @@ function isStale(lockPath: string, holder: LockHolder | undefined): boolean {
 }
 
 export function acquireProjectLock(root: string, operation: string): ProjectLock {
+  let lock: ProjectLock | undefined = acquireLockFile(root, operation);
+  try {
+    // An older Workler creates .worktrees/ for its own lock; once that exists, the lock lives there.
+    if (projectLockPath(root) !== lock.path) {
+      const moved: ProjectLock = lock;
+      lock = undefined;
+      moved.release();
+      lock = acquireLockFile(root, operation);
+    }
+    // A live lock in the other folder was taken before the folder in use changed; it still counts.
+    for (const name of WORKSPACES_DIR_NAMES) {
+      const other = path.join(root, name, LOCK_FILE_NAME);
+      if (other === lock.path || !fs.existsSync(other)) {
+        continue;
+      }
+      const holder = readLockHolder(other);
+      if (!isStale(other, holder)) {
+        throw new LockError(other, holder);
+      }
+      fs.rmSync(other, { force: true });
+    }
+    return lock;
+  } catch (error) {
+    lock?.release();
+    throw error;
+  }
+}
+
+function acquireLockFile(root: string, operation: string): ProjectLock {
   const lockPath = projectLockPath(root);
-  // init locks before .worktrees/ exists. Reject existing symlinks or junctions
+  // init locks before the workspaces folder exists. Reject existing symlinks or junctions
   // before mkdir; checking again afterwards narrows the substitution race.
   assertSafeWorkspacesDirectory(root);
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });

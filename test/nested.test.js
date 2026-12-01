@@ -5,9 +5,9 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { api, git, makeRepo, makeTempDir } = require('./helpers');
 
-test('an unmarked clone under .worktrees resolves to its plain Git parent and ignores global markers', (t) => {
+test('an unmarked clone under .workspaces resolves to its plain Git parent and ignores global markers', (t) => {
   const root = makeRepo(t, { includeWorkler: false });
-  const partial = path.join(root, '.worktrees', 'partial');
+  const partial = path.join(root, '.workspaces', 'partial');
   fs.mkdirSync(path.dirname(partial));
   git(root, 'clone', '-q', '--local', root, partial);
 
@@ -28,10 +28,10 @@ test('an unmarked clone under .worktrees resolves to its plain Git parent and ig
   }
 });
 
-test('a linked git worktree under .worktrees remains a separate project', (t) => {
+test('a linked git worktree under .workspaces remains a separate project', (t) => {
   const root = makeRepo(t, { includeWorkler: false });
   git(root, 'branch', 'linked');
-  const linked = path.join(root, '.worktrees', 'linked');
+  const linked = path.join(root, '.workspaces', 'linked');
   git(root, 'worktree', 'add', '-q', linked, 'linked');
 
   assert.ok(fs.lstatSync(path.join(linked, '.git')).isFile());
@@ -50,19 +50,19 @@ test('a managed workspace without .workler resolves to itself', (t) => {
   assert.strictEqual(api.inspectProject(workspace.path).parent, root);
 });
 
-test('workspaces nest: each project manages its own .worktrees', (t) => {
+test('workspaces nest: each project manages its own .workspaces', (t) => {
   // .workler is committed, so nested workspaces get the rules from their parent's checkout.
   const root = makeRepo(t, { workler: 'link node_modules\n' });
   api.initProject(root);
 
   const featureA = api.createWorkspace(root, { name: 'feature-a' });
-  assert.strictEqual(featureA.path, path.join(root, '.worktrees', 'feature-a'));
+  assert.strictEqual(featureA.path, path.join(root, '.workspaces', 'feature-a'));
 
   assert.strictEqual(api.inspectProject(featureA.path).initialized, true);
   assert.strictEqual(api.inspectProject(featureA.path).parent, root);
 
   const agent1 = api.createWorkspace(featureA.path, { name: 'agent-1' });
-  assert.strictEqual(agent1.path, path.join(featureA.path, '.worktrees', 'agent-1'));
+  assert.strictEqual(agent1.path, path.join(featureA.path, '.workspaces', 'agent-1'));
   assert.strictEqual(git(agent1.path, 'config', '--get', 'workler.root'), featureA.path);
 
   assert.deepStrictEqual(api.listWorkspaces(root).map((w) => w.name), ['main', 'feature-a']);

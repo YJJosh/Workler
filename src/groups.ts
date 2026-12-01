@@ -2,13 +2,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig } from './config';
-import { CONFIG_FILE, GROUP_WORKSPACE_REFS, ROOT_REMOTE, SETUP_RECORD_FILE, WORKSPACES_DIR } from './constants';
+import { CONFIG_FILE, GROUP_WORKSPACE_REFS, ROOT_REMOTE, SETUP_RECORD_FILE, WORKSPACES_DIR_NAMES } from './constants';
 import { WorklerError } from './errors';
 import { canonicalPath, pathsReferToSameLocation } from './fs-utils';
 import { gitMaybe, hasIndependentGitDirectory, isGitTopLevel } from './git';
 import { readSetupRecordFile } from './setup';
 
-// A group workspace clones every declared repository into .worktrees/<name>/<path>, keeping the layout
+// A group workspace clones every declared repository into .workspaces/<name>/<path>, keeping the layout
 // so relative paths between projects still work. Each clone takes its rules from its own source.
 
 // A Git repository is never a group, whatever its .workler says.
@@ -237,7 +237,7 @@ export function sourceBrokenReason(groupRoot: string, project: string): string |
 
 /**
  * Entries in a group workspace that removal would lose: all but an unchanged .workler copy, members and folders
- * leading to them, `managedPaths` (group rule outputs), the setup record and an empty .worktrees/ left by a lock.
+ * leading to them, `managedPaths` (group rule outputs), the setup record and an empty workspaces folder left by a lock.
  */
 export function groupWorkspaceExtras(dir: string, groupRoot: string, projects: string[], managedPaths: readonly string[] = []): string[] {
   const extras: string[] = [];
@@ -279,8 +279,8 @@ export function groupWorkspaceExtras(dir: string, groupRoot: string, projects: s
         visit(entryPath);
         continue;
       }
-      if (!relative && entry.name === WORKSPACES_DIR && entry.isDirectory()) {
-        if (fs.readdirSync(path.join(dir, WORKSPACES_DIR)).length === 0) {
+      if (!relative && WORKSPACES_DIR_NAMES.includes(entry.name) && entry.isDirectory()) {
+        if (fs.readdirSync(path.join(dir, entry.name)).length === 0) {
           continue;
         }
       }
