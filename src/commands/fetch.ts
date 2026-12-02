@@ -2,7 +2,7 @@ import { parseCommandArgs } from '../cli-utils';
 import { PACKAGE_NAME } from '../constants';
 import { requireRepositoryOrGroup, lockRootsWithSourcesOf } from '../core/project';
 import { withProjectLocks } from '../lock';
-import { fetchOrigin, listSyncTargets, nameWidth, targetLabel } from '../multi-git';
+import { fetchSharingPacks, listSyncTargets, nameWidth, targetLabel } from '../multi-git';
 import { findWorklerRoot } from '../workspaces';
 
 export function fetchCommand(args: string[]): void {
@@ -18,7 +18,9 @@ export function fetchCommand(args: string[]): void {
 
 Runs \`git fetch --prune origin\` in the main project and every workspace.
 Workspaces without an origin remote are skipped with a note. Under a project
-group this covers every member repository of the group and of its workspaces.`);
+group this covers every member repository of the group and of its workspaces.
+Main is fetched first; each workspace then shares main's Git packs through
+hardlinks before its own fetch, so it stores only what main lacks.`);
     return;
   }
 
@@ -34,7 +36,7 @@ group this covers every member repository of the group and of its workspaces.`);
       if (target.broken) {
         line = `skipped (broken: ${target.broken})`;
       } else {
-        const result = fetchOrigin(target.path);
+        const result = fetchSharingPacks(root, target);
         line = result.line;
         if (result.failed) failures++;
       }

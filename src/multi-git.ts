@@ -4,6 +4,7 @@ import { MAIN_WORKSPACE_NAME } from './constants';
 import { canonicalPath } from './fs-utils';
 import { git, gitMaybe } from './git';
 import { groupProjects, isGroupWorkspaceDirectory, memberBrokenReason, memberPath, sourceBrokenReason, workspaceProjects } from './groups';
+import { describePackShare, repackShared, shareMainPacks } from './packs';
 import { existingWorkspacesDirs, isAtOrBelow, listWorkspaces, targetWorkspaces } from './workspaces';
 import type { Workspace } from './types';
 
@@ -199,8 +200,11 @@ export interface FetchResult {
   failed: boolean;
 }
 
-/** Never throws, so one bad remote does not stop the loop over the others. */
-export function fetchOrigin(repo: string): FetchResult {
+/**
+ * Never throws, so one bad remote does not stop the loop over the others. `quiet`: no automatic maintenance
+ * afterwards, which Git would otherwise start in the background.
+ */
+export function fetchOrigin(repo: string, quiet = false): FetchResult {
   const remotes = gitMaybe(repo, ['remote']);
   if (remotes === undefined) {
     return { line: 'failed: git could not list remotes', failed: true };
@@ -211,11 +215,34 @@ export function fetchOrigin(repo: string): FetchResult {
   try {
     // Let fetch report an origin with a missing or bad URL; `remote get-url`
     // would make that look like no origin.
-    git(repo, ['fetch', '--prune', 'origin']);
+    git(repo, [...(quiet ? ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0'] : []), 'fetch', '--prune', 'origin']);
     return { line: 'fetched origin', failed: false };
   } catch (error) {
     return { line: `failed: ${(error as Error).message}`, failed: true };
   }
+}
+
+/**
+ * fetchOrigin for a workspace, sharing its main project's packs first so the fetch stores only what main lacks, then
+ * repacking so the workspace drops its own copies of shared objects. Call it after main was fetched. Never throws.
+ */
+export function fetchSharingPacks(root: string, target: SyncTarget): FetchResult {
+  if (target.name === MAIN_WORKSPACE_NAME) {
+    return fetchOrigin(target.path);
+  }
+  const source = target.project === undefined ? root : memberPath(root, target.project);
+  const share = target.project !== undefined && sourceBrokenReason(root, target.project) !== undefined
+    ? undefined
+    : shareMainPacks(source, target.path);
+  // A background `maintenance --auto` would race the repack below: it can write a multi-pack-index naming packs
+  // the repack then deletes.
+  const fetched = fetchOrigin(target.path, share !== undefined);
+  if (share === undefined) {
+    return fetched;
+  }
+  const repackProblem = share.shared + share.released > 0 ? repackShared(target.path) : undefined;
+  const shared = describePackShare(share, repackProblem);
+  return shared === undefined ? fetched : { ...fetched, line: `${fetched.line}; ${shared}` };
 }
 
 export function nameWidth(targets: SyncTarget[]): number {
