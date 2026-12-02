@@ -413,3 +413,39 @@ test('a link into the copied tree spelled through an alias still matches its cop
   assert.match(again.stdout, /^ok {5}copy node_modules \(destination matches source\)$/m);
   assert.strictEqual(api.removeWorkspace(root, 'feat').path, ws.path);
 });
+
+test('a link to another spelling of the project folder itself is re-aimed at the workspace', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('file symlinks need Developer Mode on Windows');
+    return;
+  }
+  const root = makeProject(t, { workler: 'seed shortcut\ncopy tools\n' });
+  const alias = path.join(makeTempDir(t), 'alias');
+  fs.symlinkSync(root, alias);
+  fs.symlinkSync(alias, path.join(root, 'shortcut'));
+  fs.mkdirSync(path.join(root, 'tools'));
+  fs.symlinkSync(alias, path.join(root, 'tools', 'project'));
+
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  assert.strictEqual(fs.realpathSync(path.join(ws.path, 'shortcut')), fs.realpathSync(ws.path));
+  assert.strictEqual(fs.realpathSync(path.join(ws.path, 'tools', 'project')), fs.realpathSync(ws.path));
+  assert.match(runCli(root, 'apply', 'feat').stdout, /^ok {5}copy tools \(destination matches source\)$/m);
+});
+
+test('copying a link rule whose source leads outside the project keeps links between outside folders', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('file symlinks need Developer Mode on Windows');
+    return;
+  }
+  const root = makeProject(t, { workler: 'link data\n' });
+  const outside = path.join(fs.realpathSync.native(makeTempDir(t)), 'ext');
+  fs.mkdirSync(path.join(outside, 'data'), { recursive: true });
+  fs.mkdirSync(path.join(outside, 'models'));
+  fs.writeFileSync(path.join(outside, 'models', 'v3.bin'), 'model\n');
+  fs.symlinkSync(path.join(outside, 'models', 'v3.bin'), path.join(outside, 'data', 'current-model'));
+  fs.symlinkSync(path.join(outside, 'data'), path.join(root, 'data'));
+
+  const ws = api.createWorkspace(root, { name: 'feat', copyLinks: true, setup: false });
+  assert.strictEqual(fs.readlinkSync(path.join(ws.path, 'data', 'current-model')), path.join(outside, 'models', 'v3.bin'));
+  assert.strictEqual(fs.readFileSync(path.join(ws.path, 'data', 'current-model'), 'utf8'), 'model\n');
+});

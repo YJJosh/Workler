@@ -242,22 +242,28 @@ test('a failed copy reports its own error and leaves no staging folder, even wit
   assert.ok(!fs.existsSync(path.join(ws, 'gocache')));
 });
 
-test('an ordinary copy leaves out a FIFO with a warning', (t) => {
+test('a tree holding a FIFO fails the rule clearly and leaves no staging entry', (t) => {
   if (process.platform === 'win32' || spawnSync('mkfifo', ['--help']).error) {
     t.skip('no mkfifo here');
     return;
   }
-  withNoClone(t);
   const root = makeProject(t, { workler: 'copy run\n' });
   fs.mkdirSync(path.join(root, 'run'));
   fs.writeFileSync(path.join(root, 'run', 'keep.txt'), 'kept\n');
   spawnSync('mkfifo', [path.join(root, 'run', 'daemon.fifo')]);
 
-  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
-  const [run] = ws.rules.results;
-  assert.strictEqual(fs.readFileSync(path.join(ws.path, 'run', 'keep.txt'), 'utf8'), 'kept\n');
-  assert.ok(!fs.existsSync(path.join(ws.path, 'run', 'daemon.fifo')));
-  assert.match(run.warnings[0], /^left out 1 socket, FIFO or device file an ordinary copy cannot make: run\/daemon\.fifo$/);
+  for (const noClone of [false, true]) {
+    if (noClone) withNoClone(t);
+    const name = noClone ? 'copied' : 'cloned';
+    assert.throws(
+      () => api.createWorkspace(root, { name, setup: false }),
+      (error) => error.code === 'SETUP_FAILED' && /daemon\.fifo: not a file, folder or symbolic link/.test(error.message),
+      name,
+    );
+    const ws = path.join(root, '.workspaces', name);
+    assert.deepStrictEqual(stagingLeftovers(ws), [], name);
+    assert.ok(!fs.existsSync(path.join(ws, 'run')), name);
+  }
 });
 
 test('installing a staged copy never replaces what appeared at the destination', (t) => {
@@ -272,6 +278,11 @@ test('installing a staged copy never replaces what appeared at the destination',
 
   assert.throws(() => installNew(stagedFile, path.join(dir, 'taken.txt')), (error) => error.code === 'EEXIST');
   assert.throws(() => installNew(stagedDir, path.join(dir, 'taken-dir')), (error) => error.code === 'EEXIST');
+  if (process.platform !== 'win32') {
+    const stagedLink = path.join(dir, 'staged-link');
+    fs.symlinkSync('staged.txt', stagedLink);
+    assert.throws(() => installNew(stagedLink, path.join(dir, 'taken.txt')), (error) => error.code === 'EEXIST');
+  }
   assert.strictEqual(fs.readFileSync(path.join(dir, 'taken.txt'), 'utf8'), 'user\n');
   installNew(stagedFile, path.join(dir, 'fresh.txt'));
   assert.strictEqual(fs.readFileSync(path.join(dir, 'fresh.txt'), 'utf8'), 'copy\n');

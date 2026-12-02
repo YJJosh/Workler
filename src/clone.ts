@@ -25,8 +25,6 @@ export interface TreeCopy {
   result: CopyResult;
   /** Folders holding a `pyvenv.cfg`, relative with forward slashes ('' for the copy itself). */
   venvs: string[];
-  /** Sockets, FIFOs and devices left out of an ordinary copy, relative with forward slashes. */
-  skipped: string[];
 }
 
 // Set to a non-empty value other than "0" to skip cloning, so tests reach the copy path on any file system.
@@ -50,7 +48,7 @@ export function copyTree(source: string, destination: string): TreeCopy {
     copyWithNode(source, destination);
     // Node's lstat-based copy keeps file times but not folder times.
     const scan = restoreFolderTimes(source, destination);
-    return { result: copiedResult(0, scan.files, disabled ?? 'no clone support on Windows'), venvs: scan.venvs, skipped: [] };
+    return { result: copiedResult(0, scan.files, disabled ?? 'no clone support on Windows'), venvs: scan.venvs };
   }
   if (disabled !== undefined) {
     return walkCopy(source, destination, disabled);
@@ -60,7 +58,7 @@ export function copyTree(source: string, destination: string): TreeCopy {
     if (failure === undefined) {
       const scan = restoreFolderTimes(source, destination);
       const result: CopyResult = scan.files === 0 ? copiedResult(0, 0) : { method: 'cloned', cloned: scan.files, copied: 0 };
-      return { result, venvs: scan.venvs, skipped: [] };
+      return { result, venvs: scan.venvs };
     }
     return walkCopy(source, destination, failure);
   }
@@ -176,15 +174,26 @@ function restoreFolderTimes(source: string, destination: string): Scan {
       }
     }
   };
-  if (fs.lstatSync(destination).isDirectory()) {
+  const root = fs.lstatSync(destination);
+  if (root.isDirectory()) {
     visit('');
-  } else if (fs.lstatSync(destination).isFile()) {
+  } else if (root.isFile()) {
     scan.files = 1;
+  } else if (!root.isSymbolicLink()) {
+    throw specialFileError(destination);
   }
   return scan;
 }
 
+// Sockets, FIFOs and devices: Node cannot make them, and a copy holding them would never match its source.
+function specialFileError(entry: string): Error {
+  return new Error(`cannot copy ${entry}: not a file, folder or symbolic link`);
+}
+
 function noteEntry(scan: Scan, relative: string, entry: fs.Dirent): void {
+  if (!entry.isFile() && !entry.isDirectory() && !entry.isSymbolicLink()) {
+    throw specialFileError(path.join(relative, entry.name));
+  }
   if (entry.isFile()) {
     scan.files++;
     if (entry.name === 'pyvenv.cfg') {
@@ -213,15 +222,14 @@ interface WalkState {
   cloned: number;
   copied: number;
   venvs: string[];
-  skipped: string[];
 }
 
 // lstat-based, so no link is ever followed. Each file is a reflink where the file system allows (Linux Btrfs,
 // XFS); plain COPYFILE_FICLONE would fall back to a full copy silently and hide which one happened.
 function walkCopy(source: string, destination: string, reason?: string): TreeCopy {
-  const state: WalkState = { reason, cloned: 0, copied: 0, venvs: [], skipped: [] };
+  const state: WalkState = { reason, cloned: 0, copied: 0, venvs: [] };
   copyEntry(source, destination, '', state);
-  return { result: copiedResult(state.cloned, state.copied, state.reason), venvs: state.venvs, skipped: state.skipped };
+  return { result: copiedResult(state.cloned, state.copied, state.reason), venvs: state.venvs };
 }
 
 function copyEntry(source: string, destination: string, relative: string, state: WalkState): void {
@@ -241,9 +249,7 @@ function copyEntry(source: string, destination: string, relative: string, state:
     return;
   }
   if (!stat.isFile()) {
-    // A socket or FIFO only means something to the process that made it; Node cannot create one anyway.
-    state.skipped.push(relative);
-    return;
+    throw specialFileError(source);
   }
   copyFile(source, destination, state);
   if (relative !== '' && path.basename(source) === 'pyvenv.cfg') {

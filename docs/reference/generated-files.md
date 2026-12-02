@@ -6,7 +6,7 @@ What Workler creates and configures, and where.
 
 | Path | Created by | Purpose |
 | --- | --- | --- |
-| `.workler` | `workler init` or you | Optional [copy/link rules and setup commands](/reference/configuration). Commit it when used. |
+| `.workler` | `workler init` or you | Optional [copy, link and seed rules and setup commands](/reference/configuration). Commit it when used. |
 | `.workspaces/` | `workler init` / `workler add`; in a group's source repositories also `add`, `apply`, `fetch`, `sync`, and `branch-sync` run at the group root, whose lock lives there | One subdirectory per workspace, and the project lock `.workler.lock`. Never commit it. A project that already has `.worktrees/` (Workler 0.4 or older) keeps using that folder for both instead; workspaces in either folder are read. |
 | `.git/info/exclude` | `workler init` / `workler add` | Gets a line for the workspaces folder (`.workspaces/`, or `.worktrees/` where that is the folder) so workspaces stay invisible to git without touching your committed `.gitignore`. (Outside a git repo, `init` falls back to `.gitignore`.) |
 | `refs/workler/<workspace>/<branch>` | `workler branch-sync` | Read-only mirrors of each workspace's local branches. Inspect with `git for-each-ref refs/workler/`; pruned automatically when a workspace is removed. |
@@ -35,7 +35,7 @@ Each workspace under `.workspaces/<name>` is a normal clone, plus:
 | Remote `origin` | Inherits the main project's fetch URL(s), separate push URL(s), and actual remote-tracking snapshot; relative local URLs are made absolute so they retain their meaning. Synthetic refs created by the local clone are removed. (No `origin` in the main project → none here.) |
 | Remote `workler-root` | Points at the parent project's path; used by [`workler branch-sync`](/reference/cli/branch-sync). Recreated/fixed on every `branch-sync`. |
 | `.git/info/exclude` | Gets `.workspaces/` and `.worktrees/` lines, so the workspace can host nested workspaces made by any Workler version. |
-| Rule outputs | Symlinks from `link` rules and files/folders from `copy` rules, while they are what `apply` makes of their source: the source exists in the main project, reached through real directories, and the destination is a link to it or a copy with its content. Anything else at a destination, a `.env` edited since it was copied or one that was there before the rule, is something `apply` refuses to replace without `--force`, so it counts as local data, as does a destination whose source is gone or behind a symbolic link. Paths filled by a `seed` line or created by a `setup --if-missing <path>` line are also excluded, whatever they hold now, while their filesystem identity still matches `workler.setupOutput` (a path made by hand, in a workspace created with `--no-setup` say, counts as local data). Neither rule outputs nor recorded setup outputs count as dirty for tracked-only `status`/`sync`, and `remove` does not count them as local data either (`apply` and `setup` regenerate them); every other untracked or ignored file makes `remove` refuse without `--force`. |
+| Rule outputs | Symlinks from `link` rules and files/folders from `copy` rules, while they are what `apply` makes of their source: the source exists in the main project, reached through real directories, and the destination is a link to it or a copy with its content. Anything else at a destination, a `.env` edited since it was copied or one that was there before the rule, is something `apply` refuses to replace without `--force`, so it counts as local data, as does a destination whose source is gone or behind a symbolic link. Paths filled by a `seed` line or created by a `setup --if-missing <path>` line are also excluded, whatever they hold now, while their filesystem identity still matches `workler.seedOutput` or `workler.setupOutput` (a path made by hand, in a workspace created with `--no-setup` say, counts as local data). Neither rule outputs nor recorded setup outputs count as dirty for tracked-only `status`/`sync`, and `remove` does not count them as local data either (`apply` and `setup` regenerate them); every other untracked or ignored file makes `remove` refuse without `--force`. |
 
 ## In a project group
 
@@ -43,7 +43,7 @@ A [project group](/guide/project-groups) root is a plain folder, so there is no 
 
 | Path | Created by | Purpose |
 | --- | --- | --- |
-| `.workler` | `workler init` or you | `project <path>` lines naming the repositories below, plus optional group-level copy/link rules and setup commands. |
+| `.workler` | `workler init` or you | `project <path>` lines naming the repositories below, plus optional group-level copy, link and seed rules and setup commands. |
 | `.workspaces/` | `workler init` / `workler add` | One subdirectory per group workspace. |
 | `.gitignore` | `workler init` / `workler add` | Gets a `.workspaces/` line (only matters if the folder sits inside some outer repository). Not written into a nested group workspace, which already lives under an ignored `.workspaces/`. |
 

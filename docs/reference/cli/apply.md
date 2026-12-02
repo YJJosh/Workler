@@ -1,6 +1,6 @@
 # workler apply
 
-(Re-)apply the copy/link rules from `.workler` to workspaces. If the optional file is absent or empty, there are no rules to apply.
+(Re-)apply the copy, link and seed rules from `.workler` to workspaces. If the optional file is absent or empty, there are no rules to apply.
 
 ```bash
 workler apply [name[/<project>]] [--all] [--copy-links | --no-copy-links] [--force] [--dry-run]

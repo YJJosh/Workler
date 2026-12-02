@@ -80,6 +80,11 @@ export function gitInherit(repo: string | null, args: string[]): void {
   }
 }
 
+/** The project a workspace was cloned from (`workler.root`), when `repo` records one. */
+export function recordedRoot(repo: string): string | undefined {
+  return gitMaybe(repo, ['config', '--local', '--get', 'workler.root']) || undefined;
+}
+
 export function localBranchExists(repo: string, branch: string): boolean {
   // --quiet prints nothing, so success is '' and failure is undefined.
   return gitMaybe(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]) !== undefined;

@@ -72,28 +72,37 @@ export function renameWithRetry(from: string, to: string): void {
 
 /**
  * Moves a finished staging entry to `destination`, throwing EEXIST rather than replacing anything that appeared
- * there meanwhile. Atomic for files (a hardlink); a folder is checked just before the rename.
+ * there meanwhile: a file is hardlinked, a link made anew, and a folder renamed onto an empty folder made for it.
  */
 export function installNew(staged: string, destination: string): void {
-  if (fs.lstatSync(staged).isFile()) {
+  const stat = fs.lstatSync(staged);
+  if (stat.isSymbolicLink()) {
+    fs.symlinkSync(fs.readlinkSync(staged), destination);
+  } else if (stat.isDirectory()) {
+    fs.mkdirSync(destination);
+    // POSIX rename replaces only that empty folder (ENOTEMPTY once anything is put in it); Windows refuses it.
+    if (process.platform === 'win32') {
+      fs.rmdirSync(destination);
+    }
+    renameWithRetry(staged, destination);
+    return;
+  } else {
     try {
       fs.linkSync(staged, destination);
-      fs.unlinkSync(staged);
-      return;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
         throw error;
       }
-      // No hardlinks on this file system (FAT, some network shares): fall back to the checked rename.
+      // No hardlinks on this file system (FAT, some network shares).
+      fs.copyFileSync(staged, destination, fs.constants.COPYFILE_EXCL);
+      fs.utimesSync(destination, stat.atime, stat.mtime);
     }
   }
   try {
-    fs.lstatSync(destination);
+    removeStagedTree(staged);
   } catch (_) {
-    renameWithRetry(staged, destination);
-    return;
+    // The copy is in place; a staging name a scanner still holds is harmless.
   }
-  throw Object.assign(new Error(`EEXIST: ${destination} appeared while it was being copied`), { code: 'EEXIST' });
 }
 
 /** Deletes a staging or backup entry Workler made, first making read-only folders in it writable so it can be emptied. */
@@ -221,8 +230,13 @@ function placeBelow(roots: string[], target: string): string | undefined {
   if (!path.isAbsolute(target) || roots.length === 0) {
     return undefined;
   }
-  const resolved = folderSpelling(target);
-  for (const spelling of resolved === target ? [target] : [target, resolved]) {
+  // The full resolution only counts when it lands on a root itself: an alias of the project folder.
+  const whole = canonicalPath(target);
+  const spellings = [...new Set([target, folderSpelling(target)])];
+  if (roots.some((root) => path.relative(root, whole) === '')) {
+    return '';
+  }
+  for (const spelling of spellings) {
     for (const root of roots) {
       const inside = path.relative(root, spelling);
       if (inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) {
@@ -258,16 +272,14 @@ export interface ProjectPair {
 }
 
 /**
- * The pair for a rule at `targetPath` whose files come from `content`. When `content` is not below `project` (a
- * nested workspace's parent links the folder to its own main project), that project also counts as the project.
+ * The pair for a rule whose files come from `content`. When `project` is itself a workspace whose link led into its
+ * own main project (`mainOfProject`, its recorded root), that main project also counts as the project.
  */
-export function projectPairFor(project: string, workspace: string, targetPath: string, content: string): ProjectPair {
-  const parts = targetPath.split('/');
-  const resolved = path.resolve(content);
-  const tail = resolved.split(path.sep).slice(-parts.length);
-  const below = tail.length === parts.length && tail.every((part, index) => part === parts[index]);
-  const owner = below ? path.join(resolved, ...parts.map(() => '..')) : undefined;
-  return owner === undefined || pathsReferToSameLocation(owner, project) ? { project, workspace } : { project, workspace, projectAlias: owner };
+export function projectPairFor(project: string, workspace: string, content: string, mainOfProject: string | undefined): ProjectPair {
+  if (mainOfProject === undefined || placeBelow(rootSpellings(project), content) !== undefined || placeBelow(rootSpellings(mainOfProject), content) === undefined) {
+    return { project, workspace };
+  }
+  return { project, workspace, projectAlias: mainOfProject };
 }
 
 function projectSpellings(pair: ProjectPair | undefined, side: 'project' | 'workspace'): string[] {

@@ -1,4 +1,4 @@
-# Copy & link rules
+# Copy, link & seed rules
 
 The optional `.workler` file at the project root declares what a fresh workspace needs. Without it, Workler simply creates the clone and branch. When present, it is applied automatically at the end of `workler add` and can be re-applied with [`workler apply`](/reference/cli/apply).
 
@@ -46,7 +46,7 @@ setup --if-missing node_modules npm install
 
 - `add` copies the main project's `node_modules` into the new workspace, cloned where the file system allows (see [Clones and copies](#clones-and-copies)), before any setup command runs. The guarded `npm install` then sees `node_modules` and is skipped; in a project with no `node_modules` yet, the seed is skipped and the install runs instead.
 - From then on the folder is the workspace's own. `npm install` or anything else may change it; `apply` never compares, replaces or re-seeds it (`ok     seed node_modules (already seeded)`), not even with `--force`. `apply` seeds only a path where nothing exists, such as one you deleted.
-- Workler records the seeded folder in the workspace, so [`workler remove`](/reference/cli/remove), `list` and `status` never count it as local data, whatever it holds now. That ends when the folder itself is replaced (deleted and made again; emptying and refilling it keeps it), and when you remove the `seed` line from `.workler`. On a file system that reports no creation time, Workler cannot tell the folder from a replacement, so it records nothing, says so in a `warning:` line, and `remove` counts the folder as local data.
+- Workler records the seeded folder in the workspace, so [`workler remove`](/reference/cli/remove), `list` and `status` never count it as local data, whatever it holds now. That ends when the seeded entry itself is replaced (deleted and made again, as an editor that saves a seeded file through a new file does; emptying and refilling a folder keeps it), and when you remove the `seed` line from `.workler`. On a file system that reports no creation time, Workler cannot tell the folder from a replacement, so it records nothing, says so in a `warning:` line, and `remove` counts the folder as local data.
 - A missing source is skipped, as for `copy`. Paths follow the same rules and overlap checks as `copy` and `link`, and seeds work the same way in [project groups](/guide/project-groups).
 
 Seed only what the workspace can rebuild, as with `setup --if-missing`: removing the workspace deletes it without asking. Workler releases before this one stop at a `.workler` with a `seed` line (`unknown action "seed"`).
@@ -84,7 +84,7 @@ copied cache (mixed: 41,233 cloned, 12 copied)
 | Linux (Btrfs, XFS and other file systems with reflinks) | Each file is cloned on its own. When the file system refuses (ext4, tmpfs, another file system), the rest of the rule is copied instead, and a rule that cloned some files first reports `mixed` with both counts. |
 | Windows | Always an ordinary copy; junctions in the tree stay junctions. |
 
-Workler reports `cloned` only after the file system made a clone; it never claims one it did not verify, and it never falls back to a link. Symlinks are always copied as links, with their targets as written; modes and timestamps are kept (a macOS clone drops setuid and setgid bits). An ordinary copy leaves out sockets, FIFOs and device files, with a `warning:` line naming them.
+Workler reports `cloned` only after the file system made a clone; it never claims one it did not verify, and it never falls back to a link. Symlinks are always copied as links, with their targets as written; modes and timestamps are kept (a macOS clone drops setuid and setgid bits). A tree holding sockets, FIFOs or device files cannot be copied: the rule fails and names the entry.
 
 Two things to know about clones:
 

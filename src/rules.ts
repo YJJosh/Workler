@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { copyTree, describeCopyResult } from './clone';
 import type { CopyResult, TreeCopy } from './clone';
-import { quoteConfigPath, readRules } from './config';
+import { readRules } from './config';
+import { recordedRoot } from './git';
 import { WorklerError } from './errors';
 import {
   assertInside,
+  canonicalPath,
   findSymlinkAncestor,
   isCorrectSymlink,
   projectPairFor,
@@ -236,10 +238,11 @@ function stagingPath(destination: string, suffix: 'tmp' | 'bak'): string {
 }
 
 // Built under a temporary name and moved into place, so an interrupted copy never looks finished.
-function installStaged<T>(destination: string, createStaged: (staged: string) => T): T {
+function installStaged<T>(destination: string, createStaged: (staged: string) => T, beforeInstall?: (staged: string) => void): T {
   const staged = stagingPath(destination, 'tmp');
   try {
     const created = createStaged(staged);
+    beforeInstall?.(staged);
     installNew(staged, destination);
     return created;
   } catch (error) {
@@ -358,7 +361,7 @@ function applyCopy(
   // source is often itself a link, and copying that would make another link.
   const content = copiedLink ? fs.realpathSync(source) : source;
   if (copiedLink) {
-    pair = projectPairFor(pair.project, pair.workspace, rule.targetPath, content);
+    pair = projectPairFor(pair.project, pair.workspace, content, recordedRoot(pair.project));
   }
 
   let replaced: string | undefined;
@@ -400,23 +403,37 @@ function applySeed(source: string, destination: string, rule: WorklerRule, optio
     return { ...base, status: 'planned' };
   }
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  const copy = copyBuilder(source, destination, source, pair);
-  // Taken from the staged entry: once moved in, the destination could already be something else's.
-  const { copied, id } = installStaged(destination, (staged) => ({ copied: copy(staged), id: seedIdentity(staged) }));
+  // Recorded from the staged entry before it is moved in, so a failed record never leaves an unrecorded seed and a
+  // replacement that slips in afterwards is not the recorded entry. A folder or hardlinked file keeps its identity.
+  let id: string | undefined;
+  const copied = installStaged(destination, copyBuilder(source, destination, source, pair), (staged) => {
+    id = seedIdentity(staged);
+    if (id !== undefined) {
+      recordSeededPath(pair.workspace, rule.targetPath, id);
+    }
+  });
+  const installed = seedIdentity(destination);
+  if (id !== undefined && installed !== undefined && installed !== id) {
+    recordSeededPath(pair.workspace, rule.targetPath, installed);
+  }
   const outcome = copyOutcome(rule, copied);
   if (id === undefined) {
     outcome.warnings = [
       ...(outcome.warnings ?? []),
       `${rule.targetPath} was seeded, but this file system reports no creation time, so Workler cannot tell it apart from a replacement later; remove counts it as local data`,
     ];
-  } else {
-    recordSeededPath(pair.workspace, rule.targetPath, id);
   }
   return { ...base, status: 'applied', ...outcome };
 }
 
 function copyBuilder(content: string, destination: string, source: string, pair: ProjectPair): (staged: string) => TreeCopy {
   return (staged) => {
+    // `content` itself is not resolved: a link there is copied as a link, never walked.
+    const walked = path.join(canonicalPath(path.dirname(content)), path.basename(content));
+    const inside = path.relative(walked, canonicalPath(path.dirname(staged)));
+    if (!inside.startsWith('..') && !path.isAbsolute(inside)) {
+      throw new Error(`cannot copy ${content} to ${destination}: the destination is inside what it copies`);
+    }
     const copied = copyTree(content, staged);
     // Absolute links still point at the source or elsewhere in the main project. `staged` is a temporary name;
     // `source` is passed so links written through its alias count too.
@@ -428,10 +445,6 @@ function copyBuilder(content: string, destination: string, source: string, pair:
 function copyOutcome(rule: WorklerRule, copied: TreeCopy): Pick<RuleApplyResult, 'copy' | 'warnings'> {
   const inRule = (relative: string): string => (relative === '' ? rule.targetPath : `${rule.targetPath}/${relative}`);
   const warnings = copied.venvs.map((venv) => venvWarning(inRule(venv)));
-  if (copied.skipped.length > 0) {
-    const shown = copied.skipped.slice(0, 3).map(inRule).join(', ');
-    warnings.push(`left out ${copied.skipped.length} socket, FIFO or device file${copied.skipped.length === 1 ? '' : 's'} an ordinary copy cannot make: ${shown}${copied.skipped.length > 3 ? ', ...' : ''}`);
-  }
   return { copy: copied.result, ...(warnings.length > 0 ? { warnings } : {}) };
 }
 
@@ -445,10 +458,12 @@ function entryExists(entry: string): boolean {
 }
 
 function venvWarning(venv: string): string {
+  // Only a plain path goes into the example command: a shell would expand anything else.
+  const shown = /^[\w./-]+$/.test(venv) ? venv : '<path>';
   return (
     `${venv} is a Python virtual environment: its scripts and pyvenv.cfg point at the main project's, so pip install here ` +
     `would change the main project. Remove the rule for it and create one per workspace instead: ` +
-    `setup --if-missing ${quoteConfigPath(venv)} python3 -m venv ${quoteConfigPath(venv)}`
+    `setup --if-missing ${shown} python3 -m venv ${shown}`
   );
 }
 

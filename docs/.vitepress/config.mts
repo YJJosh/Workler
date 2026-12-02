@@ -52,7 +52,7 @@ export default defineConfig({
           text: "Core concepts",
           items: [
             { text: "Workspaces & branches", link: "/guide/workspaces" },
-            { text: "Copy & link rules", link: "/guide/rules" },
+            { text: "Copy, link & seed rules", link: "/guide/rules" },
             { text: "Setup commands", link: "/guide/setup" },
             { text: "Safety, --force, --dry-run", link: "/guide/safety" },
           ],

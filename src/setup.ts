@@ -263,7 +263,7 @@ export function readSetupRecordFile(dir: string): SetupRecordFile | undefined {
   }
 }
 
-// A file without seeds reads exactly as before seeds existed.
+// Without seeds the file has only `setupOutput`, the format every Workler version reads.
 function serializeSetupRecord(setup: string[], seed: string[]): string {
   return `${JSON.stringify(seed.length === 0 ? { setupOutput: setup } : { setupOutput: setup, seedOutput: seed }, null, 2)}\n`;
 }
