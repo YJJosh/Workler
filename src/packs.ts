@@ -1,6 +1,7 @@
 // Lets a workspace share the main project's Git packs through hardlinks instead of storing its own copies.
 // Each shared pack carries a Workler-marked .keep, so Git never rewrites it; see docs/guide/sync.md, "Shared packs".
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathsReferToSameLocation } from './fs-utils';
 import { git, gitConfigUnset, gitMaybe } from './git';
@@ -108,55 +109,68 @@ export function markClonePacks(main: string, workspace: string): void {
   try {
     const mainObjects = objectsDir(main);
     const workspaceObjects = objectsDir(workspace);
-    if (mainObjects === undefined || workspaceObjects === undefined) {
+    if (mainObjects === undefined || workspaceObjects === undefined || pathsReferToSameLocation(mainObjects, workspaceObjects)) {
       return;
     }
     for (const pack of listPacks(path.join(mainObjects, 'pack')) ?? []) {
-      markIfLinked(pack, { hash: pack.hash, dir: path.join(workspaceObjects, 'pack') });
+      const target: Pack = { hash: pack.hash, dir: path.join(workspaceObjects, 'pack') };
+      if (!exists(packFile(target, 'keep')) && sameFile(packFile(pack, 'pack'), packFile(target, 'pack')) && sameFile(packFile(pack, 'idx'), packFile(target, 'idx'))) {
+        fs.writeFileSync(packFile(target, 'keep'), KEEP_MARKER, { flag: 'wx' });
+      }
     }
   } catch (_) {
     // Sharing is an optimisation; the clone is complete without it.
   }
 }
 
-function markIfLinked(source: Pack, target: Pack): boolean {
-  if (exists(packFile(target, 'keep')) || !sameFile(packFile(source, 'pack'), packFile(target, 'pack')) || !sameFile(packFile(source, 'idx'), packFile(target, 'idx'))) {
-    return false;
-  }
-  fs.writeFileSync(packFile(target, 'keep'), KEEP_MARKER, { flag: 'wx' });
-  return true;
-}
-
 const PENDING_REPACK_KEY = 'workler.repackPending';
 const WORKLER_LOCK_PREFIX = 'workler ';
-// Git gives up on a gc.pid older than this (builtin/gc.c); a crashed Workler's lock is cleared after the same time.
+// Git ignores a gc.pid older than this (builtin/gc.c); Workler treats a lock it cannot check the same way.
 const STALE_LOCK_MS = 12 * 60 * 60 * 1000;
 
-// Git's maintenance lock keeps `git maintenance` (and so auto-maintenance) out while packs are linked and repacked;
-// a running `git gc` announces itself in gc.pid. Undefined when either is busy.
-function lockMaintenance(gitDir: string, objects: string): (() => void) | undefined {
+// Held while packs are linked and repacked: Git's maintenance lock keeps `git maintenance` (and auto-maintenance)
+// out, and a running `git gc` announces itself in gc.pid. A string says why not.
+function lockMaintenance(gitDir: string, objects: string): (() => void) | string {
   const lock = path.join(objects, 'maintenance.lock');
-  if (ageMs(path.join(gitDir, 'gc.pid')) < STALE_LOCK_MS) {
-    return undefined;
-  }
-  // A lock a crashed Workler left behind; Git's own locks are never removed.
-  if (ageMs(lock) >= STALE_LOCK_MS && readText(lock).startsWith(WORKLER_LOCK_PREFIX)) {
-    fs.rmSync(lock, { force: true });
-  }
   try {
-    fs.writeFileSync(lock, `${WORKLER_LOCK_PREFIX}${process.pid}\n`, { flag: 'wx' });
-  } catch (_) {
-    return undefined;
+    if (holderAlive(path.join(gitDir, 'gc.pid'), '')) {
+      return 'git gc is running in the workspace';
+    }
+    if (readText(lock).startsWith(WORKLER_LOCK_PREFIX) && !holderAlive(lock, WORKLER_LOCK_PREFIX)) {
+      fs.rmSync(lock, { force: true });
+    }
+    fs.writeFileSync(lock, `${WORKLER_LOCK_PREFIX}${process.pid} ${os.hostname()}\n`, { flag: 'wx' });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'EEXIST' ? 'Git maintenance is running in the workspace' : `could not take Git's maintenance lock (${code ?? (error as Error).message})`;
   }
-  return () => fs.rmSync(lock, { force: true });
+  return () => {
+    try {
+      fs.rmSync(lock, { force: true });
+    } catch (_) {
+      // Left behind, it is recognised as Workler's and cleared once this process is gone.
+    }
+  };
 }
 
-// Infinity when the file does not exist.
-function ageMs(file: string): number {
+// For a `<prefix><pid> <host>` file (Git's gc.pid has no prefix): alive while that process runs on this host, and
+// for 12 hours when it ran elsewhere or cannot be read. False when the file does not exist.
+function holderAlive(file: string, prefix: string): boolean {
+  let stat: fs.Stats;
   try {
-    return Date.now() - fs.statSync(file).mtimeMs;
+    stat = fs.statSync(file);
   } catch (_) {
-    return Infinity;
+    return false;
+  }
+  const match = new RegExp(`^${prefix}(\\d+) (\\S+)`).exec(readText(file));
+  if (match === null || match[2] !== os.hostname()) {
+    return Date.now() - stat.mtimeMs < STALE_LOCK_MS;
+  }
+  try {
+    process.kill(Number(match[1]), 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
   }
 }
 
@@ -179,14 +193,23 @@ export function fetchWithSharedPacks<T>(main: string, workspace: string, fetch: 
     return { fetched: fetch(false), line: ready === '' ? undefined : `packs not shared: ${ready}` };
   }
   const unlock = lockMaintenance(ready.gitDir, ready.workspaceObjects);
-  if (unlock === undefined) {
-    return { fetched: fetch(false), line: 'packs not shared: Git maintenance is running in the workspace' };
+  if (typeof unlock === 'string') {
+    return { fetched: fetch(false), line: `packs not shared: ${unlock}` };
   }
   try {
+    // Set before any pack changes, so an interrupted run still repacks next time.
+    const wasPending = gitMaybe(workspace, ['config', '--local', '--get', PENDING_REPACK_KEY]) === 'true';
+    if (!wasPending && gitMaybe(workspace, ['config', '--local', PENDING_REPACK_KEY, 'true']) === undefined) {
+      return { fetched: fetch(false), line: 'packs not shared: Git could not write the workspace config' };
+    }
     const share = linkMainPacks(ready.mainPacks, path.join(ready.workspaceObjects, 'pack'));
     const fetched = fetch(true);
-    const pending = gitMaybe(workspace, ['config', '--local', '--get', PENDING_REPACK_KEY]) === 'true';
-    const repackProblem = share.shared + share.released > 0 || pending ? repackShared(workspace) : undefined;
+    let repackProblem: string | undefined;
+    if (share.shared + share.released > 0 || wasPending) {
+      repackProblem = repackShared(workspace);
+    } else {
+      gitMaybe(workspace, ['config', '--local', '--unset', PENDING_REPACK_KEY]);
+    }
     return { fetched, line: describePackShare(share, repackProblem) };
   } finally {
     unlock();
@@ -261,8 +284,9 @@ function linkMainPacks(mainPacks: Pack[], workspacePackDir: string): PackShare {
 
     for (const pack of mainPacks) {
       const target: Pack = { hash: pack.hash, dir: workspacePackDir };
-      const linked = exists(packFile(target, 'pack')) ? markIfLinked(pack, target) : linkPack(pack, target);
-      if (linked) {
+      // A pack the workspace already has stays as it is: marking a pack a running repack has listed would let that
+      // repack delete it. `add` marks clone-time hardlinks before anything else uses the clone.
+      if (!exists(packFile(target, 'pack')) && linkPack(pack, target)) {
         result.shared++;
         result.bytes += fs.statSync(packFile(target, 'pack')).size;
       }
@@ -274,9 +298,8 @@ function linkMainPacks(mainPacks: Pack[], workspacePackDir: string): PackShare {
   return result;
 }
 
-// The .keep comes first: Git up to 2.42 lists packs by their .pack file and deletes unkept ones a repack folded in,
-// so a .pack must never be visible without it. The .idx comes last, since newer Git lists packs by it. A pack main
-// deleted meanwhile is skipped; any other failure removes this pack's files and is thrown.
+// .keep first, since Git up to 2.42 lists packs by their .pack and deletes unkept ones it folded; .idx last, since newer
+// Git lists packs by it. A pack main deleted meanwhile is skipped; other failures remove this pack's files and throw.
 function linkPack(source: Pack, target: Pack): boolean {
   const made: string[] = [];
   try {
@@ -301,15 +324,11 @@ function linkPack(source: Pack, target: Pack): boolean {
   }
 }
 
-/**
- * Repacks the workspace's own objects without the shared ones, which stay in their kept packs. `-k` keeps
- * unreachable objects instead of dropping them, so nothing the workspace could reach before is lost. A repack that
- * does not finish is retried on the next fetch.
- */
+// Repacks the workspace's own objects without the shared ones in kept packs. `-A` turns unreachable objects loose
+// with their pack's age instead of dropping them, so Git's own gc prunes them on its usual schedule.
 function repackShared(workspace: string): string | undefined {
   try {
-    git(workspace, ['config', '--local', PENDING_REPACK_KEY, 'true']);
-    git(workspace, ['repack', '-a', '-d', '-k', '-q', '--no-write-bitmap-index', '--no-pack-kept-objects']);
+    git(workspace, ['repack', '-A', '-d', '-q', '--no-write-bitmap-index', '--no-pack-kept-objects']);
     gitConfigUnset(workspace, PENDING_REPACK_KEY);
     return undefined;
   } catch (_) {

@@ -218,8 +218,14 @@ test('add marks clone-time packs, and fetch repairs, retries and holds back as n
   assert.throws(() => git(ws.path, 'config', '--get', 'workler.repackPending'), 'the repack ran');
   git(ws.path, 'fsck', '--full');
 
-  // Git's maintenance lock (or a running gc) holds sharing back.
+  // A lock a Workler process left when it was stopped is cleared.
   const lock = path.join(ws.path, '.git', 'objects', 'maintenance.lock');
+  fs.writeFileSync(lock, `workler ${require('./helpers').deadPid()} ${require('node:os').hostname()}\n`);
+  pushManyObjects(t, remote, 'batch1b');
+  assert.match(runCli(root, 'fetch').stdout, /^feat\s+fetched origin; shared 1 pack, /m);
+  assert.ok(!fs.existsSync(lock));
+
+  // Git's maintenance lock (or a running gc) holds sharing back.
   fs.writeFileSync(lock, '');
   pushManyObjects(t, remote, 'batch2');
   const held = runCli(root, 'fetch');

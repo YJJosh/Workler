@@ -201,10 +201,10 @@ export interface FetchResult {
 }
 
 /**
- * Never throws, so one bad remote does not stop the loop over the others. `quiet`: no automatic maintenance
- * afterwards, which Git would otherwise start in the background.
+ * Never throws, so one bad remote does not stop the loop over the others. `config`: `-c` settings for this fetch,
+ * such as when Git's automatic maintenance afterwards may run.
  */
-export function fetchOrigin(repo: string, quiet = false): FetchResult {
+export function fetchOrigin(repo: string, config: Record<string, string> = {}): FetchResult {
   const remotes = gitMaybe(repo, ['remote']);
   if (remotes === undefined) {
     return { line: 'failed: git could not list remotes', failed: true };
@@ -215,30 +215,30 @@ export function fetchOrigin(repo: string, quiet = false): FetchResult {
   try {
     // Let fetch report an origin with a missing or bad URL; `remote get-url`
     // would make that look like no origin.
-    git(repo, ['fetch', '--prune', 'origin'], quiet ? { 'maintenance.auto': 'false', 'gc.auto': '0' } : {});
+    git(repo, ['fetch', '--prune', 'origin'], config);
     return { line: 'fetched origin', failed: false };
   } catch (error) {
     return { line: `failed: ${(error as Error).message}`, failed: true };
   }
 }
 
+// Git's automatic maintenance after a fetch otherwise detaches and keeps repacking in the background.
+const FOREGROUND_MAINTENANCE = { 'maintenance.autoDetach': 'false', 'gc.autoDetach': 'false' };
+const NO_MAINTENANCE = { 'maintenance.auto': 'false', 'gc.auto': '0' };
+
 /**
- * fetchOrigin with Git packs shared: main is fetched and maintained in the foreground, so its packs hold still while
- * workspaces link them; a workspace shares its source's packs around its own fetch. Call it for main first. Never throws.
+ * fetchOrigin with Git packs shared: main's own maintenance finishes before its fetch returns, so its packs hold still
+ * while workspaces link them; a workspace shares its source's packs around its own fetch. Call it for main first.
  */
 export function fetchSharingPacks(root: string, target: SyncTarget): FetchResult {
   if (target.name === MAIN_WORKSPACE_NAME) {
-    const fetched = fetchOrigin(target.path, true);
-    if (gitMaybe(target.path, ['maintenance', 'run', '--auto', '--quiet']) === undefined) {
-      gitMaybe(target.path, ['gc', '--auto', '--quiet']);
-    }
-    return fetched;
+    return fetchOrigin(target.path, FOREGROUND_MAINTENANCE);
   }
   if (target.project !== undefined && sourceBrokenReason(root, target.project) !== undefined) {
     return fetchOrigin(target.path);
   }
   const source = target.project === undefined ? root : memberPath(root, target.project);
-  const { fetched, line } = fetchWithSharedPacks(source, target.path, (quiet) => fetchOrigin(target.path, quiet));
+  const { fetched, line } = fetchWithSharedPacks(source, target.path, (quiet) => fetchOrigin(target.path, quiet ? NO_MAINTENANCE : {}));
   if (line === undefined) {
     return fetched;
   }
