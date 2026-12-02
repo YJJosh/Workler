@@ -84,9 +84,26 @@ function recordedPaths(values) {
   return values.map((value) => value.replace(/^\d+:\d+:\d+ /, ''));
 }
 
+// WORKLER_TEST_OTHER_VOLUME names a writable folder on another file system (a mounted disk image on macOS);
+// Linux CI usually has /dev/shm on tmpfs. Undefined when there is none.
+function otherVolume() {
+  const tmpDevice = fs.statSync(os.tmpdir()).dev;
+  for (const candidate of [process.env.WORKLER_TEST_OTHER_VOLUME, process.platform === 'linux' ? '/dev/shm' : undefined]) {
+    try {
+      if (candidate && fs.statSync(candidate).dev !== tmpDevice) {
+        fs.accessSync(candidate, fs.constants.W_OK);
+        return candidate;
+      }
+    } catch (_) {
+      // Not usable here.
+    }
+  }
+  return undefined;
+}
+
 function deadPid() {
   const result = spawnSync(process.execPath, ['-e', ''], { encoding: 'utf8' });
   return result.pid;
 }
 
-module.exports = { addOrigin, api, CLI, git, makeTempDir, makeRepo, makeProject, recordedPaths, remotes, runCli, deadPid };
+module.exports = { addOrigin, api, CLI, git, makeTempDir, makeRepo, makeProject, otherVolume, recordedPaths, remotes, runCli, deadPid };

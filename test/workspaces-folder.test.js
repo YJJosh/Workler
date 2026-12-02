@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { api, git, makeTempDir, makeRepo, makeProject, runCli } = require('./helpers');
+const { api, git, makeTempDir, makeRepo, makeProject, otherVolume, runCli } = require('./helpers');
 
 const RULES = 'copy .env\nlink node_modules\n';
 
@@ -153,6 +153,25 @@ test('a target outside any repository works, and the clone identifies its source
   assert.strictEqual(api.inspectProject(copy).parent, undefined);
   assert.strictEqual(api.removeWorkspace(root, 'away').path, target);
   assert.ok(fs.existsSync(copy));
+});
+
+test('a target on another volume is cloned by copying objects instead of failing on hardlinks', (t) => {
+  const volume = otherVolume();
+  if (volume === undefined) {
+    t.skip('no writable folder on another file system');
+    return;
+  }
+  const root = makeProject(t, { workler: RULES });
+  const folder = fs.mkdtempSync(path.join(volume, 'workler-test-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const target = path.join(fs.realpathSync.native(folder), 'clone');
+
+  const created = api.createWorkspace(root, { name: 'away', target, setup: false });
+  assert.strictEqual(created.path, target);
+  assert.strictEqual(fs.readFileSync(path.join(target, '.env'), 'utf8'), 'SECRET=1\n');
+  assert.strictEqual(git(target, 'rev-parse', 'HEAD'), git(root, 'rev-parse', 'HEAD'));
+  git(target, 'fsck', '--full');
+  assert.strictEqual(api.removeWorkspace(root, 'away').path, target);
 });
 
 test('a second repository joins an existing task folder beside a sibling clone without touching it', (t) => {

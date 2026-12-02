@@ -488,7 +488,7 @@ function createSingleLocked(
   progress(`cloning ${root}`);
   progress(`     to ${plan.target}`);
   try {
-    git(null, ['clone', '--local', ...marks, root, plan.target]);
+    cloneFromPath(root, plan.target, marks);
   } catch (error) {
     const left = fs.existsSync(plan.target);
     if (placed !== undefined && !left) {
@@ -535,6 +535,12 @@ function createSingleLocked(
     copyLinks: options.copyLinks === true,
     rules,
   };
+}
+
+// No --local: with it Git fails when hardlinks are impossible (another volume, "Invalid cross-device
+// link"); a plain path still hardlinks objects where it can and copies them otherwise.
+function cloneFromPath(source: string, target: string, options: string[] = []): void {
+  git(null, ['clone', ...options, source, target]);
 }
 
 function headState(repo: string): { branch?: string; head?: string; detached: boolean } {
@@ -627,7 +633,7 @@ function createMember(
   progress(`cloning ${member.root}`);
   progress(`     to ${member.target}`);
   try {
-    git(null, ['clone', '--local', member.root, member.target]);
+    cloneFromPath(member.root, member.target);
   } catch (error) {
     throw new WorklerError(
       'SETUP_FAILED',
@@ -767,7 +773,7 @@ function executeCheckout(repo: string, plan: CheckoutPlan, progress: (message: s
       // Pin to the planned sha in case the source moved during the clone.
       git(repo, ['reset', '--hard', plan.sha]);
     } else {
-      // Not from clone --local's synthetic origin/<branch>.
+      // Not from the local clone's synthetic origin/<branch>.
       git(repo, ['checkout', '--no-track', '-b', plan.branch, plan.sha]);
     }
     if (plan.upstream && plan.upstreamSha) {
@@ -775,7 +781,7 @@ function executeCheckout(repo: string, plan: CheckoutPlan, progress: (message: s
       git(repo, ['config', `branch.${plan.branch}.merge`, `refs/heads/${plan.upstream.slice('origin/'.length)}`]);
       git(repo, ['update-ref', `refs/remotes/${plan.upstream}`, plan.upstreamSha]);
     } else {
-      // Drop clone --local's synthetic origin tracking.
+      // Drop the local clone's synthetic origin tracking.
       gitMaybe(repo, ['config', '--unset-all', `branch.${plan.branch}.remote`]);
       gitMaybe(repo, ['config', '--unset-all', `branch.${plan.branch}.merge`]);
     }
@@ -801,7 +807,7 @@ function executeCheckout(repo: string, plan: CheckoutPlan, progress: (message: s
     git(repo, ['config', `branch.${plan.branch}.remote`, 'origin']);
     git(repo, ['config', `branch.${plan.branch}.merge`, `refs/heads/${plan.upstream.slice('origin/'.length)}`]);
     if (plan.startPoint) {
-      // clone --local made origin/* from the main project's local branches;
+      // The local clone made origin/* from the main project's local branches;
       // pin the real remote state so status shows no bogus ahead/behind.
       git(repo, ['update-ref', `refs/remotes/${plan.upstream}`, plan.startPoint]);
     }
@@ -823,7 +829,7 @@ function configureWorkspace(root: string, target: string, name: string): void {
     addLineIfMissing(gitInfoExcludePath(target), `${dir}/`);
   }
 
-  // `clone --local` points origin at the main checkout, so `push origin` would push into it: inherit
+  // A local clone points origin at the main checkout, so `push origin` would push into it: inherit
   // the main project's real origin, or have none. The way back is always the workler-root remote.
   const rootOriginUrls = gitConfigValues(root, 'remote.origin.url').map((url) => inheritedRemoteUrl(root, url));
   const rootRemotes = gitMaybe(root, ['remote']);
@@ -845,7 +851,7 @@ function configureWorkspace(root: string, target: string, name: string): void {
   setRemote(target, ROOT_REMOTE, canonicalRoot);
 }
 
-// Replaces clone --local's origin/* (made from the source's local branches)
+// Replaces the local clone's origin/* (made from the source's local branches)
 // with the root's real origin refs, offline.
 function reconcileOriginRefs(root: string, target: string): void {
   const prefix = 'refs/remotes/origin/';

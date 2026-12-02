@@ -10,7 +10,7 @@ import { withProjectLocks } from '../lock';
 import { groupWorkspaceParent, resolveParent, workspacesDirName } from '../workspaces';
 import type { GroupMembership } from '../workspaces';
 
-// The toplevel itself, not merely inside a repository: `git clone --local
+// The toplevel itself, not merely inside a repository: `git clone
 // <subdir>` would clone an enclosing repository the caller did not name.
 export function isGitProjectRoot(dir: string): boolean {
   return isGitTopLevel(dir);
