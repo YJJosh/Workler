@@ -8,7 +8,7 @@ import { describeLocalData, displayPath, gitWorkTreeLocalData, LOCAL_DATA_SHOWN,
 import { ancestorReason, foreignMemberReason, groupWorkspaceExtras, inspectMember, memberPath, sourceBrokenReason, workspaceProjects } from '../groups';
 import { assessHistory, describeHistory, historyAdvice, historyLabel } from '../history';
 import { withProjectLocks } from '../lock';
-import { recordedSetupOutputs } from '../setup';
+import { recordedOutputs } from '../setup';
 import { forgetTargetWorkspace, listWorkspaces, namesRecordedPath, targetWorkspaces, validateWorkspaceName } from '../workspaces';
 import { lockRootsOf, requireProject } from './project';
 
@@ -107,7 +107,7 @@ export function removeWorkspace(
           );
         }
       } else {
-        const managed = managedWorkspacePaths(info.root, workspace.path, recordedSetupOutputs(workspace.path, 'clone'));
+        const managed = managedWorkspacePaths(info.root, workspace.path, recordedOutputs(workspace.path, 'clone'));
         const entries = gitWorkTreeLocalData(workspace.path, managed, LOCAL_DATA_SHOWN + 1);
         if (entries === undefined || entries.length > 0) {
           throw new WorklerError(
@@ -176,7 +176,7 @@ function groupLocalData(workspacePath: string, groupRoot: string, projects: stri
   // Already reported by the member loop; the extras walk would repeat them.
   const covered = new Set<string>();
   // May include guard paths inside a member.
-  const groupManaged = managedWorkspacePaths(groupRoot, workspacePath, recordedSetupOutputs(workspacePath, 'folder'));
+  const groupManaged = managedWorkspacePaths(groupRoot, workspacePath, recordedOutputs(workspacePath, 'folder'));
   for (const project of projects) {
     const member = memberPath(workspacePath, project);
     const check = inspectMember(workspacePath, project);
@@ -217,7 +217,7 @@ function groupLocalData(workspacePath: string, groupRoot: string, projects: stri
 export function memberManagedPaths(groupRoot: string, project: string, member: string, groupManaged: readonly string[] = []): string[] {
   const own =
     sourceBrokenReason(groupRoot, project) === undefined
-      ? managedWorkspacePaths(memberPath(groupRoot, project), member, recordedSetupOutputs(member, 'clone'))
+      ? managedWorkspacePaths(memberPath(groupRoot, project), member, recordedOutputs(member, 'clone'))
       : [];
   const fromGroup = groupManaged.flatMap((managed) => {
     const below = pathBelow(managed, project);

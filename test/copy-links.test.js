@@ -360,3 +360,56 @@ test('a copied tree re-aims absolute links into the main project at the workspac
   assert.match(again.stdout, /^ok {5}copy node_modules \(destination matches source\)$/m);
   assert.strictEqual(api.removeWorkspace(root, 'mono').path, ws.path, 'the re-aimed copy is still rule output');
 });
+
+function symlinkOrSkip(t, target, link) {
+  try {
+    fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : undefined);
+    return true;
+  } catch (error) {
+    if (process.platform === 'win32' && error.code === 'EPERM') {
+      t.skip('creating a symlink is unavailable on this Windows host');
+      return false;
+    }
+    throw error;
+  }
+}
+
+test('a nested workspace copying through its parent\'s link re-aims links into the main project at itself', (t) => {
+  const root = makeProject(t, { workler: 'link node_modules\n' });
+  fs.mkdirSync(path.join(root, 'packages', 'shared'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'packages', 'shared', 'index.js'), 'main\n');
+  git(root, 'add', 'packages');
+  git(root, 'commit', '-qm', 'package');
+  if (!symlinkOrSkip(t, path.join(root, 'packages', 'shared'), path.join(root, 'node_modules', 'shared'))) return;
+
+  const parent = api.createWorkspace(root, { name: 'parent', setup: false });
+  const child = api.createWorkspace(parent.path, { name: 'child', copyLinks: true, setup: false });
+  const link = path.join(child.path, 'node_modules', 'shared');
+  assert.strictEqual(path.resolve(fs.readlinkSync(link)), fs.realpathSync.native(path.join(child.path, 'packages', 'shared')));
+  fs.writeFileSync(path.join(link, 'index.js'), 'child\n');
+  assert.strictEqual(fs.readFileSync(path.join(root, 'packages', 'shared', 'index.js'), 'utf8'), 'main\n');
+  git(child.path, 'checkout', '--', 'packages');
+  const again = runCli(parent.path, 'apply', 'child');
+  assert.match(again.stdout, /^ok {5}link node_modules \(destination matches source\)$/m);
+});
+
+test('a link into the copied tree spelled through an alias still matches its copy', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('file symlinks need Developer Mode on Windows');
+    return;
+  }
+  const root = makeProject(t, { workler: 'copy node_modules\n' });
+  fs.mkdirSync(path.join(root, 'node_modules', 'pkg'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'node_modules', 'pkg', 'index.js'), 'pkg\n');
+  const alias = path.join(makeTempDir(t), 'alias');
+  if (!symlinkOrSkip(t, root, alias)) return;
+  fs.symlinkSync(path.join(alias, 'node_modules', 'pkg', 'index.js'), path.join(root, 'node_modules', 'self'));
+  fs.symlinkSync(path.join(alias, '.Workspaces', 'other'), path.join(root, 'node_modules', 'elsewhere'));
+
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  assert.strictEqual(fs.readlinkSync(path.join(ws.path, 'node_modules', 'self')), path.join('pkg', 'index.js'));
+  assert.strictEqual(fs.readlinkSync(path.join(ws.path, 'node_modules', 'elsewhere')), path.join(alias, '.Workspaces', 'other'));
+  const again = runCli(root, 'apply', 'feat');
+  assert.match(again.stdout, /^ok {5}copy node_modules \(destination matches source\)$/m);
+  assert.strictEqual(api.removeWorkspace(root, 'feat').path, ws.path);
+});

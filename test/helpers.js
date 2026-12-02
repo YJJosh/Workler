@@ -94,9 +94,7 @@ function otherVolume() {
         fs.accessSync(candidate, fs.constants.W_OK);
         return candidate;
       }
-    } catch (_) {
-      // Not usable here.
-    }
+    } catch (_) {}
   }
   return undefined;
 }

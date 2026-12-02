@@ -1,4 +1,7 @@
-/** 'seed': copied once into a missing path, then the workspace's own (see docs/guide/rules.md). */
+/**
+ * 'link': symlink to the main project. 'copy': copy kept in step with its source. 'seed': copied once into a
+ * missing path, then the workspace's own (docs/guide/rules.md).
+ */
 export type RuleAction = 'copy' | 'link' | 'seed';
 
 export interface WorklerRule {

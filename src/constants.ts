@@ -13,7 +13,9 @@ export const PACKAGE_NAME = 'workler';
 
 /** Multi-valued git config key: `setup --if-missing` paths created in a clone, which `remove` does not count as user data. */
 export const SETUP_OUTPUT_KEY = 'workler.setupOutput';
-/** The same record for a group workspace folder, which has no git config. */
+/** Multi-valued git config key: paths a `seed` rule filled in a clone, kept apart from setup outputs. */
+export const SEED_OUTPUT_KEY = 'workler.seedOutput';
+/** Both records for a group workspace folder, which has no git config. */
 export const SETUP_RECORD_FILE = '.workler-setup.json';
 
 /** Git config section in a source repository: `workler-workspace.<name>.path` records a workspace made at a `target` path. */

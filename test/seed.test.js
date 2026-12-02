@@ -15,13 +15,16 @@ function installLike(dir) {
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'rewritten by install\n');
 }
 
-function setupOutputs(repo) {
+function recorded(repo, key) {
   try {
-    return recordedPaths(git(repo, 'config', '--get-all', 'workler.setupOutput').split('\n'));
+    return recordedPaths(git(repo, 'config', '--get-all', key).split('\n'));
   } catch (_) {
     return [];
   }
 }
+
+const seedOutputs = (repo) => recorded(repo, 'workler.seedOutput');
+const setupOutputs = (repo) => recorded(repo, 'workler.setupOutput');
 
 test('add seeds a path, setup --if-missing then skips it, and remove still succeeds after an install changed it', (t) => {
   const marker = 'setup-ran.txt';
@@ -36,7 +39,8 @@ test('add seeds a path, setup --if-missing then skips it, and remove still succe
   const ws = path.join(root, '.workspaces', 'feat');
   assert.ok(!fs.existsSync(path.join(ws, marker)), 'the guarded install must not run over a seed');
   assert.strictEqual(fs.readFileSync(path.join(ws, 'node_modules', 'marker.txt'), 'utf8'), 'marker\n');
-  assert.deepStrictEqual(setupOutputs(ws), ['node_modules']);
+  assert.deepStrictEqual(seedOutputs(ws), ['node_modules']);
+  assert.deepStrictEqual(setupOutputs(ws), [], 'a seed is not a setup output');
 
   installLike(path.join(ws, 'node_modules'));
   assert.strictEqual(fs.readFileSync(path.join(root, 'node_modules', 'marker.txt'), 'utf8'), 'marker\n');
@@ -53,7 +57,7 @@ test('add seeds a path, setup --if-missing then skips it, and remove still succe
   assert.ok(!fs.existsSync(ws));
 });
 
-test('a seed replaced by something else, as npm ci does, is local data again', (t) => {
+test('a seed folder deleted and made again is local data again', (t) => {
   const root = makeProject(t, { workler: 'seed node_modules\n' });
   const ws = api.createWorkspace(root, { name: 'feat', setup: false });
   const seeded = path.join(ws.path, 'node_modules');
@@ -87,7 +91,7 @@ test('apply seeds only a missing path, skips a missing source, and plans seeds i
   const apply = runCli(root, 'apply', 'feat');
   assert.strictEqual(apply.status, 0, apply.stderr);
   assert.match(apply.stdout, /^seeded cache \((?:cloned|copied: [^)]+)\)$/m);
-  assert.deepStrictEqual(setupOutputs(ws.path).sort(), ['cache', 'node_modules']);
+  assert.deepStrictEqual(seedOutputs(ws.path).sort(), ['cache', 'node_modules']);
 
   fs.rmSync(path.join(ws.path, 'node_modules'), { recursive: true });
   const refill = runCli(root, 'apply', 'feat');
@@ -135,9 +139,41 @@ test('a project group seeds into members and into the group folder, and remove a
   installLike(memberModules);
   fs.writeFileSync(path.join(ws.path, 'shared-cache', 'more.txt'), 'grown in the workspace\n');
 
-  assert.deepStrictEqual(recordedPaths(JSON.parse(fs.readFileSync(path.join(ws.path, '.workler-setup.json'), 'utf8')).setupOutput), ['shared-cache']);
-  assert.deepStrictEqual(setupOutputs(path.join(ws.path, 'api')), ['node_modules']);
+  const record = JSON.parse(fs.readFileSync(path.join(ws.path, '.workler-setup.json'), 'utf8'));
+  assert.deepStrictEqual(record.setupOutput, []);
+  assert.deepStrictEqual(recordedPaths(record.seedOutput), ['shared-cache']);
+  assert.deepStrictEqual(seedOutputs(path.join(ws.path, 'api')), ['node_modules']);
   const [info] = api.listWorkspaces(root).filter((entry) => entry.name === 'feat');
   assert.strictEqual(info.clean, true);
   assert.strictEqual(api.removeWorkspace(root, 'feat').path, ws.path);
+});
+
+test('a setup guard never vouches for a seed whose line was removed', (t) => {
+  const root = makeProject(t, { workler: 'seed node_modules\nsetup --if-missing node_modules npm install\n' });
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  fs.writeFileSync(path.join(root, '.workler'), 'setup --if-missing node_modules npm install\n');
+  fs.writeFileSync(path.join(ws.path, 'node_modules', 'notes.txt'), 'mine\n');
+  assert.throws(() => api.removeWorkspace(root, 'feat'), (error) => error.code === 'WORKSPACE_DIRTY' && /node_modules/.test(error.message));
+});
+
+test('a seed whose source is an absolute link into the project points at the workspace', (t) => {
+  const root = makeProject(t, { workler: 'seed deps\n' });
+  fs.mkdirSync(path.join(root, 'vendor'));
+  fs.writeFileSync(path.join(root, 'vendor', 'lib.txt'), 'main\n');
+  git(root, 'add', 'vendor');
+  git(root, 'commit', '-qm', 'vendor');
+  try {
+    fs.symlinkSync(path.join(root, 'vendor'), path.join(root, 'deps'), process.platform === 'win32' ? 'junction' : undefined);
+  } catch (error) {
+    if (process.platform === 'win32' && error.code === 'EPERM') {
+      t.skip('creating a symlink is unavailable on this Windows host');
+      return;
+    }
+    throw error;
+  }
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  const link = path.join(ws.path, 'deps');
+  assert.strictEqual(path.resolve(fs.readlinkSync(link)), path.join(ws.path, 'vendor'));
+  fs.writeFileSync(path.join(link, 'lib.txt'), 'workspace\n');
+  assert.strictEqual(fs.readFileSync(path.join(root, 'vendor', 'lib.txt'), 'utf8'), 'main\n');
 });

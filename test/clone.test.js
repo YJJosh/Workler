@@ -209,7 +209,71 @@ test('copying a Python virtual environment warns that it still points at the mai
   const [venv, tools] = ws.rules.results;
   assert.strictEqual(venv.status, 'applied');
   assert.strictEqual(venv.warnings.length, 1);
-  assert.match(venv.warnings[0], /^\.venv is a Python virtual environment; .*setup --if-missing \.venv python3 -m venv \.venv\)$/);
+  assert.match(venv.warnings[0], /^\.venv is a Python virtual environment: .*setup --if-missing \.venv python3 -m venv \.venv$/);
   assert.match(tools.warnings[0], /^tools\/env is a Python virtual environment/);
   assert.match(formatRuleResult(venv), /^copied \.venv \(copied: [^)]+\)\nwarning: \.venv is a Python virtual environment/);
+});
+
+test('a failed copy reports its own error and leaves no staging folder, even with read-only folders', (t) => {
+  if (process.platform === 'win32' || process.getuid?.() === 0) {
+    t.skip('needs POSIX permissions that apply to this user');
+    return;
+  }
+  withNoClone(t);
+  const root = makeProject(t, { workler: 'copy gocache\n' });
+  const locked = path.join(root, 'gocache', 'a-mod');
+  fs.mkdirSync(locked, { recursive: true });
+  fs.writeFileSync(path.join(locked, 'file.go'), 'package a\n');
+  fs.writeFileSync(path.join(root, 'gocache', 'z-unreadable'), 'secret\n');
+  fs.chmodSync(path.join(root, 'gocache', 'z-unreadable'), 0o000);
+  fs.chmodSync(locked, 0o555);
+  try {
+    assert.throws(
+      () => api.createWorkspace(root, { name: 'feat', setup: false }),
+      (error) => error.code === 'SETUP_FAILED' && /EACCES/.test(error.message) && !/ENOTEMPTY/.test(error.message),
+    );
+  } finally {
+    // Before makeTempDir's cleanup, which cannot empty a read-only folder.
+    fs.chmodSync(locked, 0o755);
+    fs.chmodSync(path.join(root, 'gocache', 'z-unreadable'), 0o644);
+  }
+  const ws = path.join(root, '.workspaces', 'feat');
+  assert.deepStrictEqual(stagingLeftovers(ws), []);
+  assert.ok(!fs.existsSync(path.join(ws, 'gocache')));
+});
+
+test('an ordinary copy leaves out a FIFO with a warning', (t) => {
+  if (process.platform === 'win32' || spawnSync('mkfifo', ['--help']).error) {
+    t.skip('no mkfifo here');
+    return;
+  }
+  withNoClone(t);
+  const root = makeProject(t, { workler: 'copy run\n' });
+  fs.mkdirSync(path.join(root, 'run'));
+  fs.writeFileSync(path.join(root, 'run', 'keep.txt'), 'kept\n');
+  spawnSync('mkfifo', [path.join(root, 'run', 'daemon.fifo')]);
+
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  const [run] = ws.rules.results;
+  assert.strictEqual(fs.readFileSync(path.join(ws.path, 'run', 'keep.txt'), 'utf8'), 'kept\n');
+  assert.ok(!fs.existsSync(path.join(ws.path, 'run', 'daemon.fifo')));
+  assert.match(run.warnings[0], /^left out 1 socket, FIFO or device file an ordinary copy cannot make: run\/daemon\.fifo$/);
+});
+
+test('installing a staged copy never replaces what appeared at the destination', (t) => {
+  const { installNew } = require('../dist/fs-utils.js');
+  const dir = makeTempDir(t);
+  const stagedFile = path.join(dir, 'staged.txt');
+  const stagedDir = path.join(dir, 'staged-dir');
+  fs.writeFileSync(stagedFile, 'copy\n');
+  fs.mkdirSync(stagedDir);
+  fs.writeFileSync(path.join(dir, 'taken.txt'), 'user\n');
+  fs.mkdirSync(path.join(dir, 'taken-dir'));
+
+  assert.throws(() => installNew(stagedFile, path.join(dir, 'taken.txt')), (error) => error.code === 'EEXIST');
+  assert.throws(() => installNew(stagedDir, path.join(dir, 'taken-dir')), (error) => error.code === 'EEXIST');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'taken.txt'), 'utf8'), 'user\n');
+  installNew(stagedFile, path.join(dir, 'fresh.txt'));
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'fresh.txt'), 'utf8'), 'copy\n');
+  assert.ok(!fs.existsSync(stagedFile));
 });

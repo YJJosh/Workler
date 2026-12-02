@@ -52,6 +52,72 @@ export function findSymlinkAncestor(root: string, child: string): string | undef
   return undefined;
 }
 
+// Windows: antivirus scanners and the search indexer briefly hold freshly written files open, so moving them fails
+// with EPERM, EACCES or EBUSY for a moment; npm's graceful-fs retries the same way.
+export function renameWithRetry(from: string, to: string): void {
+  const deadline = Date.now() + 3000;
+  for (let wait = 10; ; wait = Math.min(wait * 2, 250)) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code) || Date.now() >= deadline) {
+        throw error;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+    }
+  }
+}
+
+/**
+ * Moves a finished staging entry to `destination`, throwing EEXIST rather than replacing anything that appeared
+ * there meanwhile. Atomic for files (a hardlink); a folder is checked just before the rename.
+ */
+export function installNew(staged: string, destination: string): void {
+  if (fs.lstatSync(staged).isFile()) {
+    try {
+      fs.linkSync(staged, destination);
+      fs.unlinkSync(staged);
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw error;
+      }
+      // No hardlinks on this file system (FAT, some network shares): fall back to the checked rename.
+    }
+  }
+  try {
+    fs.lstatSync(destination);
+  } catch (_) {
+    renameWithRetry(staged, destination);
+    return;
+  }
+  throw Object.assign(new Error(`EEXIST: ${destination} appeared while it was being copied`), { code: 'EEXIST' });
+}
+
+/** Deletes a staging or backup entry Workler made, first making read-only folders in it writable so it can be emptied. */
+export function removeStagedTree(entry: string): void {
+  try {
+    fs.rmSync(entry, { recursive: true, force: true });
+    return;
+  } catch (_) {
+    // Retried below once every folder is writable.
+  }
+  const makeWritable = (current: string): void => {
+    const stat = fs.lstatSync(current);
+    if (!stat.isDirectory()) {
+      return;
+    }
+    fs.chmodSync(current, stat.mode | 0o700);
+    for (const name of fs.readdirSync(current)) {
+      makeWritable(path.join(current, name));
+    }
+  };
+  makeWritable(entry);
+  fs.rmSync(entry, { recursive: true, force: true });
+}
+
 export function addLineIfMissing(filePath: string, line: string): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
 
@@ -131,44 +197,84 @@ function rootSpellings(...roots: string[]): string[] {
   return [...new Set(roots.flatMap((root) => [path.resolve(root), canonicalPath(root)]))];
 }
 
-// An absolute target inside the tree, made relative to the link's directory.
-// Lexical on purpose: resolving could follow further links out of the tree.
-function internalLinkTarget(roots: string[], relativeLinkPath: string, target: string): string | undefined {
-  if (!path.isAbsolute(target)) {
+// `target` with the folders above its last part resolved (macOS /var is /private/var), the part itself kept: a link
+// there may lead anywhere. A missing tail stays as written below its nearest existing folder.
+function folderSpelling(target: string): string {
+  let anchor = path.dirname(path.resolve(target));
+  const missing = [path.basename(target)];
+  while (true) {
+    try {
+      return path.join(fs.realpathSync.native(anchor), ...missing);
+    } catch (_) {
+      const parent = path.dirname(anchor);
+      if (parent === anchor) {
+        return path.resolve(target);
+      }
+      missing.unshift(path.basename(anchor));
+      anchor = parent;
+    }
+  }
+}
+
+// The part of `target` below one of `roots`, tried as written and then as resolved; undefined when outside.
+function placeBelow(roots: string[], target: string): string | undefined {
+  if (!path.isAbsolute(target) || roots.length === 0) {
     return undefined;
   }
-  for (const root of roots) {
-    const inside = path.relative(root, target);
-    if (inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) {
-      return path.relative(path.dirname(relativeLinkPath), inside) || '.';
+  const resolved = folderSpelling(target);
+  for (const spelling of resolved === target ? [target] : [target, resolved]) {
+    for (const root of roots) {
+      const inside = path.relative(root, spelling);
+      if (inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) {
+        return inside;
+      }
     }
   }
   return undefined;
 }
 
-// An absolute target elsewhere in the main project, relative to the project root. A target spelled through another
-// alias (macOS /var for /private/var) is matched by where it resolves. Links into the workspaces folder stay.
+// An absolute target inside the tree, made relative to the link's directory.
+function internalLinkTarget(roots: string[], relativeLinkPath: string, target: string): string | undefined {
+  const inside = placeBelow(roots, target);
+  return inside === undefined ? undefined : path.relative(path.dirname(relativeLinkPath), inside) || '.';
+}
+
+// An absolute target elsewhere in the main project, relative to the project root. Links into the workspaces folder
+// lead to other workspaces and stay.
 function projectLinkTarget(projectRoots: string[], target: string): string | undefined {
-  if (!path.isAbsolute(target) || projectRoots.length === 0) {
+  const inside = placeBelow(projectRoots, target);
+  if (inside === undefined) {
     return undefined;
   }
-  const resolved = canonicalPath(target);
-  for (const spelling of resolved === target ? [target] : [target, resolved]) {
-    for (const root of projectRoots) {
-      const inside = path.relative(root, spelling);
-      if (inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) {
-        continue;
-      }
-      return WORKSPACES_DIR_NAMES.includes(inside.split(path.sep)[0]) ? undefined : inside;
-    }
-  }
-  return undefined;
+  return WORKSPACES_DIR_NAMES.includes(inside.split(path.sep)[0].toLowerCase()) ? undefined : inside;
 }
 
 /** The main project and the workspace a copy goes to, so links into the project can follow it. */
 export interface ProjectPair {
   project: string;
   workspace: string;
+  /** Another spelling of the project, such as where a linked parent's folder really lives. */
+  projectAlias?: string;
+}
+
+/**
+ * The pair for a rule at `targetPath` whose files come from `content`. When `content` is not below `project` (a
+ * nested workspace's parent links the folder to its own main project), that project also counts as the project.
+ */
+export function projectPairFor(project: string, workspace: string, targetPath: string, content: string): ProjectPair {
+  const parts = targetPath.split('/');
+  const resolved = path.resolve(content);
+  const tail = resolved.split(path.sep).slice(-parts.length);
+  const below = tail.length === parts.length && tail.every((part, index) => part === parts[index]);
+  const owner = below ? path.join(resolved, ...parts.map(() => '..')) : undefined;
+  return owner === undefined || pathsReferToSameLocation(owner, project) ? { project, workspace } : { project, workspace, projectAlias: owner };
+}
+
+function projectSpellings(pair: ProjectPair | undefined, side: 'project' | 'workspace'): string[] {
+  if (pair === undefined) {
+    return [];
+  }
+  return side === 'workspace' ? rootSpellings(pair.workspace) : rootSpellings(pair.project, ...(pair.projectAlias === undefined ? [] : [pair.projectAlias]));
 }
 
 /**
@@ -183,11 +289,20 @@ export function rebaseInternalLinks(
   sourceAlias: string = sourceRoot,
   pair?: ProjectPair,
 ): void {
-  if (!fs.lstatSync(copyRoot).isDirectory()) {
+  const roots = rootSpellings(sourceAlias, sourceRoot);
+  const projectRoots = projectSpellings(pair, 'project');
+  const rootStat = fs.lstatSync(copyRoot);
+  if (rootStat.isSymbolicLink() && pair !== undefined) {
+    // The rule's source is itself a link: only a target elsewhere in the project can be re-aimed.
+    const inProject = projectLinkTarget(projectRoots, fs.readlinkSync(copyRoot));
+    if (inProject !== undefined) {
+      relink(copyRoot, path.join(canonicalPath(pair.workspace), inProject), path.dirname(finalRoot));
+    }
     return;
   }
-  const roots = rootSpellings(sourceAlias, sourceRoot);
-  const projectRoots = pair === undefined ? [] : rootSpellings(pair.project);
+  if (!rootStat.isDirectory()) {
+    return;
+  }
 
   const visit = (relativeDir: string): void => {
     const dir = path.join(copyRoot, relativeDir);
@@ -208,32 +323,46 @@ export function rebaseInternalLinks(
       if (internal === undefined && inProject === undefined) {
         continue;
       }
-      const rebased = internal ?? path.join(path.resolve((pair as ProjectPair).workspace), inProject as string);
-
-      let target = rebased;
-      let type: fs.symlink.Type | undefined;
-      if (process.platform === 'win32') {
-        // Asked of the link as copied: the new target may not exist in the workspace.
-        let isDirectory = false;
-        try {
-          isDirectory = fs.statSync(linkPath).isDirectory();
-        } catch (_) {
-          // Broken link: nothing to tell a directory from a file by.
-        }
-        if (isDirectory) {
-          type = 'junction';
-          target = path.resolve(path.join(finalRoot, relativeDir), rebased);
-        }
-      }
-
-      // Keep the directory mtime the copy preserved from the source.
-      const dirStat = fs.statSync(dir);
-      fs.unlinkSync(linkPath);
-      fs.symlinkSync(target, linkPath, type);
-      fs.utimesSync(dir, dirStat.atime, dirStat.mtime);
+      const rebased = internal ?? path.join(canonicalPath((pair as ProjectPair).workspace), inProject as string);
+      relink(linkPath, rebased, path.join(finalRoot, relativeDir));
     }
   };
   visit('');
+}
+
+// Replaces the link at `linkPath` with one to `target` (relative to `finalDir`, where the link ends up), keeping
+// its folder's time and mode: a copy keeps read-only folders read-only.
+function relink(linkPath: string, target: string, finalDir: string): void {
+  let type: fs.symlink.Type | undefined;
+  let written = target;
+  if (process.platform === 'win32') {
+    // Asked of the link as copied: the new target may not exist in the workspace.
+    let isDirectory = false;
+    try {
+      isDirectory = fs.statSync(linkPath).isDirectory();
+    } catch (_) {
+      // Broken link: nothing to tell a directory from a file by.
+    }
+    if (isDirectory) {
+      type = 'junction';
+      written = path.resolve(finalDir, target);
+    }
+  }
+  const dir = path.dirname(linkPath);
+  const dirStat = fs.statSync(dir);
+  const readOnly = process.platform !== 'win32' && (dirStat.mode & 0o200) === 0;
+  if (readOnly) {
+    fs.chmodSync(dir, dirStat.mode | 0o200);
+  }
+  try {
+    fs.unlinkSync(linkPath);
+    fs.symlinkSync(written, linkPath, type);
+  } finally {
+    if (readOnly) {
+      fs.chmodSync(dir, dirStat.mode);
+    }
+    fs.utimesSync(dir, dirStat.atime, dirStat.mtime);
+  }
 }
 
 // Internal links compare by where they land, and links into the project by where they land in it, so both match
@@ -259,8 +388,8 @@ export function pathsHaveSameContent(left: string, right: string, leftAlias: str
   return treesHaveSameContent(left, right, '', {
     left: rootSpellings(leftAlias, left),
     right: rootSpellings(right),
-    leftProject: pair === undefined ? [] : rootSpellings(pair.project),
-    rightProject: pair === undefined ? [] : rootSpellings(pair.workspace),
+    leftProject: projectSpellings(pair, 'project'),
+    rightProject: projectSpellings(pair, 'workspace'),
   });
 }
 
@@ -290,7 +419,7 @@ function treesHaveSameContent(leftRoot: string, rightRoot: string, relativePath:
     }
     // The compared roots themselves have no enclosing tree to be inside of.
     if (relativePath === '') {
-      return fs.readlinkSync(left) === fs.readlinkSync(right);
+      return comparableLinkTarget([], roots.leftProject, relativePath, left) === comparableLinkTarget([], roots.rightProject, relativePath, right);
     }
     return (
       comparableLinkTarget(roots.left, roots.leftProject, relativePath, left) ===
