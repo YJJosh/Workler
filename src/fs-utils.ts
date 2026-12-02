@@ -72,25 +72,10 @@ export function renameWithRetry(from: string, to: string): void {
 
 /**
  * Moves a finished staging entry to `destination` without replacing anything that appeared there meanwhile; the entry
- * keeps its identity. Throws EEXIST (ENOTEMPTY for a folder something was put into).
+ * keeps its identity. Throws EEXIST.
  */
 export function installNew(staged: string, destination: string): void {
   const stat = fs.lstatSync(staged);
-  if (stat.isDirectory() && process.platform !== 'win32') {
-    // POSIX rename replaces only an empty folder, and this one is made here; Windows rename never replaces.
-    fs.mkdirSync(destination);
-    try {
-      renameWithRetry(staged, destination);
-    } catch (error) {
-      try {
-        fs.rmdirSync(destination);
-      } catch (_) {
-        // Not empty any more: whatever was put there stays.
-      }
-      throw error;
-    }
-    return;
-  }
   if (stat.isFile()) {
     let linked = false;
     try {
@@ -111,7 +96,8 @@ export function installNew(staged: string, destination: string): void {
       return;
     }
   }
-  // A link (Node's link() would follow it on macOS), a Windows folder, or a file without hardlinks: checked, then moved.
+  // A folder, a link (Node's link() would follow it on macOS) or a file without hardlinks: checked, then moved. Node has
+  // no rename that refuses to replace, and renaming onto an empty folder fails for a read-only folder on macOS.
   if (entryExists(destination)) {
     throw Object.assign(new Error(`EEXIST: ${destination} appeared while it was being copied`), { code: 'EEXIST' });
   }

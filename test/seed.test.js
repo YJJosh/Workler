@@ -197,3 +197,28 @@ test('remove deletes a workspace whose seed holds read-only folders', (t) => {
     fs.chmodSync(locked, 0o755);
   }
 });
+
+test('copy and seed work when the copied folder itself is read-only', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX folder modes');
+    return;
+  }
+  const root = makeProject(t, { workler: 'copy tools\nseed store\n' });
+  for (const name of ['tools', 'store']) {
+    fs.mkdirSync(path.join(root, name));
+    fs.writeFileSync(path.join(root, name, 'file.txt'), `${name}\n`);
+    fs.chmodSync(path.join(root, name), 0o555);
+  }
+  try {
+    const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+    assert.deepStrictEqual(ws.rules.results.map((result) => result.status), ['applied', 'applied']);
+    for (const name of ['tools', 'store']) {
+      assert.strictEqual(fs.statSync(path.join(ws.path, name)).mode & 0o777, 0o555, name);
+    }
+    assert.strictEqual(api.removeWorkspace(root, 'feat').path, ws.path);
+  } finally {
+    for (const name of ['tools', 'store']) {
+      fs.chmodSync(path.join(root, name), 0o755);
+    }
+  }
+});
