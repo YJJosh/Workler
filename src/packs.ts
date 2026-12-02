@@ -339,9 +339,8 @@ function linkPack(source: Pack, target: Pack): boolean {
   }
 }
 
-// Repacks the workspace's own objects without the shared ones in kept packs. `-A` turns unreachable objects loose
-// with their pack's age instead of dropping them, so Git's own gc prunes them on its usual schedule.
-// `keep`: packs this repack must leave whole, named as `--keep-pack` takes them.
+// Repacks the workspace's own objects, leaving kept packs and `keep` whole. `-A` turns unreachable objects loose with
+// their pack's age instead of dropping them, so Git's own gc prunes them on its usual schedule.
 function repackShared(workspace: string, keep: string[]): string | undefined {
   try {
     git(workspace, ['repack', '-A', '-d', '-q', '--no-write-bitmap-index', '--no-pack-kept-objects', ...keep.map((name) => `--keep-pack=${name}`)]);

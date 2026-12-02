@@ -4,7 +4,7 @@ import path from 'node:path';
 import { copyTree, describeCopyResult } from './clone';
 import type { CopyResult, TreeCopy } from './clone';
 import { readRules } from './config';
-import { recordedRoot } from './git';
+import { recordedRootChain } from './git';
 import { WorklerError } from './errors';
 import {
   assertInside,
@@ -14,6 +14,7 @@ import {
   projectPairFor,
   pathsHaveSameContent,
   installNew,
+  isBelow,
   pathsReferToSameLocation,
   rebaseInternalLinks,
   removeTree,
@@ -361,7 +362,7 @@ function applyCopy(
   // source is often itself a link, and copying that would make another link.
   const content = copiedLink ? fs.realpathSync(source) : source;
   if (copiedLink) {
-    pair = projectPairFor(pair.project, pair.workspace, content, recordedRoot(pair.project));
+    pair = projectPairFor(pair.project, pair.workspace, content, recordedRootChain(pair.project));
   }
 
   let replaced: string | undefined;
@@ -403,8 +404,8 @@ function applySeed(source: string, destination: string, rule: WorklerRule, optio
     return { ...base, status: 'planned' };
   }
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  // Recorded from the staged entry before it is moved in, so a failed record never leaves an unrecorded seed and a
-  // replacement that slips in afterwards is not the recorded entry. A folder or hardlinked file keeps its identity.
+  // Recorded from the staged entry before it is moved in (installNew keeps its identity), so a failed record never
+  // leaves an unrecorded seed and a replacement that slips in afterwards is not the recorded entry.
   let id: string | undefined;
   const copied = installStaged(destination, copyBuilder(source, destination, source, pair), (staged) => {
     id = seedIdentity(staged);
@@ -412,11 +413,6 @@ function applySeed(source: string, destination: string, rule: WorklerRule, optio
       recordSeededPath(pair.workspace, rule.targetPath, id);
     }
   });
-  // A link is made anew at the destination, so it is recorded again with its own identity.
-  const installed = entryIsLink(destination) ? seedIdentity(destination) : undefined;
-  if (id !== undefined && installed !== undefined && installed !== id) {
-    recordSeededPath(pair.workspace, rule.targetPath, installed);
-  }
   const outcome = copyOutcome(rule, copied);
   if (id === undefined) {
     outcome.warnings = [
@@ -431,8 +427,7 @@ function copyBuilder(content: string, destination: string, source: string, pair:
   return (staged) => {
     // `content` itself is not resolved: a link there is copied as a link, never walked.
     const walked = path.join(canonicalPath(path.dirname(content)), path.basename(content));
-    const inside = path.relative(walked, canonicalPath(path.dirname(staged)));
-    if (!inside.startsWith('..') && !path.isAbsolute(inside)) {
+    if (isBelow(path.relative(walked, canonicalPath(path.dirname(staged))))) {
       throw new Error(`cannot copy ${content} to ${destination}: the destination is inside what it copies`);
     }
     const copied = copyTree(content, staged);
@@ -447,14 +442,6 @@ function copyOutcome(rule: WorklerRule, copied: TreeCopy): Pick<RuleApplyResult,
   const inRule = (relative: string): string => (relative === '' ? rule.targetPath : `${rule.targetPath}/${relative}`);
   const warnings = copied.venvs.map((venv) => venvWarning(inRule(venv)));
   return { copy: copied.result, ...(warnings.length > 0 ? { warnings } : {}) };
-}
-
-function entryIsLink(entry: string): boolean {
-  try {
-    return fs.lstatSync(entry).isSymbolicLink();
-  } catch (_) {
-    return false;
-  }
 }
 
 function entryExists(entry: string): boolean {

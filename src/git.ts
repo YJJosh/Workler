@@ -80,9 +80,18 @@ export function gitInherit(repo: string | null, args: string[]): void {
   }
 }
 
-/** The project a workspace was cloned from (`workler.root`), when `repo` records one. */
-export function recordedRoot(repo: string): string | undefined {
-  return gitMaybe(repo, ['config', '--local', '--get', 'workler.root']) || undefined;
+/** The projects `repo` descends from: its recorded `workler.root`, that one's, and so on, nearest first. */
+export function recordedRootChain(repo: string): string[] {
+  const chain: string[] = [];
+  for (let current = repo; chain.length < 32; ) {
+    const root = gitMaybe(current, ['config', '--local', '--get', 'workler.root']);
+    if (!root || pathsReferToSameLocation(root, current) || chain.some((seen) => pathsReferToSameLocation(seen, root))) {
+      break;
+    }
+    chain.push(root);
+    current = root;
+  }
+  return chain;
 }
 
 export function localBranchExists(repo: string, branch: string): boolean {

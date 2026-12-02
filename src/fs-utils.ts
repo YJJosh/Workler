@@ -71,45 +71,59 @@ export function renameWithRetry(from: string, to: string): void {
 }
 
 /**
- * Moves a finished staging entry to `destination`, throwing (EEXIST, or ENOTEMPTY for a folder) rather than replacing
- * anything that appeared there meanwhile: a file is hardlinked, a link made anew, a folder renamed onto an empty one.
+ * Moves a finished staging entry to `destination` without replacing anything that appeared there meanwhile; the entry
+ * keeps its identity. Throws EEXIST (ENOTEMPTY for a folder something was put into).
  */
 export function installNew(staged: string, destination: string): void {
   const stat = fs.lstatSync(staged);
-  if (stat.isSymbolicLink()) {
-    fs.symlinkSync(fs.readlinkSync(staged), destination);
-  } else if (stat.isDirectory()) {
+  if (stat.isDirectory() && process.platform !== 'win32') {
+    // POSIX rename replaces only an empty folder, and this one is made here; Windows rename never replaces.
     fs.mkdirSync(destination);
-    // POSIX rename replaces only that empty folder (ENOTEMPTY once anything is put in it); Windows refuses it.
-    if (process.platform === 'win32') {
-      fs.rmdirSync(destination);
-    }
     try {
       renameWithRetry(staged, destination);
     } catch (error) {
-      // Only while still empty, so it is the reservation and not something put there meanwhile.
       try {
         fs.rmdirSync(destination);
-      } catch (_) {}
+      } catch (_) {
+        // Not empty any more: whatever was put there stays.
+      }
       throw error;
     }
     return;
-  } else {
+  }
+  if (stat.isFile()) {
+    let linked = false;
     try {
       fs.linkSync(staged, destination);
+      linked = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
         throw error;
       }
       // No hardlinks on this file system (FAT, some network shares).
-      fs.copyFileSync(staged, destination, fs.constants.COPYFILE_EXCL);
-      fs.utimesSync(destination, stat.atime, stat.mtime);
+    }
+    if (linked) {
+      try {
+        fs.unlinkSync(staged);
+      } catch (_) {
+        // The file is in place; only its staging name stays behind.
+      }
+      return;
     }
   }
+  // A link (Node's link() would follow it on macOS), a Windows folder, or a file without hardlinks: checked, then moved.
+  if (entryExists(destination)) {
+    throw Object.assign(new Error(`EEXIST: ${destination} appeared while it was being copied`), { code: 'EEXIST' });
+  }
+  renameWithRetry(staged, destination);
+}
+
+function entryExists(entry: string): boolean {
   try {
-    removeTree(staged);
+    fs.lstatSync(entry);
+    return true;
   } catch (_) {
-    // The copy is in place; a staging name a scanner still holds is harmless.
+    return false;
   }
 }
 
@@ -238,21 +252,22 @@ function placeBelow(roots: string[], target: string): string | undefined {
   if (!path.isAbsolute(target) || roots.length === 0) {
     return undefined;
   }
-  // The full resolution only counts when it lands on a root itself: an alias of the project folder.
-  const whole = canonicalPath(target);
-  const spellings = [...new Set([target, folderSpelling(target)])];
-  if (roots.some((root) => path.relative(root, whole) === '')) {
-    return '';
-  }
-  for (const spelling of spellings) {
+  for (const spelling of new Set([target, folderSpelling(target)])) {
     for (const root of roots) {
       const inside = path.relative(root, spelling);
-      if (inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) {
+      if (isBelow(inside)) {
         return inside;
       }
     }
   }
-  return undefined;
+  // The full resolution only counts when it lands on a root itself: an alias of the project folder.
+  const whole = canonicalPath(target);
+  return roots.some((root) => path.relative(root, whole) === '') ? '' : undefined;
+}
+
+/** `relative` (from path.relative) stays at or below its starting folder: not `..`, not `../x`, not absolute. */
+export function isBelow(relative: string): boolean {
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 // An absolute target inside the tree, made relative to the link's directory.
@@ -280,14 +295,15 @@ export interface ProjectPair {
 }
 
 /**
- * The pair for a rule whose files come from `content`. When `project` is itself a workspace whose link led into its
- * own main project (`mainOfProject`, its recorded root), that main project also counts as the project.
+ * The pair for a rule whose files come from `content`. When `project` is a workspace whose link led into a project it
+ * descends from (`ancestors`, nearest first), the nearest one holding `content` also counts as the project.
  */
-export function projectPairFor(project: string, workspace: string, content: string, mainOfProject: string | undefined): ProjectPair {
-  if (mainOfProject === undefined || placeBelow(rootSpellings(project), content) !== undefined || placeBelow(rootSpellings(mainOfProject), content) === undefined) {
+export function projectPairFor(project: string, workspace: string, content: string, ancestors: string[]): ProjectPair {
+  if (placeBelow(rootSpellings(project), content) !== undefined) {
     return { project, workspace };
   }
-  return { project, workspace, projectAlias: mainOfProject };
+  const owner = ancestors.find((ancestor) => placeBelow(rootSpellings(ancestor), content) !== undefined);
+  return owner === undefined ? { project, workspace } : { project, workspace, projectAlias: owner };
 }
 
 function projectSpellings(pair: ProjectPair | undefined, side: 'project' | 'workspace'): string[] {

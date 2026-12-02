@@ -430,6 +430,7 @@ test('a link to another spelling of the project folder itself is re-aimed at the
   assert.strictEqual(fs.realpathSync(path.join(ws.path, 'shortcut')), fs.realpathSync(ws.path));
   assert.strictEqual(fs.realpathSync(path.join(ws.path, 'tools', 'project')), fs.realpathSync(ws.path));
   assert.match(runCli(root, 'apply', 'feat').stdout, /^ok {5}copy tools \(destination matches source\)$/m);
+  assert.strictEqual(api.removeWorkspace(root, 'feat').path, ws.path, 'the seeded link keeps its recorded identity');
 });
 
 test('copying a link rule whose source leads outside the project keeps links between outside folders', (t) => {
@@ -448,4 +449,26 @@ test('copying a link rule whose source leads outside the project keeps links bet
   const ws = api.createWorkspace(root, { name: 'feat', copyLinks: true, setup: false });
   assert.strictEqual(fs.readlinkSync(path.join(ws.path, 'data', 'current-model')), path.join(outside, 'models', 'v3.bin'));
   assert.strictEqual(fs.readFileSync(path.join(ws.path, 'data', 'current-model'), 'utf8'), 'model\n');
+});
+
+test('copying through a chain of linked parents re-aims links at the copying workspace', (t) => {
+  const root = makeProject(t, { workler: 'link node_modules\n' });
+  fs.mkdirSync(path.join(root, 'packages', 'shared'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'packages', 'shared', 'index.js'), 'main\n');
+  git(root, 'add', 'packages');
+  git(root, 'commit', '-qm', 'package');
+  if (!symlinkOrSkip(t, path.join(root, 'packages', 'shared'), path.join(root, 'node_modules', 'shared'))) return;
+
+  const one = api.createWorkspace(root, { name: 'one', setup: false });
+  const two = api.createWorkspace(one.path, { name: 'two', setup: false });
+  const three = api.createWorkspace(two.path, { name: 'three', copyLinks: true, setup: false });
+  const link = path.join(three.path, 'node_modules', 'shared');
+  assert.strictEqual(path.resolve(fs.readlinkSync(link)), fs.realpathSync.native(path.join(three.path, 'packages', 'shared')));
+});
+
+test('a folder whose name starts with two dots is still inside its parent', () => {
+  const { isBelow } = require('../dist/fs-utils.js');
+  assert.strictEqual(isBelow(path.join('..cache', 'workspace')), true);
+  assert.strictEqual(isBelow('..'), false);
+  assert.strictEqual(isBelow(path.join('..', 'x')), false);
 });

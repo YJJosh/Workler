@@ -3,7 +3,7 @@ import path from 'node:path';
 import { CONFIG_FILE, SETUP_RECORD_FILE, WORKSPACES_DIR_NAMES } from './constants';
 import { WorklerError } from './errors';
 import { findSymlinkAncestor, isCorrectSymlink, pathsHaveSameContent, projectPairFor } from './fs-utils';
-import { recordedRoot } from './git';
+import { recordedRootChain } from './git';
 import type { RecordedOutputs } from './setup';
 import type { ProjectEntry, SetupCommand, WorklerConfig, WorklerRule } from './types';
 
@@ -211,7 +211,7 @@ function ruleOutputInPlace(root: string, workspace: string, rule: WorklerRule): 
     }
     fs.lstatSync(destination);
     const content = rule.action === 'link' ? fs.realpathSync(source) : source;
-    const pair = rule.action === 'link' ? projectPairFor(root, workspace, content, recordedRoot(root)) : { project: root, workspace };
+    const pair = rule.action === 'link' ? projectPairFor(root, workspace, content, recordedRootChain(root)) : { project: root, workspace };
     return pathsHaveSameContent(content, destination, source, pair);
   } catch (_) {
     return false;
