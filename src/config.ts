@@ -6,7 +6,7 @@ import { findSymlinkAncestor, isCorrectSymlink, pathsHaveSameContent } from './f
 import type { ProjectEntry, SetupCommand, WorklerConfig, WorklerRule } from './types';
 
 const EXPECTED_SYNTAX =
-  'copy <path> | link <path> | project <path> | setup [--if-missing <path>] <command>  (quote paths that contain spaces, "#" after whitespace starts a comment)';
+  'copy <path> | link <path> | seed <path> | project <path> | setup [--if-missing <path>] <command>  (quote paths that contain spaces, "#" after whitespace starts a comment)';
 const SETUP_ACTION = 'setup';
 const IF_MISSING_OPTION = '--if-missing';
 
@@ -159,8 +159,9 @@ export function readSetupCommands(root: string): SetupCommand[] {
 }
 
 /**
- * Paths `remove` and `clean` do not count as local data, because apply and setup recreate them: rule
- * outputs that match their source and guard paths in `produced`. A .workler that does not parse yields none.
+ * Paths `remove` and `clean` do not count as local data: rule outputs that match their source, which apply
+ * recreates, and seed and guard paths in `produced` (recorded when Workler made them, whatever they hold now).
+ * A .workler that does not parse yields none.
  */
 export function managedWorkspacePaths(root: string, workspace: string, produced: readonly string[]): string[] {
   let config: WorklerConfig;
@@ -174,6 +175,12 @@ export function managedWorkspacePaths(root: string, workspace: string, produced:
   }
   const paths = new Set<string>();
   for (const rule of config.rules) {
+    if (rule.action === 'seed') {
+      if (produced.includes(rule.targetPath)) {
+        paths.add(rule.targetPath);
+      }
+      continue;
+    }
     if (ruleOutputInPlace(root, workspace, rule)) {
       paths.add(rule.targetPath);
     }
@@ -256,7 +263,7 @@ export function readConfig(root: string): WorklerConfig {
     const actionStart = line.length - line.trimStart().length;
     const actionMatch = line.slice(actionStart).match(/^\S+/);
     const action = actionMatch ? actionMatch[0] : '';
-    if (action !== 'copy' && action !== 'link' && action !== 'project') {
+    if (action !== 'copy' && action !== 'link' && action !== 'seed' && action !== 'project') {
       parseError(index + 1, actionStart + 1, rawLine, `unknown action "${action}"`, EXPECTED_SYNTAX);
     }
 

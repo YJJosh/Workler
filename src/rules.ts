@@ -14,6 +14,7 @@ import {
   rebaseInternalLinks,
 } from './fs-utils';
 import type { ProjectPair } from './fs-utils';
+import { isRecordedOutput, recordSeededPath } from './setup';
 import type { RuleAction, WorklerRule } from './types';
 
 // 'correct-link': a symlink already pointing at the source; not a conflict.
@@ -63,8 +64,9 @@ export interface RuleApplyResult {
   source: string;
   destination: string;
   /**
-   * 'ok': nothing to do. 'applied': linked or copied. 'planned': dry run would apply. 'skipped': source
-   * missing. 'conflict': dry run only; otherwise a conflict throws RULE_CONFLICT.
+   * 'ok': nothing to do (a seed whose destination exists is always 'ok'). 'applied': linked, copied or seeded.
+   * 'planned': dry run would apply. 'skipped': source missing. 'conflict': dry run only; otherwise a conflict
+   * throws RULE_CONFLICT.
    */
   status: 'ok' | 'applied' | 'planned' | 'skipped' | 'conflict';
   /** Reason for 'ok' or 'skipped'. */
@@ -75,7 +77,7 @@ export interface RuleApplyResult {
   existing?: string;
   /** A `link` rule copied under copyLinks; `action` still says 'link'. */
   copiedLink?: boolean;
-  /** 'applied' copies only: whether the files were cloned or copied, and why not cloned. */
+  /** 'applied' copies and seeds only: whether the files were cloned or copied, and why not cloned. */
   copy?: CopyResult;
   /** Things worth a look that did not stop the rule, such as a copied Python virtual environment. */
   warnings?: string[];
@@ -170,10 +172,13 @@ export function applyRules(root: string, workspacePath: string, options: ApplyRu
       continue;
     }
 
+    const pair = { project: root, workspace: workspacePath };
     emit(
-      rule.action === 'link' && !options.copyLinks
-        ? applyLink(source, destination, rule, options)
-        : applyCopy(source, destination, rule, options, { project: root, workspace: workspacePath }),
+      rule.action === 'seed'
+        ? applySeed(source, destination, rule, options, pair)
+        : rule.action === 'link' && !options.copyLinks
+          ? applyLink(source, destination, rule, options)
+          : applyCopy(source, destination, rule, options, pair),
     );
   }
 
@@ -190,10 +195,13 @@ export function formatRuleResult(result: RuleApplyResult): string {
       return `conflict ${result.action} ${result.targetPath}\n${conflictDetails(result.source, result.destination, result.existing ?? 'unknown')}`;
     case 'planned': {
       const action = result.copiedLink ? 'copy' : result.action;
+      if (result.action === 'seed') {
+        return `would  seed ${result.targetPath} -> ${result.destination}`;
+      }
       return `would  ${action} ${result.targetPath} -> ${result.destination}${copiedLinkNote(result)}${result.replaced ? ` (replacing existing ${result.replaced})` : ''}`;
     }
     case 'applied': {
-      const verb = result.action === 'link' && !result.copiedLink ? 'linked' : 'copied';
+      const verb = result.action === 'seed' ? 'seeded' : result.action === 'link' && !result.copiedLink ? 'linked' : 'copied';
       const method = result.copy === undefined ? '' : ` (${describeCopyResult(result.copy)})`;
       const line = `${verb} ${result.targetPath}${method}${copiedLinkNote(result)}${result.replaced ? ` (replaced existing ${result.replaced})` : ''}`;
       return [line, ...(result.warnings ?? []).map((warning) => `warning: ${warning}`)].join('\n');
@@ -364,16 +372,49 @@ function applyCopy(
   }
 
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  const copy = (target: string): TreeCopy => {
-    const copied = copyTree(content, target);
-    // Absolute links still point at the source or elsewhere in the main project. `target` is a staging name;
+  const copy = copyBuilder(content, destination, source, pair);
+  const copied = replaced ? replaceDestination(destination, copy) : installStaged(destination, copy);
+  return { ...base, status: 'applied', replaced, ...copyOutcome(rule, copied) };
+}
+
+// Once filled, the path is the workspace's: apply never compares, replaces or re-seeds it, even with --force.
+function applySeed(source: string, destination: string, rule: WorklerRule, options: ApplyRulesOptions, pair: ProjectPair): RuleApplyResult {
+  const base = { action: rule.action, targetPath: rule.targetPath, source, destination } as const;
+  if (entryExists(destination)) {
+    const note = isRecordedOutput(pair.workspace, rule.targetPath) ? 'already seeded' : 'destination exists; a seed never replaces it';
+    return { ...base, status: 'ok', note };
+  }
+  if (options.dryRun) {
+    return { ...base, status: 'planned' };
+  }
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  const copied = installStaged(destination, copyBuilder(source, destination, source, pair));
+  recordSeededPath(pair.workspace, rule.targetPath);
+  return { ...base, status: 'applied', ...copyOutcome(rule, copied) };
+}
+
+function copyBuilder(content: string, destination: string, source: string, pair: ProjectPair): (staged: string) => TreeCopy {
+  return (staged) => {
+    const copied = copyTree(content, staged);
+    // Absolute links still point at the source or elsewhere in the main project. `staged` is a temporary name;
     // `source` is passed so links written through its alias count too.
-    rebaseInternalLinks(content, target, destination, source, pair);
+    rebaseInternalLinks(content, staged, destination, source, pair);
     return copied;
   };
-  const { result, venvs } = replaced ? replaceDestination(destination, copy) : installStaged(destination, copy);
-  const warnings = venvs.map((venv) => venvWarning(venv === '' ? rule.targetPath : `${rule.targetPath}/${venv}`));
-  return { ...base, status: 'applied', replaced, copy: result, ...(warnings.length > 0 ? { warnings } : {}) };
+}
+
+function copyOutcome(rule: WorklerRule, copied: TreeCopy): Pick<RuleApplyResult, 'copy' | 'warnings'> {
+  const warnings = copied.venvs.map((venv) => venvWarning(venv === '' ? rule.targetPath : `${rule.targetPath}/${venv}`));
+  return { copy: copied.result, ...(warnings.length > 0 ? { warnings } : {}) };
+}
+
+function entryExists(entry: string): boolean {
+  try {
+    fs.lstatSync(entry);
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 function venvWarning(venv: string): string {

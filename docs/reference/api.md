@@ -159,8 +159,8 @@ with a sibling `target`.
 independent copies, and their results carry `copiedLink: true` while
 `action` stays `'link'`.
 
-Every rule result that copied files (`status: 'applied'` for a `copy` rule, or
-a `link` rule under `copyLinks`) carries `copy: { method, cloned, copied,
+Every rule result that copied files (`status: 'applied'` for a `copy` or
+`seed` rule, or a `link` rule under `copyLinks`) carries `copy: { method, cloned, copied,
 reason? }` (type `CopyResult`). `method` is `'cloned'` when every file shares
 its blocks with the source (APFS, Btrfs, XFS), `'copied'` for ordinary copies
 and `'mixed'` for some of each; `cloned` and `copied` count regular files, and
@@ -289,7 +289,7 @@ every workspace made with a `target`, including broken ones (a target whose
 folder is gone has `broken: 'missing (moved or deleted)'`, one where something
 else now sits has `broken: 'not the recorded clone (replaced or unrelated)'`): `{ name, path, isMain, isClone, broken?, branch?, head?,
 shortHead?, detached, clean?, history?, projects? }`. `clean` uses the same **file** guard as `remove`
-(untracked and ignored files count as dirty, except, in a workspace, what the project's `.workler` produces: copy and link destinations that are what `apply` makes of their source (a link to it, or a copy with its content, the source reached through real directories), and `setup --if-missing` paths a guarded command created there, per the workspace's record; in the main checkout everything counts, since the rules' sources live there, not their outputs; an empty `.workspaces/`, Workler's own lock directory, does not count either), so for a non-main workspace
+(untracked and ignored files count as dirty, except, in a workspace, what the project's `.workler` produces: copy and link destinations that are what `apply` makes of their source (a link to it, or a copy with its content, the source reached through real directories), and `seed` and `setup --if-missing` paths a seed or guarded command created there, per the workspace's record; in the main checkout everything counts, since the rules' sources live there, not their outputs; an empty `.workspaces/`, Workler's own lock directory, does not count either), so for a non-main workspace
 `clean === true` means file-clean, **not removable**: history must also be safe.
 
 Under a project group every entry has `projects`, one `{ project, path,
@@ -351,8 +351,8 @@ clones, and never the source's branches.
 Same as `workler remove`: refuses to remove `main`, and refuses a
 workspace with local data (uncommitted changes, untracked and ignored files;
 not the copy/link destinations of the project's `.workler` that still
-match their source, nor the `setup --if-missing` paths its commands created, which
-`apply` and `setup` regenerate) unless
+match their source, which `apply` regenerates, nor the recorded `seed` paths
+and `setup --if-missing` paths its rules and commands created) unless
 `force` is set — that failure is `WORKSPACE_DIRTY`. Its `details.entries`
 lists what was found in a plain workspace (`{ path, kind }`, `kind` one of
 `uncommitted`, `untracked`, `ignored`, at most eleven, `path` exactly as Git

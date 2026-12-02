@@ -23,7 +23,7 @@ For each rule, an up-to-date destination is reported `ok` and left alone; a miss
 
 Typical reasons to re-run `apply`: you edited `.workler`, `.env` changed in the main project, or a rule was skipped earlier because its source didn't exist yet.
 
-`apply` only handles `copy` and `link` lines. It never runs the `setup` commands, so refreshing a file cannot trigger a reinstall; [`workler setup`](/reference/cli/setup) re-runs those.
+`apply` only handles `copy`, `link` and `seed` lines; a seed is filled only where nothing exists, and an existing one is always `ok`. It never runs the `setup` commands, so refreshing a file cannot trigger a reinstall; [`workler setup`](/reference/cli/setup) re-runs those.
 
 ## Converting links to copies
 

@@ -10,6 +10,7 @@ Line-based, like `.gitignore` but with an action first:
 # full-line comment
 link node_modules   # inline comment
 copy .env
+seed vendor/bundle
 copy "some folder/file.txt"
 copy 'another file.txt'
 ```
@@ -18,6 +19,7 @@ Each line is `<action> <path>`:
 
 - **`link <path>`** creates a symlink in the workspace pointing back to the main project's copy.
 - **`copy <path>`** copies the file or folder into the workspace.
+- **`seed <path>`** copies the file or folder into a new workspace once; from then on it belongs to the workspace (see [Seeding](#seeding-a-folder-the-workspace-then-owns)).
 
 A third action, **`setup <command>`**, runs a shell command in the new workspace once the rules are applied; `setup --if-missing <path> <command>` does so only while `<path>` is absent, which is how `link node_modules` and `pnpm install` go together. The command is taken verbatim, so the quoting and comment rules below do not apply to it — see [Setup commands](/guide/setup).
 
@@ -32,6 +34,22 @@ Blank lines are ignored. A `#` at the start of a line or preceded by whitespace 
 | Independence | Changes are shared with the main project | Each workspace has its own |
 
 A linked `node_modules` means a new workspace runs instantly with zero extra disk — but an `npm install` in any workspace changes the shared directory for everyone. Copy instead if workspaces need different dependency states.
+
+## Seeding a folder the workspace then owns
+
+`copy` keeps a workspace's copy in step with the main project: `apply` reports a copy that drifted as a conflict, and `remove` only lets it go while it still matches its source. That suits `.env`, not a `node_modules` the workspace will install into. `seed` is for that case:
+
+```txt
+seed node_modules
+setup --if-missing node_modules npm install
+```
+
+- `add` copies the main project's `node_modules` into the new workspace, cloned where the file system allows (see [Clones and copies](#clones-and-copies)), before any setup command runs. The guarded `npm install` then sees `node_modules` and is skipped; in a project with no `node_modules` yet, the seed is skipped and the install runs instead.
+- From then on the folder is the workspace's own. `npm install` or anything else may change it; `apply` never compares, replaces or re-seeds it (`ok     seed node_modules (already seeded)`), not even with `--force`. `apply` seeds only a path where nothing exists, such as one you deleted.
+- Workler records the seeded folder in the workspace, so [`workler remove`](/reference/cli/remove), `list` and `status` never count it as local data, whatever it holds now. That ends when the folder itself is replaced: a tool that deletes and recreates it (`npm ci` does) leaves a folder Workler did not make, which counts as local data again.
+- A missing source is skipped, as for `copy`. Paths follow the same rules and overlap checks as `copy` and `link`, and seeds work the same way in [project groups](/guide/project-groups).
+
+Seed only what the workspace can rebuild, as with `setup --if-missing`: removing the workspace deletes it without asking.
 
 ## Copying instead of linking
 
@@ -50,7 +68,7 @@ To go back, run `workler apply <name> --no-copy-links --force`. `--force` is req
 
 ## Clones and copies
 
-Every copy (a `copy` rule, or a `link` rule under `--copy-links`) is built under a temporary `.workler-<id>.tmp` name next to its destination and renamed into place once complete, so an interrupted copy never looks finished.
+Every copy (a `copy` or `seed` rule, or a `link` rule under `--copy-links`) is built under a temporary `.workler-<id>.tmp` name next to its destination and renamed into place once complete, so an interrupted copy never looks finished.
 
 Where the file system supports it, the files are **cloned** rather than copied: the clone shares its data blocks with the source until either side changes a file, so a large folder takes almost no space or time at first, and edits on either side stay private to that side. Each applied copy says how it was made:
 
@@ -111,7 +129,8 @@ For each rule, the destination inside the workspace is inspected first:
 
 - **Source missing** → the rule is skipped with a note (`skip ... source does not exist`). This is fine — e.g. `link node_modules` before anyone has run `npm install`.
 - **Already correct** → reported as `ok` and left alone. A symlink that already points at the right source counts as *already linked*; a copy whose destination content matches the source counts as *up to date*.
-- **Fresh** → the symlink is created (`linked`) or the content copied (`copied`).
+- **Fresh** → the symlink is created (`linked`) or the content copied (`copied`, or `seeded` for a seed).
+- **Seed destination exists** → always `ok`, whatever it holds; a seed never replaces anything.
 - **Anything else** — a symlink pointing elsewhere, a regular file, a directory — is a **conflict**. Nothing is overwritten; see [Safety, `--force`, `--dry-run`](/guide/safety).
 
 Workler never follows a symlink or junction in a rule source's or
@@ -143,7 +162,7 @@ workler apply feature-a --dry-run
 
 `apply` follows the same conflict rules as `add`: an up-to-date destination is `ok`, a differing one is a conflict until you pass `--force`. Rules run sequentially, not as one transaction; if a later rule fails, earlier successful rules remain applied.
 
-`apply` only touches copy/link rules. To re-run the `setup` commands, use [`workler setup`](/reference/cli/setup).
+`apply` only touches copy, link and seed rules. To re-run the `setup` commands, use [`workler setup`](/reference/cli/setup).
 
 ## Commit the file
 

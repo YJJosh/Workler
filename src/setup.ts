@@ -134,8 +134,9 @@ export function setupEnvironment(target: SetupTarget): NodeJS.ProcessEnv {
 }
 
 /**
- * A guard cannot tell the command's output from a user's folder, so only paths a successful command left are
- * recorded and exempt from remove's local-data check. 'clone': git config; 'folder': a file in a group folder.
+ * A guard cannot tell the command's output from a user's folder, so only paths a successful command left (and
+ * paths a seed filled) are recorded and exempt from remove's local-data check. 'clone': git config; 'folder': a
+ * file in a group folder.
  */
 export type SetupRecordKind = 'clone' | 'folder';
 
@@ -181,7 +182,7 @@ function entryIdentity(p: string): string | undefined {
   }
 }
 
-/** Recorded guard paths whose entry is still the one the command made; unreadable, foreign or replaced ones count as local data. */
+/** Recorded guard and seed paths whose entry is still the one Workler made; unreadable, foreign or replaced ones count as local data. */
 export function recordedSetupOutputs(dir: string, kind: SetupRecordKind): string[] {
   return readSetupRecord(dir, kind)
     .filter((entry) => entryIdentity(path.join(dir, ...entry.path.split('/'))) === entry.id)
@@ -233,24 +234,40 @@ function serializeSetupRecord(values: string[]): string {
 }
 
 function recordSetupOutput(target: SetupTarget, ifMissing: string, guardPath: string): void {
-  const id = entryIdentity(guardPath);
+  recordOutput(target.path, recordKind(target), ifMissing, guardPath);
+}
+
+/**
+ * Records a path a `seed` rule just filled, so `remove` and `list` treat it as Workler's while the same entry
+ * stays there. A clone keeps the record in its Git config, a group workspace folder in its record file.
+ */
+export function recordSeededPath(dir: string, relativePath: string): void {
+  recordOutput(dir, hasIndependentGitDirectory(dir) ? 'clone' : 'folder', relativePath, path.join(dir, ...relativePath.split('/')));
+}
+
+/** True when `relativePath` in `dir` is still the entry a seed or setup command recorded. */
+export function isRecordedOutput(dir: string, relativePath: string): boolean {
+  return recordedSetupOutputs(dir, hasIndependentGitDirectory(dir) ? 'clone' : 'folder').includes(relativePath);
+}
+
+function recordOutput(dir: string, kind: SetupRecordKind, relativePath: string, fullPath: string): void {
+  const id = entryIdentity(fullPath);
   if (id === undefined) {
     return;
   }
-  const kind = recordKind(target);
   // A .git file would reach some other repository's config.
-  if (kind === 'clone' && !hasIndependentGitDirectory(target.path)) {
+  if (kind === 'clone' && !hasIndependentGitDirectory(dir)) {
     return;
   }
-  if (kind === 'folder' && entryExists(path.join(target.path, SETUP_RECORD_FILE)) && readSetupRecordFile(target.path) === undefined) {
+  if (kind === 'folder' && entryExists(path.join(dir, SETUP_RECORD_FILE)) && readSetupRecordFile(dir) === undefined) {
     // The user's file (or dangling link) stays; the path goes unrecorded.
     return;
   }
-  const recorded = readSetupRecord(target.path, kind);
-  if (recorded.some((entry) => entry.path === ifMissing && entry.id === id)) {
+  const recorded = readSetupRecord(dir, kind);
+  if (recorded.some((entry) => entry.path === relativePath && entry.id === id)) {
     return;
   }
-  writeRecord(target, kind, [...recorded.filter((entry) => entry.path !== ifMissing), { id, path: ifMissing }]);
+  writeRecord(dir, kind, [...recorded.filter((entry) => entry.path !== relativePath), { id, path: relativePath }]);
 }
 
 // Called before a guarded command re-runs, so a run that fails half-way
@@ -261,19 +278,19 @@ function forgetSetupOutput(target: SetupTarget, ifMissing: string): void {
   if (!recorded.some((entry) => entry.path === ifMissing)) {
     return;
   }
-  writeRecord(target, kind, recorded.filter((entry) => entry.path !== ifMissing));
+  writeRecord(target.path, kind, recorded.filter((entry) => entry.path !== ifMissing));
 }
 
-function writeRecord(target: SetupTarget, kind: SetupRecordKind, entries: SetupRecordEntry[]): void {
+function writeRecord(dir: string, kind: SetupRecordKind, entries: SetupRecordEntry[]): void {
   if (kind === 'clone') {
     // Clear the key and write the rest back (`--fixed-value` needs git 2.30).
-    gitConfigUnset(target.path, SETUP_OUTPUT_KEY);
+    gitConfigUnset(dir, SETUP_OUTPUT_KEY);
     for (const entry of entries) {
-      git(target.path, ['config', '--local', '--add', SETUP_OUTPUT_KEY, formatRecordValue(entry)]);
+      git(dir, ['config', '--local', '--add', SETUP_OUTPUT_KEY, formatRecordValue(entry)]);
     }
     return;
   }
-  writeSetupRecord(target.path, entries.map(formatRecordValue));
+  writeSetupRecord(dir, entries.map(formatRecordValue));
 }
 
 // Staged and renamed, so an interrupted write never leaves half a record.

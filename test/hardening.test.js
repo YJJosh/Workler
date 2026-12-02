@@ -199,8 +199,11 @@ test('--force stages a copy before moving the conflicting destination', (t) => {
   fs.writeFileSync(path.join(root, 'data.txt'), 'new local value\n');
   fs.writeFileSync(path.join(root, '.workler'), 'copy data.txt\n');
 
-  const originalCpSync = fs.cpSync;
-  fs.cpSync = () => {
+  // The copy path (not a clone) runs in-process on every platform, so a failing fs call reaches it.
+  const { cpSync, copyFileSync } = fs;
+  const noClone = process.env.WORKLER_TEST_NO_CLONE;
+  process.env.WORKLER_TEST_NO_CLONE = '1';
+  fs.cpSync = fs.copyFileSync = () => {
     throw new Error('simulated copy failure');
   };
   try {
@@ -209,7 +212,9 @@ test('--force stages a copy before moving the conflicting destination', (t) => {
       (error) => error.code === 'SETUP_FAILED' && /simulated copy failure/.test(error.message),
     );
   } finally {
-    fs.cpSync = originalCpSync;
+    Object.assign(fs, { cpSync, copyFileSync });
+    if (noClone === undefined) delete process.env.WORKLER_TEST_NO_CLONE;
+    else process.env.WORKLER_TEST_NO_CLONE = noClone;
   }
 
   const target = path.join(root, '.workspaces', 'copy-fails');

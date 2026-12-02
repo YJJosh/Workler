@@ -1,4 +1,5 @@
-export type RuleAction = 'copy' | 'link';
+/** 'seed': copied once into a missing path, then the workspace's own (see docs/guide/rules.md). */
+export type RuleAction = 'copy' | 'link' | 'seed';
 
 export interface WorklerRule {
   action: RuleAction;

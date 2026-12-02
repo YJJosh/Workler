@@ -44,6 +44,22 @@ When a guarded command exits 0, the run carries on. Once every setup line has ru
 
 The guard cannot tell a finished install from one that died half-way. When a guarded command fails after creating its path, the failure message adds `<path> now exists, so workler setup would skip this command; remove it before re-running`, and the error details carry the path as `leftBehind`.
 
+## Seeding node_modules instead of installing
+
+A fresh `pnpm install` or `npm install` in every new workspace takes time even with a warm cache. Where the main project already has a working `node_modules`, a [seed](/guide/rules#seeding-a-folder-the-workspace-then-owns) gives each workspace its own copy to start from, cloned in seconds on APFS, Btrfs or XFS, and the guarded install covers a main project that has none:
+
+```txt
+seed node_modules
+setup --if-missing node_modules npm install
+```
+
+The seeded folder is the workspace's own, so `npm install` in the workspace changes only that copy, and `remove` does not count it as local data. Two things undo the benefit:
+
+- **`npm ci` deletes `node_modules` before installing.** A seed in front of it is wasted work, and the recreated folder is no longer the one Workler recorded, so `remove` asks for `--force`. Use `npm install` to update a seeded folder.
+- **pnpm on file systems without clones** (ext4, NTFS): pnpm's `node_modules` holds hardlinks into its content-addressed store, and an ordinary copy turns every one into a separate file. There, skip the seed and let pnpm link from its store, which is fast and nearly free: `setup --if-missing node_modules pnpm install --offline` (drop `--offline` if the store may lack packages).
+
+The copy output says which happened (`seeded node_modules (cloned)`); see [Clones and copies](/guide/rules#clones-and-copies).
+
 ::: warning Monorepos
 The `link node_modules` plus guard pairing assumes one `node_modules` at the root. A pnpm workspace keeps a `node_modules` in every package, and a yarn workspace links its packages back to their source (or, with Plug'n'Play, has no `node_modules` at all), so a workspace that only links the root folder either cannot resolve its dependencies or resolves them from the main checkout, and an install through the link would write into the main project. For those projects leave out the `link` line and use the project's own installer as a plain line, `setup pnpm install` or `setup yarn install` (or hand it to a sibling tool, `setup portler setup`); the package manager's cache makes a fresh install cheap.
 :::
