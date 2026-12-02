@@ -264,3 +264,17 @@ test('an unreadable pack folder in main releases nothing', (t) => {
   assert.match(fetch.stdout, /^feat\s+.*packs not shared: main's pack folder cannot be read/m);
   assert.deepStrictEqual(fs.readdirSync(packDir(ws.path)).filter((name) => name.endsWith('.keep')).sort(), keeps);
 });
+
+test('a fetch keeps unmarked clone-time hardlinks shared', (t) => {
+  const { root, remote } = projectWithOrigin(t);
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  // As in a workspace made before Workler marked clone-time packs.
+  const [clonePack] = packs(root);
+  fs.rmSync(path.join(packDir(ws.path), clonePack.replace(/\.pack$/, '.keep')));
+  pushManyObjects(t, remote, 'batch1');
+
+  const fetch = runCli(root, 'fetch');
+  assert.match(fetch.stdout, /^feat\s+fetched origin; shared 1 pack, /m);
+  assert.strictEqual(inode(path.join(packDir(ws.path), clonePack)), inode(path.join(packDir(root), clonePack)));
+  git(ws.path, 'fsck', '--full');
+});

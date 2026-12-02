@@ -154,8 +154,8 @@ function lockMaintenance(gitDir: string, objects: string): (() => void) | string
   };
 }
 
-// For a `<prefix><pid> <host>` file (Git's gc.pid has no prefix): alive while that process runs on this host, and
-// for 12 hours when it ran elsewhere or cannot be read. False when the file does not exist.
+// For a `<prefix><pid> <host>` file (Git's gc.pid has no prefix): alive for 12 hours at most, and on this host only
+// while that process runs (a reused pid ends with the 12 hours). False when the file does not exist.
 function holderAlive(file: string, prefix: string): boolean {
   let stat: fs.Stats;
   try {
@@ -163,9 +163,12 @@ function holderAlive(file: string, prefix: string): boolean {
   } catch (_) {
     return false;
   }
+  if (Date.now() - stat.mtimeMs >= STALE_LOCK_MS) {
+    return false;
+  }
   const match = new RegExp(`^${prefix}(\\d+) (\\S+)`).exec(readText(file));
   if (match === null || match[2] !== os.hostname()) {
-    return Date.now() - stat.mtimeMs < STALE_LOCK_MS;
+    return true;
   }
   try {
     process.kill(Number(match[1]), 0);
@@ -207,7 +210,7 @@ export function fetchWithSharedPacks<T>(main: string, workspace: string, fetch: 
     const fetched = fetch(true);
     let repackProblem: string | undefined;
     if (share.shared + share.released > 0 || wasPending) {
-      repackProblem = repackShared(workspace);
+      repackProblem = repackShared(workspace, unmarkedLinks(ready.mainPacks, path.join(ready.workspaceObjects, 'pack')));
     } else {
       gitMaybe(workspace, ['config', '--local', '--unset', PENDING_REPACK_KEY]);
     }
@@ -299,6 +302,17 @@ function linkMainPacks(mainPacks: Pack[], workspacePackDir: string): PackShare {
   return result;
 }
 
+// Hardlinks of main's packs without a Workler .keep (clone-time links in a workspace made before .keep files): the
+// repack keeps them whole for this run only, since a lasting .keep could race a repack Git is running.
+function unmarkedLinks(mainPacks: Pack[], workspacePackDir: string): string[] {
+  return mainPacks
+    .filter((pack) => {
+      const target: Pack = { hash: pack.hash, dir: workspacePackDir };
+      return !exists(packFile(target, 'keep')) && sameFile(packFile(pack, 'pack'), packFile(target, 'pack'));
+    })
+    .map((pack) => `pack-${pack.hash}.pack`);
+}
+
 // .keep first, since Git up to 2.42 lists packs by their .pack and deletes unkept ones it folded; .idx last, since newer
 // Git lists packs by it. A pack main deleted meanwhile is skipped; other failures remove this pack's files and throw.
 function linkPack(source: Pack, target: Pack): boolean {
@@ -327,9 +341,10 @@ function linkPack(source: Pack, target: Pack): boolean {
 
 // Repacks the workspace's own objects without the shared ones in kept packs. `-A` turns unreachable objects loose
 // with their pack's age instead of dropping them, so Git's own gc prunes them on its usual schedule.
-function repackShared(workspace: string): string | undefined {
+// `keep`: packs this repack must leave whole, named as `--keep-pack` takes them.
+function repackShared(workspace: string, keep: string[]): string | undefined {
   try {
-    git(workspace, ['repack', '-A', '-d', '-q', '--no-write-bitmap-index', '--no-pack-kept-objects']);
+    git(workspace, ['repack', '-A', '-d', '-q', '--no-write-bitmap-index', '--no-pack-kept-objects', ...keep.map((name) => `--keep-pack=${name}`)]);
     gitConfigUnset(workspace, PENDING_REPACK_KEY);
     return undefined;
   } catch (_) {

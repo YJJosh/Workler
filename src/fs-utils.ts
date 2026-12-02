@@ -71,8 +71,8 @@ export function renameWithRetry(from: string, to: string): void {
 }
 
 /**
- * Moves a finished staging entry to `destination`, throwing EEXIST rather than replacing anything that appeared
- * there meanwhile: a file is hardlinked, a link made anew, and a folder renamed onto an empty folder made for it.
+ * Moves a finished staging entry to `destination`, throwing (EEXIST, or ENOTEMPTY for a folder) rather than replacing
+ * anything that appeared there meanwhile: a file is hardlinked, a link made anew, a folder renamed onto an empty one.
  */
 export function installNew(staged: string, destination: string): void {
   const stat = fs.lstatSync(staged);
@@ -84,7 +84,15 @@ export function installNew(staged: string, destination: string): void {
     if (process.platform === 'win32') {
       fs.rmdirSync(destination);
     }
-    renameWithRetry(staged, destination);
+    try {
+      renameWithRetry(staged, destination);
+    } catch (error) {
+      // Only while still empty, so it is the reservation and not something put there meanwhile.
+      try {
+        fs.rmdirSync(destination);
+      } catch (_) {}
+      throw error;
+    }
     return;
   } else {
     try {

@@ -412,7 +412,8 @@ function applySeed(source: string, destination: string, rule: WorklerRule, optio
       recordSeededPath(pair.workspace, rule.targetPath, id);
     }
   });
-  const installed = seedIdentity(destination);
+  // A link is made anew at the destination, so it is recorded again with its own identity.
+  const installed = entryIsLink(destination) ? seedIdentity(destination) : undefined;
   if (id !== undefined && installed !== undefined && installed !== id) {
     recordSeededPath(pair.workspace, rule.targetPath, installed);
   }
@@ -446,6 +447,14 @@ function copyOutcome(rule: WorklerRule, copied: TreeCopy): Pick<RuleApplyResult,
   const inRule = (relative: string): string => (relative === '' ? rule.targetPath : `${rule.targetPath}/${relative}`);
   const warnings = copied.venvs.map((venv) => venvWarning(inRule(venv)));
   return { copy: copied.result, ...(warnings.length > 0 ? { warnings } : {}) };
+}
+
+function entryIsLink(entry: string): boolean {
+  try {
+    return fs.lstatSync(entry).isSymbolicLink();
+  } catch (_) {
+    return false;
+  }
 }
 
 function entryExists(entry: string): boolean {
