@@ -117,7 +117,7 @@ test('a workspace keeps its own commits and stash after main gc and after main i
   assert.ok(stale.length > 0, 'the workspace still shares packs main dropped');
 
   const refetch = runCli(root, 'fetch');
-  assert.match(refetch.stdout, /^away\s+fetched origin; shared 1 pack, .*; stopped sharing \d+ packs? main dropped$/m);
+  assert.match(refetch.stdout, /^away\s+fetched origin; shared 1 pack, .*; stopped sharing \d+ packs? that main no longer has$/m);
   for (const pack of stale) {
     assert.ok(!fs.existsSync(path.join(packDir(ws.path), pack.replace(/\.pack$/, '.keep'))), 'its .keep is gone');
   }
@@ -147,12 +147,14 @@ test('foreign .keep files stay, and partial clones and other volumes are skipped
 
   const partial = api.createWorkspace(root, { name: 'partial', setup: false });
   git(partial.path, 'config', 'remote.origin.promisor', 'true');
+  const keeps = (repo) => fs.readdirSync(packDir(repo)).filter((name) => name.endsWith('.keep')).sort();
+  const partialKeeps = keeps(partial.path);
   pushManyObjects(t, remote, 'batch2');
   const skipped = runCli(root, 'sync');
   assert.strictEqual(skipped.status, 0, skipped.stderr);
   assert.match(skipped.stdout, /^ {2}partial\s+fetched origin; packs not shared: the workspace is a partial clone$/m);
   assert.match(skipped.stdout, /^ {2}feat\s+fetched origin; shared 1 pack, /m);
-  assert.ok(!fs.readdirSync(packDir(partial.path)).some((name) => name.endsWith('.keep')));
+  assert.deepStrictEqual(keeps(partial.path), partialKeeps, 'nothing new is linked into a partial clone');
 
   const volume = otherVolume();
   if (volume === undefined) {
@@ -194,4 +196,65 @@ test('a project group shares each member source\'s packs with that member', (t) 
     assert.strictEqual(inode(path.join(packDir(member), pack)), inode(path.join(packDir(source), pack)));
   }
   git(member, 'fsck', '--full');
+});
+
+test('add marks clone-time packs, and fetch repairs, retries and holds back as needed', (t) => {
+  const { root, remote } = projectWithOrigin(t);
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  for (const pack of packs(root)) {
+    assert.strictEqual(fs.readFileSync(path.join(packDir(ws.path), pack.replace(/\.pack$/, '.keep')), 'utf8'), MARKER, 'add marks clone-time hardlinks');
+  }
+
+  // A link an interrupted run left without its .idx is redone; a pending repack runs again.
+  pushManyObjects(t, remote, 'batch1');
+  git(root, 'fetch', '-q', 'origin');
+  const [fresh] = packs(root).filter((pack) => !fs.existsSync(path.join(packDir(ws.path), pack)));
+  fs.writeFileSync(path.join(packDir(ws.path), fresh.replace(/\.pack$/, '.keep')), MARKER);
+  fs.linkSync(path.join(packDir(root), fresh), path.join(packDir(ws.path), fresh));
+  git(ws.path, 'config', 'workler.repackPending', 'true');
+  const repaired = runCli(root, 'fetch');
+  assert.match(repaired.stdout, /^feat\s+fetched origin; shared 1 pack, /m);
+  assert.strictEqual(inode(path.join(packDir(ws.path), fresh.replace(/\.pack$/, '.idx'))), inode(path.join(packDir(root), fresh.replace(/\.pack$/, '.idx'))));
+  assert.throws(() => git(ws.path, 'config', '--get', 'workler.repackPending'), 'the repack ran');
+  git(ws.path, 'fsck', '--full');
+
+  // Git's maintenance lock (or a running gc) holds sharing back.
+  const lock = path.join(ws.path, '.git', 'objects', 'maintenance.lock');
+  fs.writeFileSync(lock, '');
+  pushManyObjects(t, remote, 'batch2');
+  const held = runCli(root, 'fetch');
+  assert.match(held.stdout, /^feat\s+fetched origin; packs not shared: Git maintenance is running in the workspace$/m);
+  assert.ok(fs.existsSync(lock), 'Git\'s lock is left alone');
+  fs.rmSync(lock);
+
+  // A repository that is not a workspace of this project gets nothing.
+  const stranger = path.join(root, '.workspaces', 'stranger');
+  fs.mkdirSync(stranger);
+  git(stranger, 'init', '-q', '-b', 'main');
+  git(stranger, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x');
+  pushManyObjects(t, remote, 'batch3');
+  const after = runCli(root, 'fetch');
+  assert.match(after.stdout, /^stranger\s+skipped \(no origin remote\)$/m);
+  assert.ok(!fs.readdirSync(packDir(stranger)).some((name) => name.endsWith('.keep')));
+});
+
+test('an unreadable pack folder in main releases nothing', (t) => {
+  if (process.platform === 'win32' || process.getuid?.() === 0) {
+    t.skip('needs POSIX permissions that apply to this user');
+    return;
+  }
+  const { root, remote } = projectWithOrigin(t);
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  pushManyObjects(t, remote, 'batch1');
+  runCli(root, 'fetch');
+  const keeps = fs.readdirSync(packDir(ws.path)).filter((name) => name.endsWith('.keep')).sort();
+  fs.chmodSync(packDir(root), 0o000);
+  let fetch;
+  try {
+    fetch = runCli(root, 'fetch');
+  } finally {
+    fs.chmodSync(packDir(root), 0o755);
+  }
+  assert.match(fetch.stdout, /^feat\s+.*packs not shared: main's pack folder cannot be read/m);
+  assert.deepStrictEqual(fs.readdirSync(packDir(ws.path)).filter((name) => name.endsWith('.keep')).sort(), keeps);
 });

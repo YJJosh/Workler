@@ -27,8 +27,10 @@ function gitProcessFailure(result: SpawnSyncReturns<string>): string | undefined
   return undefined;
 }
 
-export function git(repo: string | null, args: string[]): string {
-  const result = runGit(repo, args, 'pipe');
+/** `config`: `-c` settings for this call only, left out of the error message. */
+export function git(repo: string | null, args: string[], config: Record<string, string> = {}): string {
+  const overrides = Object.entries(config).flatMap(([key, value]) => ['-c', `${key}=${value}`]);
+  const result = runGit(repo, [...overrides, ...args], 'pipe');
 
   if (result.status !== 0) {
     const processFailure = gitProcessFailure(result);

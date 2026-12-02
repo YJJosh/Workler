@@ -8,6 +8,7 @@ import { findGitTopLevel, git, isGitTopLevel, gitInfoExcludePath, gitMaybe, hasI
 import { forProject, memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
 import { validateBranchName, validateNewWorkspaceName, validateStartRef, validateWorkspaceRefName } from '../names';
+import { markClonePacks } from '../packs';
 import { applyRules } from '../rules';
 import type { ApplyRulesOutcome, RuleApplyResult } from '../rules';
 import type { SetupOutcome } from '../setup';
@@ -541,6 +542,7 @@ function createSingleLocked(
 // link"); a plain path still hardlinks objects where it can and copies them otherwise.
 function cloneFromPath(source: string, target: string, options: string[] = []): void {
   git(null, ['clone', ...options, source, target]);
+  markClonePacks(source, target);
 }
 
 function headState(repo: string): { branch?: string; head?: string; detached: boolean } {

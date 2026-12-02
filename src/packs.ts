@@ -2,20 +2,28 @@
 // Each shared pack carries a Workler-marked .keep, so Git never rewrites it; see docs/guide/sync.md, "Shared packs".
 import fs from 'node:fs';
 import path from 'node:path';
-import { gitMaybe } from './git';
+import { pathsReferToSameLocation } from './fs-utils';
+import { git, gitConfigUnset, gitMaybe } from './git';
 
-/** The text of the .keep files Workler writes; Git ignores what a .keep holds. Others' .keep files stay untouched. */
+// What Workler writes into its .keep files; Git ignores a .keep's content. Other .keep files are never touched.
 const KEEP_MARKER = 'workler: shared with the main project\n';
 
 export interface PackShare {
-  /** Packs newly hardlinked from main, or clone-time hardlinks now kept. */
+  /** Packs hardlinked from main, including clone-time hardlinks that got a Workler .keep. */
   shared: number;
   /** Size of those packs in bytes. */
   bytes: number;
   /** Workler .keep files dropped because main no longer has their pack, so a repack folds its objects in. */
   released: number;
-  /** Why nothing was shared. */
+  /** Why nothing (more) was shared. */
   note?: string;
+}
+
+/** What sharing did around one workspace fetch. */
+export interface SharedFetch<T> {
+  fetched: T;
+  /** A short note for the workspace's output line, when anything happened or sharing was skipped. */
+  line?: string;
 }
 
 interface Pack {
@@ -66,13 +74,13 @@ function isWorklerKeep(file: string): boolean {
 }
 
 // Packs Git can read (`.idx` present) that are not promisor or cruft packs: a cruft pack holds unreachable
-// objects only, and its `.mtimes` must not be shared.
-function listPacks(dir: string): Pack[] {
+// objects only, and its `.mtimes` must not be shared. Undefined when the folder cannot be read.
+function listPacks(dir: string): Pack[] | undefined {
   let names: string[];
   try {
     names = fs.readdirSync(dir);
   } catch (_) {
-    return [];
+    return undefined;
   }
   const present = new Set(names);
   return names
@@ -84,8 +92,8 @@ function listPacks(dir: string): Pack[] {
 
 function sameFile(left: string, right: string): boolean {
   try {
-    const a = fs.statSync(left);
-    const b = fs.statSync(right);
+    const a = fs.statSync(left, { bigint: true });
+    const b = fs.statSync(right, { bigint: true });
     return a.dev === b.dev && a.ino === b.ino;
   } catch (_) {
     return false;
@@ -93,85 +101,194 @@ function sameFile(left: string, right: string): boolean {
 }
 
 /**
- * Hardlinks main's packs that `workspace` lacks into it and marks them with a Workler .keep, and drops Workler .keep
- * files whose pack main no longer has. Never throws: a problem leaves the workspace's store as it was, with a note.
+ * Marks the packs a fresh `git clone` hardlinked from `main` as shared. Call it right after the clone, while no other
+ * Git process can be using it: marking a pack Git is already repacking would let that repack delete it. Never throws.
  */
-export function shareMainPacks(main: string, workspace: string): PackShare {
-  const result: PackShare = { shared: 0, bytes: 0, released: 0 };
+export function markClonePacks(main: string, workspace: string): void {
+  try {
+    const mainObjects = objectsDir(main);
+    const workspaceObjects = objectsDir(workspace);
+    if (mainObjects === undefined || workspaceObjects === undefined) {
+      return;
+    }
+    for (const pack of listPacks(path.join(mainObjects, 'pack')) ?? []) {
+      markIfLinked(pack, { hash: pack.hash, dir: path.join(workspaceObjects, 'pack') });
+    }
+  } catch (_) {
+    // Sharing is an optimisation; the clone is complete without it.
+  }
+}
+
+function markIfLinked(source: Pack, target: Pack): boolean {
+  if (exists(packFile(target, 'keep')) || !sameFile(packFile(source, 'pack'), packFile(target, 'pack')) || !sameFile(packFile(source, 'idx'), packFile(target, 'idx'))) {
+    return false;
+  }
+  fs.writeFileSync(packFile(target, 'keep'), KEEP_MARKER, { flag: 'wx' });
+  return true;
+}
+
+const PENDING_REPACK_KEY = 'workler.repackPending';
+const WORKLER_LOCK_PREFIX = 'workler ';
+// Git gives up on a gc.pid older than this (builtin/gc.c); a crashed Workler's lock is cleared after the same time.
+const STALE_LOCK_MS = 12 * 60 * 60 * 1000;
+
+// Git's maintenance lock keeps `git maintenance` (and so auto-maintenance) out while packs are linked and repacked;
+// a running `git gc` announces itself in gc.pid. Undefined when either is busy.
+function lockMaintenance(gitDir: string, objects: string): (() => void) | undefined {
+  const lock = path.join(objects, 'maintenance.lock');
+  if (ageMs(path.join(gitDir, 'gc.pid')) < STALE_LOCK_MS) {
+    return undefined;
+  }
+  // A lock a crashed Workler left behind; Git's own locks are never removed.
+  if (ageMs(lock) >= STALE_LOCK_MS && readText(lock).startsWith(WORKLER_LOCK_PREFIX)) {
+    fs.rmSync(lock, { force: true });
+  }
+  try {
+    fs.writeFileSync(lock, `${WORKLER_LOCK_PREFIX}${process.pid}\n`, { flag: 'wx' });
+  } catch (_) {
+    return undefined;
+  }
+  return () => fs.rmSync(lock, { force: true });
+}
+
+// Infinity when the file does not exist.
+function ageMs(file: string): number {
+  try {
+    return Date.now() - fs.statSync(file).mtimeMs;
+  } catch (_) {
+    return Infinity;
+  }
+}
+
+function readText(file: string): string {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch (_) {
+    return '';
+  }
+}
+
+/**
+ * Runs `fetch` for a workspace with main's packs shared first, so the fetch stores only what main lacks, then repacks
+ * so the workspace drops its own copies of shared objects. `fetch(true)` must not start Git's automatic maintenance,
+ * which would race the repack. Sharing problems become a note; only `fetch` may throw.
+ */
+export function fetchWithSharedPacks<T>(main: string, workspace: string, fetch: (quiet: boolean) => T): SharedFetch<T> {
+  const ready = shareTarget(main, workspace);
+  if (typeof ready === 'string') {
+    return { fetched: fetch(false), line: ready === '' ? undefined : `packs not shared: ${ready}` };
+  }
+  const unlock = lockMaintenance(ready.gitDir, ready.workspaceObjects);
+  if (unlock === undefined) {
+    return { fetched: fetch(false), line: 'packs not shared: Git maintenance is running in the workspace' };
+  }
+  try {
+    const share = linkMainPacks(ready.mainPacks, path.join(ready.workspaceObjects, 'pack'));
+    const fetched = fetch(true);
+    const pending = gitMaybe(workspace, ['config', '--local', '--get', PENDING_REPACK_KEY]) === 'true';
+    const repackProblem = share.shared + share.released > 0 || pending ? repackShared(workspace) : undefined;
+    return { fetched, line: describePackShare(share, repackProblem) };
+  } finally {
+    unlock();
+  }
+}
+
+interface ShareTarget {
+  gitDir: string;
+  workspaceObjects: string;
+  mainPacks: Pack[];
+}
+
+// The checks before anything is linked; a string says why not ('' for a repository that is no workspace of `main`).
+function shareTarget(main: string, workspace: string): ShareTarget | string {
+  const recordedRoot = gitMaybe(workspace, ['config', '--local', '--get', 'workler.root']);
+  if (recordedRoot === undefined || !pathsReferToSameLocation(recordedRoot, main)) {
+    return '';
+  }
   const mainObjects = objectsDir(main);
   const workspaceObjects = objectsDir(workspace);
-  if (mainObjects === undefined || workspaceObjects === undefined) {
-    return { ...result, note: 'Git could not locate the object stores' };
+  const gitDir = gitMaybe(workspace, ['rev-parse', '--absolute-git-dir']);
+  if (mainObjects === undefined || workspaceObjects === undefined || gitDir === undefined) {
+    return 'Git could not locate the object stores';
+  }
+  if (pathsReferToSameLocation(mainObjects, workspaceObjects)) {
+    return 'main and the workspace use the same object store';
   }
   const format = (repo: string) => gitMaybe(repo, ['rev-parse', '--show-object-format']);
   if (format(main) !== format(workspace)) {
-    return { ...result, note: 'main uses another object format' };
+    return 'main and the workspace use different object formats';
   }
   for (const [label, repo, objects] of [['main', main, mainObjects], ['the workspace', workspace, workspaceObjects]] as const) {
     const reason = cannotShare(repo, objects);
     if (reason !== undefined) {
-      return { ...result, note: `${label} ${reason}` };
+      return `${label} ${reason}`;
     }
   }
+  const mainPacks = listPacks(path.join(mainObjects, 'pack'));
+  if (mainPacks === undefined) {
+    return "main's pack folder cannot be read";
+  }
+  return { gitDir, workspaceObjects, mainPacks };
+}
 
-  const mainPackDir = path.join(mainObjects, 'pack');
-  const workspacePackDir = path.join(workspaceObjects, 'pack');
-  const mainPacks = listPacks(mainPackDir);
-  const mainHashes = new Set(mainPacks.map((pack) => pack.hash));
-
+// Releases Workler .keep files whose pack main no longer has, repairs links an earlier run left unfinished, and links
+// or marks the rest.
+function linkMainPacks(mainPacks: Pack[], workspacePackDir: string): PackShare {
+  const result: PackShare = { shared: 0, bytes: 0, released: 0 };
+  const byHash = new Map(mainPacks.map((pack) => [pack.hash, pack]));
   try {
     for (const name of fs.readdirSync(workspacePackDir)) {
       const hash = /^pack-([0-9a-f]+)\.keep$/.exec(name)?.[1];
-      const keep = path.join(workspacePackDir, name);
-      if (hash !== undefined && !mainHashes.has(hash) && isWorklerKeep(keep)) {
-        fs.unlinkSync(keep);
+      if (hash === undefined || !isWorklerKeep(path.join(workspacePackDir, name))) {
+        continue;
+      }
+      const target: Pack = { hash, dir: workspacePackDir };
+      const source = byHash.get(hash);
+      const unfinished = !exists(packFile(target, 'idx'));
+      if (source !== undefined && !unfinished) {
+        continue;
+      }
+      // An unfinished link has no .idx, so Git never saw its .pack; the files are Workler's alone.
+      if (unfinished) {
+        fs.rmSync(packFile(target, 'pack'), { force: true });
+        fs.rmSync(packFile(target, 'rev'), { force: true });
+      }
+      fs.unlinkSync(packFile(target, 'keep'));
+      if (source === undefined) {
         result.released++;
       }
     }
 
     for (const pack of mainPacks) {
       const target: Pack = { hash: pack.hash, dir: workspacePackDir };
-      if (exists(packFile(target, 'keep'))) {
-        continue;
-      }
-      if (exists(packFile(target, 'pack'))) {
-        // A clone-time hardlink: keeping it stops a gc in the workspace from rewriting the shared file.
-        if (sameFile(packFile(pack, 'pack'), packFile(target, 'pack')) && sameFile(packFile(pack, 'idx'), packFile(target, 'idx'))) {
-          fs.writeFileSync(packFile(target, 'keep'), KEEP_MARKER, { flag: 'wx' });
-          result.shared++;
-          result.bytes += fs.statSync(packFile(target, 'pack')).size;
-        }
-        continue;
-      }
-      if (linkPack(pack, target)) {
+      const linked = exists(packFile(target, 'pack')) ? markIfLinked(pack, target) : linkPack(pack, target);
+      if (linked) {
         result.shared++;
         result.bytes += fs.statSync(packFile(target, 'pack')).size;
       }
     }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    const note = code === 'EXDEV' ? 'the workspace is on another volume' : `could not link (${code ?? (error as Error).message})`;
-    return { ...result, note };
+    return { ...result, note: code === 'EXDEV' ? 'the workspace is on another volume' : `could not link (${code ?? (error as Error).message})` };
   }
   return result;
 }
 
-// Git sees a pack through its .idx, so the .idx comes last, after the .keep that protects it. A pack main deleted
-// meanwhile is skipped; any other failure removes this pack's links and is thrown.
+// The .keep comes first: Git up to 2.42 lists packs by their .pack file and deletes unkept ones a repack folded in,
+// so a .pack must never be visible without it. The .idx comes last, since newer Git lists packs by it. A pack main
+// deleted meanwhile is skipped; any other failure removes this pack's files and is thrown.
 function linkPack(source: Pack, target: Pack): boolean {
   const made: string[] = [];
-  const link = (extension: string): void => {
-    fs.linkSync(packFile(source, extension), packFile(target, extension));
-    made.push(packFile(target, extension));
-  };
   try {
-    link('pack');
-    if (exists(packFile(source, 'rev'))) {
-      link('rev');
-    }
     fs.writeFileSync(packFile(target, 'keep'), KEEP_MARKER, { flag: 'wx' });
     made.push(packFile(target, 'keep'));
-    link('idx');
+    for (const extension of ['pack', 'rev', 'idx']) {
+      if (extension === 'rev' && !exists(packFile(source, 'rev'))) {
+        continue;
+      }
+      fs.linkSync(packFile(source, extension), packFile(target, extension));
+      made.push(packFile(target, extension));
+    }
     return true;
   } catch (error) {
     for (const file of made.reverse()) {
@@ -186,23 +303,30 @@ function linkPack(source: Pack, target: Pack): boolean {
 
 /**
  * Repacks the workspace's own objects without the shared ones, which stay in their kept packs. `-k` keeps
- * unreachable objects instead of dropping them, so nothing the workspace could reach before is lost.
+ * unreachable objects instead of dropping them, so nothing the workspace could reach before is lost. A repack that
+ * does not finish is retried on the next fetch.
  */
-export function repackShared(workspace: string): string | undefined {
-  const result = gitMaybe(workspace, ['repack', '-a', '-d', '-k', '-q', '--no-write-bitmap-index', '--no-pack-kept-objects']);
-  return result === undefined ? 'repack failed' : undefined;
+function repackShared(workspace: string): string | undefined {
+  try {
+    git(workspace, ['config', '--local', PENDING_REPACK_KEY, 'true']);
+    git(workspace, ['repack', '-a', '-d', '-k', '-q', '--no-write-bitmap-index', '--no-pack-kept-objects']);
+    gitConfigUnset(workspace, PENDING_REPACK_KEY);
+    return undefined;
+  } catch (_) {
+    return 'repack failed';
+  }
 }
 
-export function describePackShare(share: PackShare, repackProblem?: string): string | undefined {
+function describePackShare(share: PackShare, repackProblem?: string): string | undefined {
   const parts: string[] = [];
   if (share.shared > 0) {
     parts.push(`shared ${share.shared} pack${share.shared === 1 ? '' : 's'}, ${formatBytes(share.bytes)}`);
   }
   if (share.released > 0) {
-    parts.push(`stopped sharing ${share.released} pack${share.released === 1 ? '' : 's'} main dropped`);
+    parts.push(`stopped sharing ${share.released} pack${share.released === 1 ? '' : 's'} that main no longer has`);
   }
   if (share.note !== undefined) {
-    parts.push(`packs not shared: ${share.note}`);
+    parts.push(`${share.shared > 0 ? 'could not share more packs' : 'packs not shared'}: ${share.note}`);
   }
   if (repackProblem !== undefined) {
     parts.push(repackProblem);
@@ -211,7 +335,7 @@ export function describePackShare(share: PackShare, repackProblem?: string): str
 }
 
 function formatBytes(bytes: number): string {
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
-  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  if (bytes >= 999_500_000) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 999_500) return `${Math.round(bytes / 1e6)} MB`;
   return `${Math.max(1, Math.round(bytes / 1e3))} kB`;
 }
