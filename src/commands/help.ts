@@ -32,9 +32,10 @@ Flags:
 
 Workler does not use git worktree: it creates normal local clones under
 ${WORKSPACES_DIR}/ (a project that already has ${LEGACY_WORKSPACES_DIR}/ keeps using it), applies
-copy/link/seed rules from an optional ${CONFIG_FILE} file (copies are clones where
-the file system allows), and then runs its "setup" commands inside the new clone ("setup pnpm install";
-"setup --if-missing node_modules pnpm install" only while that path is absent).
+copy/link/seed rules from an optional ${CONFIG_FILE} file (copies are clones
+where the file system allows), and then runs its "setup" commands inside the
+new clone ("setup pnpm install"; "setup --if-missing node_modules pnpm install"
+only while that path is absent).
 "apply" re-applies only the rules (a seed only fills a missing path); "setup"
 re-runs only the commands.
 "sync" skips repositories with uncommitted tracked changes and only fast-forwards

@@ -159,6 +159,11 @@ with a sibling `target`.
 independent copies, and their results carry `copiedLink: true` while
 `action` stays `'link'`.
 
+A rule result's `action` is `'copy'`, `'link'` or `'seed'` (an exhaustive
+`switch` over it needs all three cases). A seed
+whose destination exists returns `status: 'ok'` with a `note`, a filled one
+`status: 'applied'` with `copy`.
+
 Every rule result that copied files (`status: 'applied'` for a `copy` or
 `seed` rule, or a `link` rule under `copyLinks`) carries `copy: { method, cloned, copied,
 reason? }` (type `CopyResult`). `method` is `'cloned'` when every file shares
@@ -169,7 +174,7 @@ only after the file system made one. `warnings` lists things worth a look that
 did not stop the rule, such as a copied Python virtual environment; see
 [Clones and copies](/guide/rules#clones-and-copies).
 
-`.workler` copy/link rules are applied exactly as with the CLI, including
+`.workler` copy, link and seed rules are applied exactly as with the CLI, including
 conflict detection and `force` replacement. If configuring the clone fails
 after it was created (bad config, rule conflict), the error is
 `SETUP_FAILED` and the clone is left in place for inspection — the same

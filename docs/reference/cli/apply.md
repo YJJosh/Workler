@@ -48,10 +48,11 @@ A symlink that still points at its source holds no data, so it is converted with
 
 ## Output
 
-Sources and destinations are printed as absolute paths. With `--all`, each workspace's lines follow an `applying <name>` heading. A `copied` line says whether the files were cloned or copied, and why not cloned (see [Clones and copies](/guide/rules#clones-and-copies)).
+Sources and destinations are printed as absolute paths. With `--all`, each workspace's lines follow an `applying <name>` heading. Status words are `ok`, `linked`, `copied`, `seeded`, `skip`, `would` and `conflict`. A `copied` or `seeded` line says whether the files were cloned or copied, and why not cloned (see [Clones and copies](/guide/rules#clones-and-copies)).
 
 ```text
 ok     link node_modules (already linked)
+ok     seed vendor/bundle (already seeded)
 copied .env (cloned) (replaced existing regular file)
 skip   copy fixtures/db.sqlite (source does not exist: /path/to/project/fixtures/db.sqlite)
 ```

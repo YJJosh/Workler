@@ -8,7 +8,7 @@ workler add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path
 
 ## Behavior
 
-1. Clones the main project into `.workspaces/<name>` (a fast local clone), or into `.worktrees/<name>` in a project that already has a `.worktrees/` folder, or to `--target <path>`. If the main project has uncommitted changes, a warning is printed — only committed work comes along.
+1. Clones the main project into `.workspaces/<name>` (a fast local clone that hardlinks Git's objects, kept shared as in [Shared packs](/guide/sync#shared-packs); on another volume Git copies them, which takes the repository's full size and longer), or into `.worktrees/<name>` in a project that already has a `.worktrees/` folder, or to `--target <path>`. If the main project has uncommitted changes, a warning is printed — only committed work comes along.
 2. Sets up the branch (see below).
 3. Configures the workspace: `workler.root`/`workler.name` git config, all `origin` fetch/separate push URLs inherited from the project (relative local URLs are made absolute; `origin` is removed entirely when the project has none), the root's actual origin-ref snapshot instead of local-clone synthetic refs, a `workler-root` remote back to the parent, and `.workspaces/` excluded in the clone.
 4. Applies the parent's optional [copy/link rules](/reference/configuration) when `.workler` is present.
@@ -59,7 +59,7 @@ done   feature-a
 path   /path/to/project/.workspaces/feature-a
 ```
 
-Rule lines use the same status words as [`workler apply`](/reference/cli/apply): `ok`, `linked`, `copied`, `skip`, `would`, `conflict`. A `copied` line says in parentheses whether the files were cloned or copied, and why not cloned (see [Clones and copies](/guide/rules#clones-and-copies)); a `warning:` line may follow it. Each setup command is announced with a `setup` heading and then prints whatever it prints; a guarded command whose `--if-missing` path exists gets a `skip` line instead; with no `setup` lines, nothing is announced. When `--no-setup` or `WORKLER_NO_SETUP` skips declared commands, one line says so and names which: `skip   setup (3 commands, --no-setup)` or `skip   setup (1 command, WORKLER_NO_SETUP)` (the flag is named when both are present). When stdout is not a terminal, the commands' stdout is routed to stderr, so a script reading the `path` line sees only Workler's own output. With `--dry-run`, commands are listed as `would  setup ...` (`... (only if <path> is missing)` for a guarded one).
+Rule lines use the same status words as [`workler apply`](/reference/cli/apply): `ok`, `linked`, `copied`, `seeded`, `skip`, `would`, `conflict`. A `copied` or `seeded` line says in parentheses whether the files were cloned or copied, and why not cloned (see [Clones and copies](/guide/rules#clones-and-copies)); a `warning:` line may follow it. Each setup command is announced with a `setup` heading and then prints whatever it prints; a guarded command whose `--if-missing` path exists gets a `skip` line instead; with no `setup` lines, nothing is announced. When `--no-setup` or `WORKLER_NO_SETUP` skips declared commands, one line says so and names which: `skip   setup (3 commands, --no-setup)` or `skip   setup (1 command, WORKLER_NO_SETUP)` (the flag is named when both are present). When stdout is not a terminal, the commands' stdout is routed to stderr, so a script reading the `path` line sees only Workler's own output. With `--dry-run`, commands are listed as `would  setup ...` (`... (only if <path> is missing)` for a guarded one).
 
 ## Errors
 

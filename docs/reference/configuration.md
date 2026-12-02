@@ -1,6 +1,6 @@
 # The `.workler` file
 
-`.workler` is an optional file at the project root that declares copy/link rules applied to every workspace, and setup commands run in every new workspace. Without it, Workler creates normal isolated clones and applies no rules. [`workler init`](/reference/cli/init) can create a commented starter file.
+`.workler` is an optional file at the project root that declares copy, link and seed rules applied to every workspace, and setup commands run in every new workspace. Without it, Workler creates normal isolated clones and applies no rules. [`workler init`](/reference/cli/init) can create a commented starter file.
 
 In a plain folder that holds several repositories, the same file lists them with `project` lines and turns the folder into a [project group](/guide/project-groups).
 
@@ -15,6 +15,7 @@ copy .env
 copy "some folder/file.txt"
 copy 'another file.txt'
 copy file#1.txt     # a "#" glued to a word is part of the path
+seed vendor/bundle  # copied once, then the workspace's own
 setup --if-missing node_modules pnpm install
 setup portler setup
 ```

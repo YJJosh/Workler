@@ -21,7 +21,7 @@ Each line is `<action> <path>`:
 - **`copy <path>`** copies the file or folder into the workspace.
 - **`seed <path>`** copies the file or folder into a new workspace once; from then on it belongs to the workspace (see [Seeding](#seeding-a-folder-the-workspace-then-owns)).
 
-A third action, **`setup <command>`**, runs a shell command in the new workspace once the rules are applied; `setup --if-missing <path> <command>` does so only while `<path>` is absent, which is how `link node_modules` and `pnpm install` go together. The command is taken verbatim, so the quoting and comment rules below do not apply to it — see [Setup commands](/guide/setup).
+Another action, **`setup <command>`**, runs a shell command in the new workspace once the rules are applied; `setup --if-missing <path> <command>` does so only while `<path>` is absent, which is how `link node_modules` and `pnpm install` go together. The command is taken verbatim, so the quoting and comment rules below do not apply to it — see [Setup commands](/guide/setup).
 
 Blank lines are ignored. A `#` at the start of a line or preceded by whitespace starts a comment; a `#` inside a quoted path (or glued to a word, like `file#1.txt`) does not. Quote a path with double or single quotes if it contains spaces or `#`.
 
@@ -46,10 +46,10 @@ setup --if-missing node_modules npm install
 
 - `add` copies the main project's `node_modules` into the new workspace, cloned where the file system allows (see [Clones and copies](#clones-and-copies)), before any setup command runs. The guarded `npm install` then sees `node_modules` and is skipped; in a project with no `node_modules` yet, the seed is skipped and the install runs instead.
 - From then on the folder is the workspace's own. `npm install` or anything else may change it; `apply` never compares, replaces or re-seeds it (`ok     seed node_modules (already seeded)`), not even with `--force`. `apply` seeds only a path where nothing exists, such as one you deleted.
-- Workler records the seeded folder in the workspace, so [`workler remove`](/reference/cli/remove), `list` and `status` never count it as local data, whatever it holds now. That ends when the folder itself is replaced: a tool that deletes and recreates it (`npm ci` does) leaves a folder Workler did not make, which counts as local data again.
+- Workler records the seeded folder in the workspace, so [`workler remove`](/reference/cli/remove), `list` and `status` never count it as local data, whatever it holds now. That ends when the folder itself is replaced (deleted and made again; emptying and refilling it keeps it), and when you remove the `seed` line from `.workler`. On a file system that reports no creation time, Workler cannot tell the folder from a replacement, so it records nothing, says so in a `warning:` line, and `remove` counts the folder as local data.
 - A missing source is skipped, as for `copy`. Paths follow the same rules and overlap checks as `copy` and `link`, and seeds work the same way in [project groups](/guide/project-groups).
 
-Seed only what the workspace can rebuild, as with `setup --if-missing`: removing the workspace deletes it without asking.
+Seed only what the workspace can rebuild, as with `setup --if-missing`: removing the workspace deletes it without asking. Workler releases before this one stop at a `.workler` with a `seed` line (`unknown action "seed"`).
 
 ## Copying instead of linking
 
@@ -84,7 +84,7 @@ copied cache (mixed: 41,233 cloned, 12 copied)
 | Linux (Btrfs, XFS and other file systems with reflinks) | Each file is cloned on its own. When the file system refuses (ext4, tmpfs, another file system), the rest of the rule is copied instead, and a rule that cloned some files first reports `mixed` with both counts. |
 | Windows | Always an ordinary copy; junctions in the tree stay junctions. |
 
-Workler reports `cloned` only after the file system made a clone; it never claims one it did not verify, and it never falls back to a link. Symlinks are always copied as links, with their targets as written; modes and timestamps are kept.
+Workler reports `cloned` only after the file system made a clone; it never claims one it did not verify, and it never falls back to a link. Symlinks are always copied as links, with their targets as written; modes and timestamps are kept (a macOS clone drops setuid and setgid bits). An ordinary copy leaves out sockets, FIFOs and device files, with a `warning:` line naming them.
 
 Two things to know about clones:
 
@@ -100,9 +100,11 @@ Symlinks are copied as links, never followed, and then checked so that the copy 
 - **Absolute links anywhere else in the main project** (a monorepo package, a shared config) are re-aimed at the same place in the workspace. This holds for any spelling of the project path, such as macOS `/var/...` for `/private/var/...`, or a symlinked folder that leads to the project. If that place does not exist in the workspace (an untracked folder that only the main project has), the link dangles there rather than reaching back into the main project. Links into the project's workspaces folder are left alone.
 - **Links outside the project** are kept as they are.
 
+In a [project group](/guide/project-groups), "the project" is the repository whose `.workler` holds the rule: a member's absolute link into a sibling repository still points at the main checkout of that sibling. Use relative links between members, or copy such folders with a group-level rule.
+
 A copy whose links were re-aimed still counts as matching its source, so `apply` reports it `ok` and `remove` treats it as rule output.
 
-A copied Python virtual environment (any folder holding a `pyvenv.cfg`) gets a `warning:` line. Its scripts, `pyvenv.cfg` and `bin/activate` name the main project's environment by absolute path, so `pip install` in the copy would install into the main project. Create the environment in each workspace instead, for example with `setup --if-missing .venv python3 -m venv .venv`.
+A copied Python virtual environment (any folder holding a `pyvenv.cfg`) gets a `warning:` line. Its scripts, `pyvenv.cfg` and `bin/activate` name the main project's environment by absolute path, so `pip install` in the copy would install into the main project. Drop the rule for it and create the environment in each workspace instead, for example with `setup --if-missing .venv python3 -m venv .venv`.
 
 ## Path restrictions
 
@@ -130,7 +132,7 @@ For each rule, the destination inside the workspace is inspected first:
 - **Source missing** → the rule is skipped with a note (`skip ... source does not exist`). This is fine — e.g. `link node_modules` before anyone has run `npm install`.
 - **Already correct** → reported as `ok` and left alone. A symlink that already points at the right source counts as *already linked*; a copy whose destination content matches the source counts as *up to date*.
 - **Fresh** → the symlink is created (`linked`) or the content copied (`copied`, or `seeded` for a seed).
-- **Seed destination exists** → always `ok`, whatever it holds; a seed never replaces anything.
+- **Seed destination exists** → always `ok`, whatever it holds: `already seeded` when it is the entry the seed made, `destination exists; a seed never replaces it` otherwise. A seed never replaces anything.
 - **Anything else** — a symlink pointing elsewhere, a regular file, a directory — is a **conflict**. Nothing is overwritten; see [Safety, `--force`, `--dry-run`](/guide/safety).
 
 Workler never follows a symlink or junction in a rule source's or

@@ -1,6 +1,6 @@
 # Workler
 
-Workler creates full, isolated Git clones under `.workspaces/`. Each workspace has its own repository state, with optional copy and link rules for sharing local dependencies or copying untracked configuration, and setup commands that run once the files are in place.
+Workler creates full, isolated Git clones under `.workspaces/`. Each workspace has its own repository state, with optional copy, link and seed rules for sharing local dependencies or copying untracked configuration, and setup commands that run once the files are in place.
 
 [Documentation](https://yjjosh.github.io/Workler/) · [Getting started](https://yjjosh.github.io/Workler/guide/getting-started) · [CLI reference](https://yjjosh.github.io/Workler/reference/cli/) · [API reference](https://yjjosh.github.io/Workler/reference/api)
 
