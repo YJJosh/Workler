@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { copyTree, describeCopyResult } from './clone';
+import type { CopyResult, TreeCopy } from './clone';
 import { readRules } from './config';
 import { WorklerError } from './errors';
 import {
@@ -72,6 +74,10 @@ export interface RuleApplyResult {
   existing?: string;
   /** A `link` rule copied under copyLinks; `action` still says 'link'. */
   copiedLink?: boolean;
+  /** 'applied' copies only: whether the files were cloned or copied, and why not cloned. */
+  copy?: CopyResult;
+  /** Things worth a look that did not stop the rule, such as a copied Python virtual environment. */
+  warnings?: string[];
 }
 
 export interface ApplyRulesOptions {
@@ -187,7 +193,9 @@ export function formatRuleResult(result: RuleApplyResult): string {
     }
     case 'applied': {
       const verb = result.action === 'link' && !result.copiedLink ? 'linked' : 'copied';
-      return `${verb} ${result.targetPath}${copiedLinkNote(result)}${result.replaced ? ` (replaced existing ${result.replaced})` : ''}`;
+      const method = result.copy === undefined ? '' : ` (${describeCopyResult(result.copy)})`;
+      const line = `${verb} ${result.targetPath}${method}${copiedLinkNote(result)}${result.replaced ? ` (replaced existing ${result.replaced})` : ''}`;
+      return [line, ...(result.warnings ?? []).map((warning) => `warning: ${warning}`)].join('\n');
     }
   }
 }
@@ -211,16 +219,32 @@ function ruleConflictError(
   );
 }
 
+function stagingPath(destination: string, suffix: 'tmp' | 'bak'): string {
+  return path.join(path.dirname(destination), `.workler-${randomUUID()}.${suffix}`);
+}
+
+// Built under a temporary name and renamed into place, so an interrupted copy never looks finished.
+function installStaged<T>(destination: string, createStaged: (staged: string) => T): T {
+  const staged = stagingPath(destination, 'tmp');
+  try {
+    const created = createStaged(staged);
+    fs.renameSync(staged, destination);
+    return created;
+  } finally {
+    fs.rmSync(staged, { recursive: true, force: true });
+  }
+}
+
 // Builds the replacement before moving the original away, and rolls back on
 // failure, so `--force` never turns a failed copy into data loss.
-function replaceDestination(destination: string, createStaged: (staged: string) => void): void {
-  const parent = path.dirname(destination);
-  const staged = path.join(parent, `.workler-${randomUUID()}.tmp`);
-  const backup = path.join(parent, `.workler-${randomUUID()}.bak`);
+function replaceDestination<T>(destination: string, createStaged: (staged: string) => T): T {
+  const staged = stagingPath(destination, 'tmp');
+  const backup = stagingPath(destination, 'bak');
   let movedOriginal = false;
 
+  let created: T;
   try {
-    createStaged(staged);
+    created = createStaged(staged);
     fs.renameSync(destination, backup);
     movedOriginal = true;
 
@@ -255,6 +279,7 @@ function replaceDestination(destination: string, createStaged: (staged: string) 
       fs.rmSync(backup, { recursive: true, force: true });
     }
   }
+  return created;
 }
 
 function applyLink(source: string, destination: string, rule: WorklerRule, options: ApplyRulesOptions): RuleApplyResult {
@@ -332,27 +357,22 @@ function applyCopy(source: string, destination: string, rule: WorklerRule, optio
   }
 
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  const copy = (target: string): void => {
-    fs.cpSync(content, target, {
-      recursive: true,
-      errorOnExist: true,
-      force: false,
-      preserveTimestamps: true,
-      // Newer Node's native copy follows Windows junctions; any filter forces
-      // the lstat-based JS path, which keeps them as links.
-      filter: process.platform === 'win32' ? () => true : undefined,
-      // Otherwise Node makes relative links (node_modules/.bin) absolute,
-      // pointing back into the source.
-      verbatimSymlinks: true,
-    });
-    // Absolute links still point at the source. `target` may be a staging
-    // name; `source` is passed so links written through its alias count too.
+  const copy = (target: string): TreeCopy => {
+    const copied = copyTree(content, target);
+    // Absolute links still point at the source. `target` is a staging name; `source` is passed so links
+    // written through its alias count too.
     rebaseInternalLinks(content, target, destination, source);
+    return copied;
   };
-  if (replaced) {
-    replaceDestination(destination, copy);
-  } else {
-    copy(destination);
-  }
-  return { ...base, status: 'applied', replaced };
+  const { result, venvs } = replaced ? replaceDestination(destination, copy) : installStaged(destination, copy);
+  const warnings = venvs.map((venv) => venvWarning(venv === '' ? rule.targetPath : `${rule.targetPath}/${venv}`));
+  return { ...base, status: 'applied', replaced, copy: result, ...(warnings.length > 0 ? { warnings } : {}) };
 }
+
+function venvWarning(venv: string): string {
+  return (
+    `${venv} is a Python virtual environment; its scripts and pyvenv.cfg name the main project's copy, so ` +
+    `pip and python there act on main. Create it in each workspace instead (setup --if-missing ${venv} python3 -m venv ${venv})`
+  );
+}
+

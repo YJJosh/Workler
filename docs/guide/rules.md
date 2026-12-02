@@ -28,7 +28,7 @@ Blank lines are ignored. A `#` at the start of a line or preceded by whitespace 
 | | `link` | `copy` |
 | --- | --- | --- |
 | Best for | Big, regenerable directories: `node_modules`, build caches | Local config a workspace may change: `.env`, local databases |
-| Disk cost | None — one shared copy | Full copy per workspace |
+| Disk cost | None — one shared copy | Little while [cloned](#clones-and-copies), else a full copy per workspace |
 | Independence | Changes are shared with the main project | Each workspace has its own |
 
 A linked `node_modules` means a new workspace runs instantly with zero extra disk — but an `npm install` in any workspace changes the shared directory for everyone. Copy instead if workspaces need different dependency states.
@@ -47,6 +47,33 @@ Converting replaces each symlink that still points at its source with a copy of 
 The mode is recorded in the workspace (`workler.copyLinks` in its Git config), so a later `workler apply` or `workler apply --all` keeps the copies rather than reporting them as conflicts with their `link` rule. From then on those destinations behave exactly like `copy` rules: if the copy and the source drift apart, `apply` reports a conflict until you pass `--force`.
 
 To go back, run `workler apply <name> --no-copy-links --force`. `--force` is required because the copies are now real data that the symlinks would replace.
+
+## Clones and copies
+
+Every copy (a `copy` rule, or a `link` rule under `--copy-links`) is built under a temporary `.workler-<id>.tmp` name next to its destination and renamed into place once complete, so an interrupted copy never looks finished.
+
+Where the file system supports it, the files are **cloned** rather than copied: the clone shares its data blocks with the source until either side changes a file, so a large folder takes almost no space or time at first, and edits on either side stay private to that side. Each applied copy says how it was made:
+
+```text
+copied node_modules (cloned)
+copied .env (copied: another volume, or a file system without clones)
+copied cache (mixed: 41,233 cloned, 12 copied)
+```
+
+| Platform | What happens |
+| --- | --- |
+| macOS (APFS) | One `clonefile` call clones the whole file or folder, reached through `osascript`, so Workler stays free of dependencies. Folder times are then set back to the source's. On another volume, on HFS+ or when `osascript` fails, Workler makes an ordinary copy and names the reason. |
+| Linux (Btrfs, XFS and other file systems with reflinks) | Each file is cloned on its own. When the file system refuses (ext4, tmpfs, another file system), the rest of the rule is copied instead, and a rule that cloned some files first reports `mixed` with both counts. |
+| Windows | Always an ordinary copy; junctions in the tree stay junctions. |
+
+Workler reports `cloned` only after the file system made a clone; it never claims one it did not verify, and it never falls back to a link. Symlinks are always copied as links, with their targets as written; modes and timestamps are kept.
+
+Two things to know about clones:
+
+- `du` and Finder count every clone at full size, although the blocks are shared. To see what a workspace really costs, compare free space with `df` before and after.
+- A clone takes space only as its files change. A later write, such as `npm install` replacing files, can therefore fail with "no space left on device" on a nearly full disk even though the copy itself succeeded.
+
+A copied Python virtual environment (any folder holding a `pyvenv.cfg`) gets a `warning:` line. Its scripts, `pyvenv.cfg` and `bin/activate` name the main project's environment by absolute path, so `pip install` in the copy would install into the main project. Create the environment in each workspace instead, for example with `setup --if-missing .venv python3 -m venv .venv`.
 
 ## Path restrictions
 

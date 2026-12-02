@@ -60,7 +60,7 @@ or destination's parent path is never followed and cannot be overridden with
 `--force`; a direct final symlink entry remains supported.
 
 ```text
-copied .env (replaced existing regular file)
+copied .env (cloned) (replaced existing regular file)
 ```
 
 `--force` also appears on [`workler remove`](/reference/cli/remove), where it means something different: destructively bypass both local-file and commit-preservation checks. It saves no files or history, including nested workspaces.

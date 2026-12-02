@@ -42,6 +42,7 @@ export { groupRefNamespace } from './groups';
 export { projectLockPath } from './lock';
 
 export type { ApplyRulesOutcome, RuleApplyResult } from './rules';
+export type { CopyResult } from './clone';
 export type { SetupCommand } from './types';
 
 export { CONFIG_FILE, LEGACY_WORKSPACES_DIR, MAIN_WORKSPACE_NAME, WORKSPACES_DIR } from './constants';

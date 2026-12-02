@@ -19,7 +19,7 @@ test('init/add/list/path/remove round-trip via the CLI', (t) => {
   const add = runCli(root, 'add', 'feat');
   assert.strictEqual(add.status, 0);
   assert.match(add.stdout, /^create branch feat from HEAD$/m);
-  assert.match(add.stdout, /^copied \.env$/m);
+  assert.match(add.stdout, /^copied \.env \((?:cloned|copied: [^)]+)\)$/m);
   assert.match(add.stdout, /^done {3}feat$/m);
 
   const list = runCli(root, 'list');

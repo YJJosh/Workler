@@ -124,7 +124,7 @@ test('add prints a heading per command and keeps its stdout free of command outp
   const add = runCli(root, 'add', 'feat');
   assert.strictEqual(add.status, 0, add.stderr);
   const lines = add.stdout.split('\n');
-  const copied = lines.indexOf('copied .env');
+  const copied = lines.findIndex((line) => line.startsWith('copied .env '));
   const first = lines.indexOf(`setup  ${NODE} -e "console.log('polluted')"`);
   const second = lines.indexOf(`setup  ${logCommand('one')}`);
   const done = lines.indexOf('done   feat');

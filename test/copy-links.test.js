@@ -48,7 +48,7 @@ test('add --copy-links plans and creates copies via the CLI', (t) => {
 
   const add = runCli(root, 'add', 'solo', '--copy-links');
   assert.strictEqual(add.status, 0, add.stderr);
-  assert.match(add.stdout, /^copied node_modules \(link rule, copied instead\)$/m);
+  assert.match(add.stdout, /^copied node_modules \((?:cloned|copied: [^)]+)\) \(link rule, copied instead\)$/m);
   assert.ok(isRealDirectory(path.join(root, '.workspaces', 'solo', 'node_modules')));
 });
 
@@ -66,7 +66,7 @@ test('apply --copy-links converts an existing linked workspace without --force, 
 
   const convert = runCli(root, 'apply', 'feat', '--copy-links');
   assert.strictEqual(convert.status, 0, convert.stderr);
-  assert.match(convert.stdout, /^copied node_modules \(link rule, copied instead\) \(replaced existing symlink to the source\)$/m);
+  assert.match(convert.stdout, /^copied node_modules \((?:cloned|copied: [^)]+)\) \(link rule, copied instead\) \(replaced existing symlink to the source\)$/m);
   assert.ok(isRealDirectory(destination));
   assert.strictEqual(fs.readFileSync(path.join(destination, 'marker.txt'), 'utf8'), 'marker\n');
   assert.ok(fs.existsSync(path.join(root, 'node_modules', 'marker.txt')), 'the source must survive the conversion');

@@ -51,7 +51,7 @@ cloning /path/to/project
      to /path/to/project/.workspaces/feature-a
 create branch feature-a from HEAD
 linked node_modules
-copied .env
+copied .env (cloned)
 skip   setup pnpm install (node_modules exists)
 setup  pnpm run codegen
 ...
@@ -59,7 +59,7 @@ done   feature-a
 path   /path/to/project/.workspaces/feature-a
 ```
 
-Rule lines use the same status words as [`workler apply`](/reference/cli/apply): `ok`, `linked`, `copied`, `skip`, `would`, `conflict`. Each setup command is announced with a `setup` heading and then prints whatever it prints; a guarded command whose `--if-missing` path exists gets a `skip` line instead; with no `setup` lines, nothing is announced. When `--no-setup` or `WORKLER_NO_SETUP` skips declared commands, one line says so and names which: `skip   setup (3 commands, --no-setup)` or `skip   setup (1 command, WORKLER_NO_SETUP)` (the flag is named when both are present). When stdout is not a terminal, the commands' stdout is routed to stderr, so a script reading the `path` line sees only Workler's own output. With `--dry-run`, commands are listed as `would  setup ...` (`... (only if <path> is missing)` for a guarded one).
+Rule lines use the same status words as [`workler apply`](/reference/cli/apply): `ok`, `linked`, `copied`, `skip`, `would`, `conflict`. A `copied` line says in parentheses whether the files were cloned or copied, and why not cloned (see [Clones and copies](/guide/rules#clones-and-copies)); a `warning:` line may follow it. Each setup command is announced with a `setup` heading and then prints whatever it prints; a guarded command whose `--if-missing` path exists gets a `skip` line instead; with no `setup` lines, nothing is announced. When `--no-setup` or `WORKLER_NO_SETUP` skips declared commands, one line says so and names which: `skip   setup (3 commands, --no-setup)` or `skip   setup (1 command, WORKLER_NO_SETUP)` (the flag is named when both are present). When stdout is not a terminal, the commands' stdout is routed to stderr, so a script reading the `path` line sees only Workler's own output. With `--dry-run`, commands are listed as `would  setup ...` (`... (only if <path> is missing)` for a guarded one).
 
 ## Errors
 
@@ -95,7 +95,7 @@ cloning /path/to/root/tools
      to /path/to/root/.workspaces/feat/tools
 create branch feat from HEAD
 group rules
-copied .env.shared
+copied .env.shared (cloned)
 project projects/api
 skip   setup pnpm install (node_modules exists)
 project tools

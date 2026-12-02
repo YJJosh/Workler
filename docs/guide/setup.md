@@ -78,7 +78,7 @@ cloning /path/to/project
      to /path/to/project/.workspaces/feature-a
 create branch feature-a from HEAD
 linked node_modules
-copied .env.local
+copied .env.local (cloned)
 skip   setup pnpm install (node_modules exists)
 setup  portler setup
 done   feature-a

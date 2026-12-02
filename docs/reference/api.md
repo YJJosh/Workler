@@ -159,6 +159,16 @@ with a sibling `target`.
 independent copies, and their results carry `copiedLink: true` while
 `action` stays `'link'`.
 
+Every rule result that copied files (`status: 'applied'` for a `copy` rule, or
+a `link` rule under `copyLinks`) carries `copy: { method, cloned, copied,
+reason? }` (type `CopyResult`). `method` is `'cloned'` when every file shares
+its blocks with the source (APFS, Btrfs, XFS), `'copied'` for ordinary copies
+and `'mixed'` for some of each; `cloned` and `copied` count regular files, and
+`reason` says why files were copied rather than cloned. A clone is reported
+only after the file system made one. `warnings` lists things worth a look that
+did not stop the rule, such as a copied Python virtual environment; see
+[Clones and copies](/guide/rules#clones-and-copies).
+
 `.workler` copy/link rules are applied exactly as with the CLI, including
 conflict detection and `force` replacement. If configuring the clone fails
 after it was created (bad config, rule conflict), the error is

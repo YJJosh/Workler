@@ -64,7 +64,7 @@ linked node_modules
 project projects/web
 ...
 group rules
-copied .env.shared
+copied .env.shared (cloned)
 project projects/api
 setup  pnpm install
 ...

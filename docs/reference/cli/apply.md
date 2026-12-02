@@ -30,7 +30,7 @@ Typical reasons to re-run `apply`: you edited `.workler`, `.env` changed in the 
 `workler apply <name> --copy-links` turns a workspace that was created with symlinks into one with its own files:
 
 ```text
-copied node_modules (link rule, copied instead) (replaced existing symlink to the source)
+copied node_modules (cloned) (link rule, copied instead) (replaced existing symlink to the source)
 ok     copy .env (destination matches source)
 ```
 
@@ -48,11 +48,11 @@ A symlink that still points at its source holds no data, so it is converted with
 
 ## Output
 
-Sources and destinations are printed as absolute paths. With `--all`, each workspace's lines follow an `applying <name>` heading.
+Sources and destinations are printed as absolute paths. With `--all`, each workspace's lines follow an `applying <name>` heading. A `copied` line says whether the files were cloned or copied, and why not cloned (see [Clones and copies](/guide/rules#clones-and-copies)).
 
 ```text
 ok     link node_modules (already linked)
-copied .env (replaced existing regular file)
+copied .env (cloned) (replaced existing regular file)
 skip   copy fixtures/db.sqlite (source does not exist: /path/to/project/fixtures/db.sqlite)
 ```
 
