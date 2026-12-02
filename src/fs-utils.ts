@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { WORKSPACES_DIR_NAMES } from './constants';
 
 /** One spelling across symlinks, macOS /var -> /private/var and Windows 8.3 short names; a missing path resolves lexically. */
 export function canonicalPath(filePath: string): string {
@@ -145,8 +146,34 @@ function internalLinkTarget(roots: string[], relativeLinkPath: string, target: s
   return undefined;
 }
 
+// An absolute target elsewhere in the main project, relative to the project root. A target spelled through another
+// alias (macOS /var for /private/var) is matched by where it resolves. Links into the workspaces folder stay.
+function projectLinkTarget(projectRoots: string[], target: string): string | undefined {
+  if (!path.isAbsolute(target) || projectRoots.length === 0) {
+    return undefined;
+  }
+  const resolved = canonicalPath(target);
+  for (const spelling of resolved === target ? [target] : [target, resolved]) {
+    for (const root of projectRoots) {
+      const inside = path.relative(root, spelling);
+      if (inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) {
+        continue;
+      }
+      return WORKSPACES_DIR_NAMES.includes(inside.split(path.sep)[0]) ? undefined : inside;
+    }
+  }
+  return undefined;
+}
+
+/** The main project and the workspace a copy goes to, so links into the project can follow it. */
+export interface ProjectPair {
+  project: string;
+  workspace: string;
+}
+
 /**
- * Re-aims absolute links into the copied tree at the copy, so the copy never writes the source's files.
+ * Re-aims absolute links at the copy, so the copy never writes the source's files: links into the copied tree
+ * become relative, and links elsewhere into `pair.project` point at the same place in `pair.workspace`.
  * `finalRoot` is where a staged copy ends up: Windows junctions store absolute targets only.
  */
 export function rebaseInternalLinks(
@@ -154,11 +181,13 @@ export function rebaseInternalLinks(
   copyRoot: string,
   finalRoot: string,
   sourceAlias: string = sourceRoot,
+  pair?: ProjectPair,
 ): void {
   if (!fs.lstatSync(copyRoot).isDirectory()) {
     return;
   }
   const roots = rootSpellings(sourceAlias, sourceRoot);
+  const projectRoots = pair === undefined ? [] : rootSpellings(pair.project);
 
   const visit = (relativeDir: string): void => {
     const dir = path.join(copyRoot, relativeDir);
@@ -173,17 +202,21 @@ export function rebaseInternalLinks(
       }
 
       const linkPath = path.join(copyRoot, relativePath);
-      const rebased = internalLinkTarget(roots, relativePath, fs.readlinkSync(linkPath));
-      if (rebased === undefined) {
+      const current = fs.readlinkSync(linkPath);
+      const internal = internalLinkTarget(roots, relativePath, current);
+      const inProject = internal === undefined && pair !== undefined ? projectLinkTarget(projectRoots, current) : undefined;
+      if (internal === undefined && inProject === undefined) {
         continue;
       }
+      const rebased = internal ?? path.join(path.resolve((pair as ProjectPair).workspace), inProject as string);
 
       let target = rebased;
       let type: fs.symlink.Type | undefined;
       if (process.platform === 'win32') {
+        // Asked of the link as copied: the new target may not exist in the workspace.
         let isDirectory = false;
         try {
-          isDirectory = fs.statSync(path.resolve(dir, rebased)).isDirectory();
+          isDirectory = fs.statSync(linkPath).isDirectory();
         } catch (_) {
           // Broken link: nothing to tell a directory from a file by.
         }
@@ -203,26 +236,42 @@ export function rebaseInternalLinks(
   visit('');
 }
 
-// Internal links compare by where they land, so they match their rebased copy.
-// On Windows, older Node versions add a trailing separator to junction targets.
-function comparableLinkTarget(roots: string[], relativeLinkPath: string, linkPath: string): string {
+// Internal links compare by where they land, and links into the project by where they land in it, so both match
+// their rebased copy. On Windows, older Node versions add a trailing separator to junction targets.
+function comparableLinkTarget(roots: string[], projectRoots: string[], relativeLinkPath: string, linkPath: string): string {
   const target = fs.readlinkSync(linkPath);
-  return internalLinkTarget(roots, relativeLinkPath, target)
-    ?? (process.platform === 'win32' && path.isAbsolute(target) ? path.resolve(target) : target);
+  const internal = internalLinkTarget(roots, relativeLinkPath, target);
+  if (internal !== undefined) {
+    return internal;
+  }
+  const inProject = projectLinkTarget(projectRoots, target);
+  if (inProject !== undefined) {
+    return `\0project${path.sep}${inProject}`;
+  }
+  return process.platform === 'win32' && path.isAbsolute(target) ? path.resolve(target) : target;
 }
 
-/** `leftAlias`: the path `left` was reached by, used to classify internal links. */
-export function pathsHaveSameContent(left: string, right: string, leftAlias: string = left): boolean {
-  return treesHaveSameContent(left, right, '', rootSpellings(leftAlias, left), rootSpellings(right));
+/**
+ * `leftAlias`: the path `left` was reached by, used to classify internal links. With `pair`, a link on the left
+ * into `pair.project` matches one on the right to the same place in `pair.workspace`.
+ */
+export function pathsHaveSameContent(left: string, right: string, leftAlias: string = left, pair?: ProjectPair): boolean {
+  return treesHaveSameContent(left, right, '', {
+    left: rootSpellings(leftAlias, left),
+    right: rootSpellings(right),
+    leftProject: pair === undefined ? [] : rootSpellings(pair.project),
+    rightProject: pair === undefined ? [] : rootSpellings(pair.workspace),
+  });
 }
 
-function treesHaveSameContent(
-  leftRoot: string,
-  rightRoot: string,
-  relativePath: string,
-  leftRoots: string[],
-  rightRoots: string[],
-): boolean {
+interface ComparedRoots {
+  left: string[];
+  right: string[];
+  leftProject: string[];
+  rightProject: string[];
+}
+
+function treesHaveSameContent(leftRoot: string, rightRoot: string, relativePath: string, roots: ComparedRoots): boolean {
   const left = path.join(leftRoot, relativePath);
   const right = path.join(rightRoot, relativePath);
   let leftStat: fs.Stats;
@@ -243,7 +292,10 @@ function treesHaveSameContent(
     if (relativePath === '') {
       return fs.readlinkSync(left) === fs.readlinkSync(right);
     }
-    return comparableLinkTarget(leftRoots, relativePath, left) === comparableLinkTarget(rightRoots, relativePath, right);
+    return (
+      comparableLinkTarget(roots.left, roots.leftProject, relativePath, left) ===
+      comparableLinkTarget(roots.right, roots.rightProject, relativePath, right)
+    );
   }
 
   if (leftStat.isFile() || rightStat.isFile()) {
@@ -274,7 +326,7 @@ function treesHaveSameContent(
         return false;
       }
       const entryPath = path.join(relativePath, leftEntries[index]);
-      if (!treesHaveSameContent(leftRoot, rightRoot, entryPath, leftRoots, rightRoots)) {
+      if (!treesHaveSameContent(leftRoot, rightRoot, entryPath, roots)) {
         return false;
       }
     }

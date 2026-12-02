@@ -13,6 +13,7 @@ import {
   pathsReferToSameLocation,
   rebaseInternalLinks,
 } from './fs-utils';
+import type { ProjectPair } from './fs-utils';
 import type { RuleAction, WorklerRule } from './types';
 
 // 'correct-link': a symlink already pointing at the source; not a conflict.
@@ -172,7 +173,7 @@ export function applyRules(root: string, workspacePath: string, options: ApplyRu
     emit(
       rule.action === 'link' && !options.copyLinks
         ? applyLink(source, destination, rule, options)
-        : applyCopy(source, destination, rule, options),
+        : applyCopy(source, destination, rule, options, { project: root, workspace: workspacePath }),
     );
   }
 
@@ -319,7 +320,13 @@ function applyLink(source: string, destination: string, rule: WorklerRule, optio
   return { ...base, status: 'applied', replaced };
 }
 
-function applyCopy(source: string, destination: string, rule: WorklerRule, options: ApplyRulesOptions): RuleApplyResult {
+function applyCopy(
+  source: string,
+  destination: string,
+  rule: WorklerRule,
+  options: ApplyRulesOptions,
+  pair: ProjectPair,
+): RuleApplyResult {
   // A `link` rule only gets here under copyLinks.
   const copiedLink = rule.action === 'link';
   const base = {
@@ -336,7 +343,7 @@ function applyCopy(source: string, destination: string, rule: WorklerRule, optio
 
   let replaced: string | undefined;
   if (existing.kind !== 'none') {
-    if (pathsHaveSameContent(content, destination, source)) {
+    if (pathsHaveSameContent(content, destination, source, pair)) {
       return { ...base, status: 'ok', note: 'destination matches source' };
     }
     const convertsLink = options.copyLinks === true && existing.kind === 'correct-link';
@@ -359,9 +366,9 @@ function applyCopy(source: string, destination: string, rule: WorklerRule, optio
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const copy = (target: string): TreeCopy => {
     const copied = copyTree(content, target);
-    // Absolute links still point at the source. `target` is a staging name; `source` is passed so links
-    // written through its alias count too.
-    rebaseInternalLinks(content, target, destination, source);
+    // Absolute links still point at the source or elsewhere in the main project. `target` is a staging name;
+    // `source` is passed so links written through its alias count too.
+    rebaseInternalLinks(content, target, destination, source, pair);
     return copied;
   };
   const { result, venvs } = replaced ? replaceDestination(destination, copy) : installStaged(destination, copy);

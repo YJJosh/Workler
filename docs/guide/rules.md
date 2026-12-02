@@ -42,7 +42,7 @@ workler add isolated --copy-links        # new workspace, nothing shared
 workler apply feature-a --copy-links     # convert an existing workspace
 ```
 
-Converting replaces each symlink that still points at its source with a copy of that source. This needs no `--force`, because such a link holds no data of its own; every other kind of destination follows the usual [conflict rules](/guide/safety). Relative symlinks inside the copied tree (every `node_modules/.bin` entry) stay relative, so they resolve inside the copy. An absolute symlink that points inside the copied tree is re-aimed at the copy, so writing through it never reaches the main project; links to anywhere else are kept as they are.
+Converting replaces each symlink that still points at its source with a copy of that source. This needs no `--force`, because such a link holds no data of its own; every other kind of destination follows the usual [conflict rules](/guide/safety). Links inside the copy are handled as for any [copy](#links-in-a-copied-tree).
 
 The mode is recorded in the workspace (`workler.copyLinks` in its Git config), so a later `workler apply` or `workler apply --all` keeps the copies rather than reporting them as conflicts with their `link` rule. From then on those destinations behave exactly like `copy` rules: if the copy and the source drift apart, `apply` reports a conflict until you pass `--force`.
 
@@ -72,6 +72,17 @@ Two things to know about clones:
 
 - `du` and Finder count every clone at full size, although the blocks are shared. To see what a workspace really costs, compare free space with `df` before and after.
 - A clone takes space only as its files change. A later write, such as `npm install` replacing files, can therefore fail with "no space left on device" on a nearly full disk even though the copy itself succeeded.
+
+### Links in a copied tree
+
+Symlinks are copied as links, never followed, and then checked so that the copy never writes into the main project:
+
+- **Relative links** (every `node_modules/.bin` entry, the `node_modules/<pkg> -> ../packages/<pkg>` links of npm, pnpm and Yarn workspaces) stay as they are, so they resolve inside the workspace.
+- **Absolute links into the copied tree** become relative links within the copy.
+- **Absolute links anywhere else in the main project** (a monorepo package, a shared config) are re-aimed at the same place in the workspace. This holds for any spelling of the project path, such as macOS `/var/...` for `/private/var/...`, or a symlinked folder that leads to the project. If that place does not exist in the workspace (an untracked folder that only the main project has), the link dangles there rather than reaching back into the main project. Links into the project's workspaces folder are left alone.
+- **Links outside the project** are kept as they are.
+
+A copy whose links were re-aimed still counts as matching its source, so `apply` reports it `ok` and `remove` treats it as rule output.
 
 A copied Python virtual environment (any folder holding a `pyvenv.cfg`) gets a `warning:` line. Its scripts, `pyvenv.cfg` and `bin/activate` name the main project's environment by absolute path, so `pip install` in the copy would install into the main project. Create the environment in each workspace instead, for example with `setup --if-missing .venv python3 -m venv .venv`.
 

@@ -203,7 +203,7 @@ function ruleOutputInPlace(root: string, workspace: string, rule: WorklerRule): 
     }
     fs.lstatSync(destination);
     const content = rule.action === 'link' ? fs.realpathSync(source) : source;
-    return pathsHaveSameContent(content, destination, source);
+    return pathsHaveSameContent(content, destination, source, { project: root, workspace });
   } catch (_) {
     return false;
   }
