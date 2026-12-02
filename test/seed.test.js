@@ -177,3 +177,23 @@ test('a seed whose source is an absolute link into the project points at the wor
   fs.writeFileSync(path.join(link, 'lib.txt'), 'workspace\n');
   assert.strictEqual(fs.readFileSync(path.join(root, 'vendor', 'lib.txt'), 'utf8'), 'main\n');
 });
+
+test('remove deletes a workspace whose seed holds read-only folders', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX folder modes');
+    return;
+  }
+  const root = makeProject(t, { workler: 'seed gocache\n' });
+  const locked = path.join(root, 'gocache', 'mod');
+  fs.mkdirSync(locked, { recursive: true });
+  fs.writeFileSync(path.join(locked, 'a.go'), 'package a\n');
+  fs.chmodSync(locked, 0o555);
+  try {
+    const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+    assert.strictEqual(fs.statSync(path.join(ws.path, 'gocache', 'mod')).mode & 0o777, 0o555);
+    assert.strictEqual(api.removeWorkspace(root, 'feat').path, ws.path);
+    assert.ok(!fs.existsSync(ws.path));
+  } finally {
+    fs.chmodSync(locked, 0o755);
+  }
+});

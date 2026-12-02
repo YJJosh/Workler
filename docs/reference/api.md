@@ -130,7 +130,7 @@ an explicitly named branch from an explicit start point; `name` alone creates
 a new branch from `HEAD`. Optional `onProgress(message)` and
 `onRuleResult(result)` callbacks stream what the CLI would print. The
 result carries `path`, `branch` (undefined when detached), `head`,
-`detached`, `copyLinks`, the structured copy/link `rules` outcome, and the
+`detached`, `copyLinks`, the structured copy/link/seed `rules` outcome, and the
 `setup` outcome (undefined when `setup: false` skipped the commands).
 
 `target` is `add --target`: an absolute path for the clone instead of

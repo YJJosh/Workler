@@ -99,14 +99,14 @@ export function installNew(staged: string, destination: string): void {
     }
   }
   try {
-    removeStagedTree(staged);
+    removeTree(staged);
   } catch (_) {
     // The copy is in place; a staging name a scanner still holds is harmless.
   }
 }
 
-/** Deletes a staging or backup entry Workler made, first making read-only folders in it writable so it can be emptied. */
-export function removeStagedTree(entry: string): void {
+/** Deletes a tree Workler made (a workspace, a staging or backup entry), making read-only folders in it writable first if needed. */
+export function removeTree(entry: string): void {
   try {
     fs.rmSync(entry, { recursive: true, force: true });
     return;

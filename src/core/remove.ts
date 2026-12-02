@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CONFIG_FILE, MAIN_WORKSPACE_NAME, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
-import { canonicalPath, pathsReferToSameLocation } from '../fs-utils';
+import { canonicalPath, pathsReferToSameLocation, removeTree } from '../fs-utils';
 import { managedWorkspacePaths, pathBelow } from '../config';
 import { describeLocalData, displayPath, gitWorkTreeLocalData, LOCAL_DATA_SHOWN, type LocalDataEntry } from '../git';
 import { ancestorReason, foreignMemberReason, groupWorkspaceExtras, inspectMember, memberPath, sourceBrokenReason, workspaceProjects } from '../groups';
@@ -149,7 +149,8 @@ export function removeWorkspace(
     if (!targeted && !WORKSPACES_DIR_NAMES.some((dir) => isInside(path.join(info.root, dir), workspace.path))) {
       throw new Error(`refusing to remove path outside the workspaces folder: ${workspace.path}`);
     }
-    fs.rmSync(workspace.path, { recursive: true, force: true });
+    // A copy or seed keeps read-only folders (a Go module cache) read-only.
+    removeTree(workspace.path);
     // Only the record of the path just removed; one for another path keeps protecting it.
     if (targeted) {
       forgetTargetWorkspace(info.root, name);

@@ -16,7 +16,7 @@ import {
   installNew,
   pathsReferToSameLocation,
   rebaseInternalLinks,
-  removeStagedTree,
+  removeTree,
   renameWithRetry,
 } from './fs-utils';
 import type { ProjectPair } from './fs-utils';
@@ -253,7 +253,7 @@ function installStaged<T>(destination: string, createStaged: (staged: string) =>
 // The copy's own error is what the user needs; a staging entry that cannot be removed is only mentioned.
 function withCleanup(error: unknown, staged: string): unknown {
   try {
-    removeStagedTree(staged);
+    removeTree(staged);
   } catch (cleanupError) {
     if (error instanceof Error) {
       error.message += `; the partial copy could not be removed and remains at ${staged}: ${(cleanupError as Error).message}`;
@@ -293,7 +293,7 @@ function replaceDestination<T>(destination: string, createStaged: (staged: strin
   }
 
   try {
-    removeStagedTree(backup);
+    removeTree(backup);
   } catch (cleanupError) {
     throw new Error(
       `replacement was installed, but the original could not be removed and remains at ${backup}: ` +

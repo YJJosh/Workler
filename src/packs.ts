@@ -109,7 +109,8 @@ export function markClonePacks(main: string, workspace: string): void {
   try {
     const mainObjects = objectsDir(main);
     const workspaceObjects = objectsDir(workspace);
-    if (mainObjects === undefined || workspaceObjects === undefined || pathsReferToSameLocation(mainObjects, workspaceObjects)) {
+    if (mainObjects === undefined || workspaceObjects === undefined || pathsReferToSameLocation(mainObjects, workspaceObjects) ||
+        cannotShare(main, mainObjects) !== undefined || cannotShare(workspace, workspaceObjects) !== undefined) {
       return;
     }
     for (const pack of listPacks(path.join(mainObjects, 'pack')) ?? []) {

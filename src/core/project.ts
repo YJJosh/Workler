@@ -364,7 +364,7 @@ function groupConfigTemplate(projects: string[], workspacesDir: string): string 
     '# This folder is not a Git repository; the repositories below it are',
     '# listed here. `workler add <name>` clones every one of them into',
     `# ${workspacesDir}/<name>/ in the same layout. Each repository keeps its own`,
-    `# ${CONFIG_FILE} for its copy/link rules.`,
+    `# ${CONFIG_FILE} for its copy/link/seed rules.`,
     '#',
     '# Syntax:',
     '#   project <path>   # a Git repository below this folder',
