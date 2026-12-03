@@ -6,12 +6,25 @@ Workler creates full, isolated Git clones under `.workspaces/`. Each workspace h
 
 ## Install
 
-Workler requires Node.js 18 or newer and Git.
+Workler needs Git. The standalone binary needs nothing else; on macOS or Linux:
+
+```sh
+curl -fsSL https://github.com/YJJosh/Workler/releases/latest/download/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://github.com/YJJosh/Workler/releases/latest/download/install.ps1 | iex
+```
+
+With Node.js 18 or newer, you can install the npm package instead, which also includes the library API:
 
 ```sh
 npm install -g workler
-workler help
 ```
+
+See [Install](https://yjjosh.github.io/Workler/guide/install) for versions, checksums and manual downloads.
 
 ## Quick start
 

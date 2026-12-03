@@ -10,7 +10,8 @@ npm install workler
 ```
 
 The package includes TypeScript declarations and supports both `import` and
-`require`. Its API is synchronous.
+`require`. Its API is synchronous. The API is in the npm package only; the
+[standalone binary](/guide/install) has the CLI alone.
 
 ## Quick start
 

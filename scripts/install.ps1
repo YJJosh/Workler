@@ -1,0 +1,92 @@
+# Installs the standalone workler executable (no Node.js needed) from GitHub Releases on Windows:
+#   irm https://github.com/YJJosh/Workler/releases/latest/download/install.ps1 | iex
+# $env:WORKLER_VERSION pins a release (e.g. 0.6.0); $env:WORKLER_INSTALL_DIR replaces
+# %LOCALAPPDATA%\Programs\workler; $env:WORKLER_NO_MODIFY_PATH=1 leaves the user PATH alone.
+# Runs in a script block, so `iex` leaves no variables or preferences behind in the caller's session.
+
+& {
+  $ErrorActionPreference = 'Stop'
+  $ProgressPreference = 'SilentlyContinue'
+  $repo = 'YJJosh/Workler'
+  $archive = 'workler-windows-x64.zip'
+
+  # Windows PowerShell 5.1 can default to TLS 1.0, which GitHub refuses.
+  if ($PSVersionTable.PSVersion.Major -lt 6) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  }
+
+  $arch = $env:PROCESSOR_ARCHITEW6432
+  if (-not $arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
+  if ($arch -eq 'ARM64') {
+    Write-Host 'note: this is the x64 build; Windows on Arm runs it through emulation'
+  } elseif ($arch -ne 'AMD64') {
+    throw "workler install: no standalone build for $arch; install with npm instead: npm install -g workler"
+  }
+
+  $version = "$env:WORKLER_VERSION" -replace '^v', ''
+  if ($env:WORKLER_DOWNLOAD_BASE) {
+    $base = $env:WORKLER_DOWNLOAD_BASE.TrimEnd('/')
+  } elseif ($version) {
+    if ($version -notmatch '^[0-9A-Za-z.-]+$') { throw "workler install: WORKLER_VERSION=$version is not a version such as 0.6.0" }
+    $base = "https://github.com/$repo/releases/download/v$version"
+  } else {
+    $base = "https://github.com/$repo/releases/latest/download"
+  }
+  $dir = $env:WORKLER_INSTALL_DIR
+  if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs\workler' }
+
+  $tmp = Join-Path ([IO.Path]::GetTempPath()) ('workler-install-' + [Guid]::NewGuid())
+  New-Item -ItemType Directory -Path $tmp | Out-Null
+  try {
+    Write-Host "downloading $base/$archive"
+    Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive" -OutFile (Join-Path $tmp $archive)
+    Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS')
+
+    $entries = @(Get-Content (Join-Path $tmp 'SHA256SUMS') | ForEach-Object {
+        $fields = $_ -split '\s+', 2
+        if ($fields.Count -eq 2 -and ($fields[1] -eq $archive -or $fields[1] -eq "*$archive")) { $fields[0] }
+      })
+    if ($entries.Count -ne 1) { throw "workler install: SHA256SUMS needs exactly one entry for $archive, found $($entries.Count)" }
+    $actual = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $tmp $archive)).Hash
+    if ($actual -ne $entries[0]) { throw "workler install: checksum mismatch for ${archive}: expected $($entries[0]), got $actual" }
+    Write-Host "verified sha256 $($actual.ToLowerInvariant())"
+
+    Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath (Join-Path $tmp 'x')
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $target = Join-Path $dir 'workler.exe'
+    # Windows locks a running exe against overwrite but allows a rename, so an old copy moves aside first.
+    if (Test-Path $target) {
+      $old = "$target.old"
+      Remove-Item -Force $old -ErrorAction SilentlyContinue
+      Move-Item -Force $target $old
+    }
+    Copy-Item (Join-Path $tmp 'x\workler.exe') $target
+    Remove-Item -Force "$target.old" -ErrorAction SilentlyContinue
+
+    $installed = & $target --version
+    if ($LASTEXITCODE -ne 0) { throw "workler install: the installed $target does not run" }
+    Write-Host "installed workler $installed to $target"
+
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $onPath = @("$userPath".Split(';') | Where-Object { $_.TrimEnd('\') -ieq $dir.TrimEnd('\') }).Count -gt 0
+    if (-not $onPath) {
+      if ($env:WORKLER_NO_MODIFY_PATH -eq '1') {
+        Write-Host "add $dir to your PATH to run workler by name"
+      } else {
+        $newPath = if ($userPath) { "$dir;$userPath" } else { $dir }
+        [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+        $env:Path = "$dir;$env:Path"
+        Write-Host "added $dir to your user PATH; open a new terminal to use it there"
+      }
+    }
+    $first = Get-Command workler -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($first -and $first.Source -ine $target) {
+      Write-Host "note: $($first.Source) comes first on your PATH (an npm install?), so ``workler`` runs that one"
+    }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+      Write-Host 'note: workler needs git, which is not on your PATH'
+    }
+  } finally {
+    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+  }
+}

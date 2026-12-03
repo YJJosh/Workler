@@ -29,6 +29,7 @@ export default defineConfig({
       {
         text: `v${packageVersion}`,
         items: [
+          { text: "Install", link: "/guide/install" },
           { text: "npm", link: "https://www.npmjs.com/package/workler" },
           {
             text: "Releases",
@@ -44,6 +45,7 @@ export default defineConfig({
           text: "Introduction",
           items: [
             { text: "What is Workler?", link: "/guide/what-is-workler" },
+            { text: "Install", link: "/guide/install" },
             { text: "Getting started", link: "/guide/getting-started" },
             { text: "Agent skill", link: "/guide/agent-skill" },
           ],
