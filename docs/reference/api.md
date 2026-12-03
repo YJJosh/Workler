@@ -321,7 +321,7 @@ interface HistoryAssessment {
   commits?: string[];        // at most five full commit IDs when unsafe
   reason?: string;           // diagnostic when unknown
   submodule?: string;        // when unsafe: the submodule whose commits are on none of its remote-tracking branches
-  onSourceRemotes?: boolean; // when unsafe: every listed commit is on a remote-tracking branch of the source
+  onSourceRemotes?: boolean; // when unsafe: every commit is on the upstream of the source's current branch
 }
 ```
 

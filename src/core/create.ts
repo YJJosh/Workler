@@ -630,9 +630,8 @@ function createGroupLocked(
   } catch (error) {
     throw new WorklerError(
       'SETUP_FAILED',
-      `setup failed for ${plan.target}: ${(error as Error).message}\n` +
-        `the workspace was left in place so you can inspect it, or run \`${PACKAGE_NAME} remove ${options.name} --force\``,
-      { name: options.name, path: plan.target, cause: (error as Error).message },
+      unfinishedMessage(error, plan.target, options.name),
+      { name: options.name, path: plan.target, cause: (error as Error).message, ...conflictDetails(error) },
     );
   }
 

@@ -313,8 +313,10 @@ export function initProject(rootInput: string): InitResult {
     let excludePath: string | undefined;
     let gitignorePath: string | undefined;
     if (gitRepo) {
-      // A workspace keeps the parent and name its add recorded; init only marks a project nothing has claimed.
-      if (gitMaybe(root, ['config', '--local', '--get', 'workler.root']) === undefined) {
+      // A workspace keeps the parent and name its add recorded; a main project (or an unmarked one) is marked, which
+      // also refreshes its workler.root after a move.
+      const name = gitMaybe(root, ['config', '--local', '--get', 'workler.name']);
+      if (name === undefined || name === MAIN_WORKSPACE_NAME) {
         git(root, ['config', '--local', 'workler.root', canonicalPath(root)]);
         git(root, ['config', '--local', 'workler.name', MAIN_WORKSPACE_NAME]);
       }

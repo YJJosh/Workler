@@ -656,7 +656,7 @@ test('rule paths with Windows aliases of .git, streams or drive-relative parts a
   }
 });
 
-test('a setup guard reached through a linked folder is refused, not tested outside', { skip: process.platform === 'win32' }, (t) => {
+test('a setup guard behind a linked folder skips while present, is refused while missing, and is never recorded', { skip: process.platform === 'win32' }, (t) => {
   const outside = makeTempDir(t);
   fs.writeFileSync(path.join(outside, 'stamp'), 'x\n');
   const root = makeProject(t, { workler: `setup --if-missing ext/stamp ${NODE} -e "require('fs').writeFileSync('ran','')"\n` });
@@ -664,8 +664,14 @@ test('a setup guard reached through a linked folder is refused, not tested outsi
   git(root, 'add', 'ext');
   git(root, 'commit', '-qm', 'link ext');
 
-  const result = runCli(root, 'add', 'guarded');
-  assert.strictEqual(result.status, 1);
-  assert.match(result.stderr, /ext\/stamp is reached through the link .*ext, and Workler only checks paths inside the workspace/);
-  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'guarded', 'ran')));
+  const present = runCli(root, 'add', 'present');
+  assert.strictEqual(present.status, 0, present.stderr);
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'present', 'ran')));
+  assert.throws(() => git(path.join(root, '.workspaces', 'present'), 'config', '--get-all', 'workler.setupOutput'));
+
+  fs.rmSync(path.join(outside, 'stamp'));
+  const missing = runCli(root, 'add', 'missing');
+  assert.strictEqual(missing.status, 1);
+  assert.match(missing.stderr, /ext\/stamp is missing behind the link .*ext, so the command would write through it outside the workspace/);
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'missing', 'ran')));
 });

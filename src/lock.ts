@@ -174,7 +174,7 @@ function acquireLockFile(root: string, operation: string): ProjectLock {
       if (attempt === 0 && isStale(lockPath, existing) && removeIfStillStale(lockPath, existing)) {
         continue;
       }
-      throw new LockError(lockPath, existing);
+      throw new LockError(lockPath, readLockHolder(lockPath) ?? existing);
     }
   }
   // Unreachable: the loop either returns or throws.

@@ -540,9 +540,16 @@ export function findWorkspace(root: string, name: string): Workspace {
   const workspaces = listWorkspaces(root);
   const workspace = workspaces.find((item) => item.name === name) ?? workspaces.find((item) => sameWorkspaceName(item.name, name));
   if (!workspace) {
-    throw new WorklerError('WORKSPACE_NOT_FOUND', `workspace not found: ${name}${insideWorkspaceHint(root)}`, { name });
+    throw new WorklerError('WORKSPACE_NOT_FOUND', `workspace not found: ${name}${didYouMean(workspaces, name)}${insideWorkspaceHint(root)}`, { name });
   }
   return workspace;
+}
+
+/** For a not-found message: a listed name that differs only in case. */
+export function didYouMean(workspaces: readonly Workspace[], name: string): string {
+  const fold = (value: string) => value.normalize('NFC').toLowerCase();
+  const near = workspaces.find((workspace) => workspace.name !== MAIN_WORKSPACE_NAME && fold(workspace.name) === fold(name));
+  return near === undefined ? '' : ` (did you mean ${near.name}?)`;
 }
 
 /** For a not-found message: names run inside a workspace address that workspace's own nested workspaces. */

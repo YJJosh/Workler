@@ -9,7 +9,7 @@ import { ancestorReason, foreignMemberReason, groupWorkspaceExtras, inspectMembe
 import { assessHistory, describeHistory, historyAdvice, historyLabel } from '../history';
 import { withProjectLocks } from '../lock';
 import { recordedOutputs } from '../setup';
-import { forgetTargetWorkspace, insideWorkspaceHint, listWorkspaces, namesRecordedPath, sameWorkspaceName, targetWorkspaces, validateWorkspaceName } from '../workspaces';
+import { didYouMean, forgetTargetWorkspace, insideWorkspaceHint, listWorkspaces, namesRecordedPath, sameWorkspaceName, targetWorkspaces, validateWorkspaceName } from '../workspaces';
 import { lockRootsOf, requireProject } from './project';
 
 export interface RemoveWorkspaceOptions {
@@ -81,12 +81,13 @@ export function removeWorkspace(
         'NOT_A_WORKSPACE',
         `not the clone Workler made for ${name}: ${recorded.path}\n` +
           'it was replaced, or another repository is there; move or delete that folder yourself, then run remove again ' +
-          `(or, if that path should never have been recorded, drop the record: git config --remove-section ${TARGET_WORKSPACE_SECTION}.${name})`,
+          `(or, if that path should never have been recorded, drop the record: git config --remove-section ${TARGET_WORKSPACE_SECTION}.${recorded.name})`,
         { name, path: recorded.path },
       );
     }
+    // By the names readdir returns: on macOS and Windows `Feat` would open the workspace `feat`.
     const folder = options.target === undefined && named.length === 0
-      ? WORKSPACES_DIR_NAMES.map((dir) => path.join(info.root, dir, name)).find((candidate) => isDirectory(candidate))
+      ? WORKSPACES_DIR_NAMES.map((dir) => path.join(info.root, dir)).filter((dir) => listsEntry(dir, name)).map((dir) => path.join(dir, name)).find(isDirectory)
       : undefined;
     if (workspace === undefined && folder !== undefined) {
       throw new WorklerError(
@@ -99,7 +100,7 @@ export function removeWorkspace(
       throw new WorklerError(
         'WORKSPACE_NOT_FOUND',
         options.target === undefined || named.length === 0
-          ? `workspace not found: ${name}${insideWorkspaceHint(info.root)}`
+          ? `workspace not found: ${name}${didYouMean(listed, name)}${insideWorkspaceHint(info.root)}`
           : `workspace ${name} is at ${named[0].path}, not ${options.target}`,
         { name, ...(options.target === undefined ? {} : { target: options.target }) },
       );
@@ -204,6 +205,14 @@ function staleCopyHint(root: string, name: string, entries: readonly LocalDataEn
   return stale
     ? `\n  (copy rule outputs that differ from their source: edited here, or changed in main since; if you have no edits to keep, \`${PACKAGE_NAME} apply ${name} --force\` refreshes them)`
     : '';
+}
+
+function listsEntry(dir: string, name: string): boolean {
+  try {
+    return fs.readdirSync(dir).includes(name);
+  } catch (_) {
+    return false;
+  }
 }
 
 function isDirectory(dir: string): boolean {

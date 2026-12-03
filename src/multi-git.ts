@@ -17,6 +17,8 @@ export interface SyncTarget extends Workspace {
   folder?: string;
 }
 
+/** `broken` of a clone whose `add` was interrupted: plain `remove` deletes it. */
+export const INCOMPLETE_ADD = 'incomplete: its add was interrupted; remove it and add it again';
 /** `broken` of a workspace made at a `target` whose folder is gone: `remove` only forgets it. */
 export const TARGET_MISSING = 'missing (moved or deleted)';
 /** `broken` of a workspace made at a `target` where something else now sits: never deleted. */
@@ -37,7 +39,7 @@ export function listSyncTargets(root: string): SyncTarget[] {
     if (!target.broken && gitMaybe(target.path, ['rev-parse', '--git-dir']) === undefined) {
       target.broken = 'git cannot read this repository';
     } else if (!target.broken && target.name !== MAIN_WORKSPACE_NAME && isIncompleteAdd(target.path)) {
-      target.broken = 'incomplete: its add was interrupted; remove it and add it again';
+      target.broken = INCOMPLETE_ADD;
     }
   }
   return targets;

@@ -392,12 +392,19 @@ export function runSetupCommands(target: SetupTarget, options: SetupOptions = {}
     const guardPath = setup.ifMissing === undefined ? undefined : path.join(target.path, ...setup.ifMissing.split('/'));
     // A link on the way (a committed `vendor -> /elsewhere`) would make the guard test a path outside the workspace.
     const linkedParent = guardPath === undefined ? undefined : findSymlinkAncestor(target.path, guardPath);
+    // Below a link (a `link .venv` rule's own, say) a present path still skips the command, as before; it is never
+    // recorded. Only a missing one is refused: the command would write through the link.
+    if (linkedParent !== undefined && guardPath !== undefined && fs.existsSync(guardPath)) {
+      options.onSetupSkip?.(setup, index, commands.length);
+      outcome.results.push({ command: setup.command, status: 'skipped', ifMissing: setup.ifMissing });
+      continue;
+    }
     if (linkedParent !== undefined) {
       outcome.results.push({ command: setup.command, status: 'failed' });
       throw new WorklerError(
         'SETUP_COMMAND_FAILED',
         `setup command not run in ${target.path}: ${setup.command}\n` +
-          `  ${setup.ifMissing} is reached through the link ${linkedParent}, and Workler only checks paths inside the workspace`,
+          `  ${setup.ifMissing} is missing behind the link ${linkedParent}, so the command would write through it outside the workspace`,
         { ...where, command: setup.command, index, commandCount: commands.length, results: outcome.results, ifMissing: setup.ifMissing, cause: 'linked parent' },
       );
     }

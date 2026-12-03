@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert');
 const { spawnSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
@@ -61,7 +62,7 @@ test('fetch shares no packs from a shallow main project', (t) => {
     git(source, 'commit', '-qm', name);
   }
   const root = path.join(makeTempDir(t), 'shallow');
-  git(path.dirname(root), 'clone', '-q', '--depth', '1', `file://${source.split(path.sep).join('/')}`, root);
+  git(path.dirname(root), 'clone', '-q', '--depth', '1', pathToFileURL(source).href, root);
   api.initProject(root);
   api.createWorkspace(root, { name: 'from-shallow', setup: false });
 

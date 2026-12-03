@@ -151,7 +151,7 @@ test('remove explains commits that main has only on a remote-tracking branch', (
 
   const result = runCli(root, 'remove', 'behind');
   assert.strictEqual(result.status, 1);
-  assert.match(result.stderr, /on a remote-tracking branch in the source/);
+  assert.match(result.stderr, /on the upstream of the source's current branch/);
   assert.match(result.stderr, /merge --ff-only @\{upstream\}/);
   assert.doesNotMatch(result.stderr, /keep-/);
 });
@@ -271,4 +271,67 @@ test('hidden changes include the executable bit and names with a line break', { 
   fs.chmodSync(path.join(again.path, 'run.sh'), 0o644);
   fs.writeFileSync(path.join(again.path, 'line\nbreak.txt'), 'edited\n');
   assertRefused(root, 'modes', 'WORKSPACE_DIRTY', /line\\nbreak\.txt/);
+});
+
+test('a submodule pinned below its remote branches is preserved when main has that commit', (t) => {
+  const sub = makeRepo(t, { includeWorkler: false });
+  fs.writeFileSync(path.join(sub, 'v2.txt'), 'v2\n');
+  git(sub, 'add', '-A');
+  git(sub, 'commit', '-qm', 'v2');
+  git(sub, 'tag', 'v2');
+  git(sub, 'reset', '-q', '--hard', 'HEAD~1');
+  const root = makeProject(t);
+  git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'lib');
+  git(path.join(root, 'lib'), 'checkout', '-q', 'v2');
+  git(root, 'add', 'lib');
+  git(root, 'commit', '-qm', 'pin lib at v2');
+  git(sub, 'tag', '-d', 'v2');
+  const workspace = api.createWorkspace(root, { name: 'pinned' });
+  initSubmodules(workspace.path);
+  assert.strictEqual(api.removeWorkspace(root, 'pinned').name, 'pinned');
+});
+
+test('the fast-forward advice is only given for commits on the upstream of main\'s branch', (t) => {
+  const root = makeProject(t);
+  const remote = addOrigin(t, root);
+  api.createWorkspace(root, { name: 'pushed' });
+  const workspace = path.join(root, '.workspaces', 'pushed');
+  identify(workspace);
+  git(workspace, 'remote', 'set-url', 'origin', remote);
+  git(workspace, 'commit', '-q', '--allow-empty', '-m', 'feature work');
+  git(workspace, 'push', '-q', 'origin', 'pushed');
+  git(root, 'fetch', '-q');
+  const result = runCli(root, 'remove', 'pushed');
+  assert.strictEqual(result.status, 1);
+  assert.doesNotMatch(result.stderr, /merge --ff-only/);
+  assert.match(result.stderr, /keep-/);
+});
+
+test('a setup guard below a link rule output still skips its command', { skip: process.platform === 'win32' }, (t) => {
+  const root = makeProject(t, { workler: `link venv\nsetup --if-missing venv/bin/python ${process.execPath} -e "require('fs').writeFileSync('ran','')"\n` });
+  fs.mkdirSync(path.join(root, 'venv', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'venv', 'bin', 'python'), '');
+  const result = runCli(root, 'add', 'venv-ok');
+  assert.strictEqual(result.status, 0, result.stderr);
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'venv-ok', 'ran')));
+});
+
+test('remove with the wrong case suggests the real name', (t) => {
+  const root = makeProject(t);
+  api.createWorkspace(root, { name: 'feat' });
+  const result = runCli(root, 'remove', 'Feat');
+  assert.strictEqual(result.status, 1);
+  assert.match(result.stderr, /workspace not found: Feat \(did you mean feat\?\)/);
+  assert.ok(fs.existsSync(path.join(root, '.workspaces', 'feat')));
+});
+
+test('submodule checks hold when the project is reached through a symlinked path', { skip: process.platform === 'win32' }, (t) => {
+  const root = projectWithSubmodule(t);
+  const workspace = api.createWorkspace(root, { name: 'aliased' });
+  initSubmodules(workspace.path);
+  fs.writeFileSync(path.join(workspace.path, 'lib', 'notes.txt'), 'notes\n');
+  git(workspace.path, 'config', '-f', '.gitmodules', 'submodule.lib.ignore', 'all');
+  const alias = path.join(makeTempDir(t), 'alias');
+  fs.symlinkSync(root, alias);
+  assert.throws(() => api.removeWorkspace(alias, 'aliased'), (error) => error.code === 'WORKSPACE_DIRTY' && /lib\/notes\.txt/.test(error.message));
 });

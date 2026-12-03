@@ -5,14 +5,18 @@ import type { SpawnSyncReturns } from 'node:child_process';
 import { canonicalPath, isBelow, pathsReferToSameLocation } from './fs-utils';
 import { INCOMPLETE_ADD_KEY, WORKSPACES_DIR_NAMES } from './constants';
 
-/** For Workler's own read-only status checks: never start a repository's file-system monitor helper, a program its config names. */
-export const NO_FSMONITOR = ['-c', 'core.fsmonitor=false'];
+/**
+ * For Workler's own read-only checks: never start a repository's file-system monitor helper (a program its config
+ * names), and never rewrite its index the way `git status` otherwise may.
+ */
+export const NO_FSMONITOR = ['--no-optional-locks', '-c', 'core.fsmonitor=false'];
 
 // Set by Git for hooks and aliases, so a Workler started from one would act on the caller's repository instead of
 // the one `cwd` names.
 const REPOSITORY_VARIABLES = new Set([
   'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
   'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_PREFIX', 'GIT_QUARANTINE_PATH', 'GIT_IMPLICIT_WORK_TREE', 'GIT_INTERNAL_SUPER_PREFIX',
+  'GIT_GRAFT_FILE', 'GIT_SHALLOW_FILE', 'GIT_NO_REPLACE_OBJECTS', 'GIT_REPLACE_REF_BASE',
 ]);
 
 /** `env` without the variables that point Git at a particular repository. */
@@ -35,8 +39,8 @@ function runGit(repo: string | null, args: string[], stdio: 'pipe' | 'quiet' | '
     env: withoutRepositoryVariables(process.env),
     encoding: 'utf8',
     input,
-    // Node's default is too small for large repositories; ENOBUFS is a failure.
-    maxBuffer: 64 * 1024 * 1024,
+    // Node's default is too small for large repositories (ls-files of 500,000 paths passes 64 MiB); ENOBUFS is a failure.
+    maxBuffer: 512 * 1024 * 1024,
     stdio: stdio === 'pipe' ? [stdin, 'pipe', 'pipe'] : stdio === 'quiet' ? [stdin, 'pipe', 'ignore'] : 'inherit',
   });
 }
@@ -300,6 +304,11 @@ function statusLocalData(repo: string, managedPaths: readonly string[], limit: n
 
 // `git status` skips index entries flagged skip-worktree (S) or assume-unchanged (lowercase tag), so compare those
 // files with their index blobs directly. A missing file is a sparse checkout or a deletion, which loses nothing.
+// `hash-object --stdin-paths` reads one path per line and unquotes one that starts with a double quote.
+function unsafeForStdinPaths(file: string): boolean {
+  return /[\r\n]/.test(file) || file.startsWith('"');
+}
+
 function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
   const listed = gitMaybeUntrimmed(repo, [...NO_FSMONITOR, 'ls-files', '-v', '-s', '-z']);
   if (listed === undefined) {
@@ -339,7 +348,7 @@ function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
   }
   // --stdin-paths applies the path's clean filters (line endings, LFS), as `git add` would. It reads one path per
   // line, so a name holding a line break is hashed on its own, as an argument.
-  const batch = files.filter((file) => !/[\r\n]/.test(file.path));
+  const batch = files.filter((file) => !unsafeForStdinPaths(file.path));
   if (batch.length > 0) {
     const hashes = gitMaybeInput(repo, [...NO_FSMONITOR, 'hash-object', '--stdin-paths'], batch.map((file) => file.path).join('\n') + '\n');
     if (hashes === undefined) {
@@ -350,7 +359,7 @@ function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
       if (lines[index] !== file.oid) entries.push({ path: file.path, kind: 'hidden' });
     });
   }
-  for (const file of files.filter((candidate) => /[\r\n]/.test(candidate.path))) {
+  for (const file of files.filter((candidate) => unsafeForStdinPaths(candidate.path))) {
     const hash = gitMaybe(repo, [...NO_FSMONITOR, 'hash-object', '--', file.path]);
     if (hash === undefined) {
       return undefined;
@@ -398,7 +407,9 @@ export interface SubmoduleRepository {
  * submodule deinit` left without a work tree) and checked-out ones that keep their own `.git` folder. Undefined when
  * a folder or Git cannot be read.
  */
-export function submoduleRepositories(repo: string): SubmoduleRepository[] | undefined {
+export function submoduleRepositories(repoInput: string): SubmoduleRepository[] | undefined {
+  // Canonical, like the Git folders Git reports, so relative paths never climb out through a symlinked /tmp.
+  const repo = canonicalPath(repoInput);
   const gitDir = gitMaybe(repo, ['rev-parse', '--absolute-git-dir']);
   if (gitDir === undefined) {
     return undefined;
@@ -466,7 +477,7 @@ function submoduleWorkTree(repo: string, gitDir: string): { path?: string; workT
   if (!configured) {
     return {};
   }
-  const workTree = path.resolve(gitDir, configured);
+  const workTree = canonicalPath(path.resolve(gitDir, configured));
   const relative = path.relative(repo, workTree);
   if (relative === '' || !isBelow(relative) || !fs.existsSync(path.join(workTree, '.git'))) {
     return {};
@@ -517,13 +528,13 @@ function incompleteCloneLocalData(repo: string, managedPaths: readonly string[])
       toHash.push({ path: file, oid: head.oid });
     }
   }
-  const batch = toHash.filter((file) => !/[\r\n]/.test(file.path));
+  const batch = toHash.filter((file) => !unsafeForStdinPaths(file.path));
   const hashes = batch.length === 0 ? '' : gitMaybeInput(repo, [...NO_FSMONITOR, 'hash-object', '--stdin-paths'], batch.map((file) => file.path).join('\n') + '\n');
   if (hashes === undefined) {
     return undefined;
   }
   const lines = hashes.split('\n');
-  const differing = [...batch.filter((file, index) => lines[index] !== file.oid), ...toHash.filter((file) => /[\r\n]/.test(file.path))];
+  const differing = [...batch.filter((file, index) => lines[index] !== file.oid), ...toHash.filter((file) => unsafeForStdinPaths(file.path))];
   for (const file of differing) {
     let content: Buffer;
     try {
