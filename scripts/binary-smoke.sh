@@ -31,7 +31,7 @@ version=$("$bin" --version)
 "$bin" help | grep -q "^workler $expected" || fail "help does not name version $expected"
 "$bin" add --help | grep -q '^usage: workler add' || fail "add --help printed no usage"
 # shellcheck disable=SC2016 # the literal text shell-init prints
-"$bin" shell-init | grep -q 'dest="$(workler path "$1")"' || fail "shell-init does not call the executable as workler"
+"$bin" shell-init | grep -q 'dest="$(workler path -- "$1")"' || fail "shell-init does not call the executable as workler"
 
 git init -q -b main "$work/fresh"
 (cd "$work/fresh" && "$bin" init >/dev/null)
