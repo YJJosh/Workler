@@ -190,7 +190,10 @@ jobs:
             --generate-notes \
             --draft \
             assets/*; then
-            gh release delete "$tag" --yes || echo "::error::delete the incomplete draft for ${tag} before retrying"
+            # Only a draft: a re-run after the release was published fails here too, and must leave it alone.
+            if [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+              gh release delete "$tag" --yes || echo "::error::delete the incomplete draft for ${tag} before retrying"
+            fi
             exit 1
           fi
 

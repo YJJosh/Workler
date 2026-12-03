@@ -21,11 +21,7 @@ download() {
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL --proto "$protocols" -o "$2" "$1" || fail "could not download $1"
   elif command -v wget >/dev/null 2>&1; then
-    if [ "$protocols" = '=https' ]; then
-      wget -q --https-only -O "$2" "$1" || fail "could not download $1"
-    else
-      wget -q -O "$2" "$1" || fail "could not download $1"
-    fi
+    wget -q -O "$2" "$1" || fail "could not download $1"
   else
     fail "curl or wget is needed to download workler"
   fi

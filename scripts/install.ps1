@@ -34,7 +34,8 @@
   }
   $dir = $env:WORKLER_INSTALL_DIR
   if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs\workler' }
-  $dir = [IO.Path]::GetFullPath($dir).TrimEnd('\')
+  # Relative to PowerShell's current folder, which .NET's own path functions do not follow.
+  $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir).TrimEnd('\')
 
   $staged = $null
   $tmp = Join-Path ([IO.Path]::GetTempPath()) ('workler-install-' + [Guid]::NewGuid())
@@ -88,7 +89,7 @@
     # write them back expanded, for good.
     $key = Get-Item -Path 'HKCU:\Environment'
     $userPath = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-    $onPath = @($userPath.Split(';') | Where-Object { $_.TrimEnd('\') -ieq $dir.TrimEnd('\') }).Count -gt 0
+    $onPath = @($userPath.Split(';') | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -ieq $dir }).Count -gt 0
     if (-not $onPath) {
       if ($env:WORKLER_NO_MODIFY_PATH -eq '1') {
         Write-Host "add $dir to your PATH to run workler by name"
@@ -107,7 +108,12 @@
       $searchPath = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
       foreach ($folder in $searchPath.Split(';')) {
         if (-not $folder) { continue }
-        $found = @('workler.exe', 'workler.cmd', 'workler.ps1', 'workler.bat') | ForEach-Object { Join-Path $folder $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+        $found = $null
+        try {
+          $found = @('workler.exe', 'workler.cmd', 'workler.ps1', 'workler.bat') | ForEach-Object { Join-Path $folder $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+        } catch {
+          # An entry on a missing drive or with characters a path cannot hold.
+        }
         if ($found) {
           if ($found -ine $target) {
             Write-Host "note: $found comes first on your PATH (an npm install?), so ``workler`` runs that one"
