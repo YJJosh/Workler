@@ -10,7 +10,7 @@ Workler needs `git` on your `PATH`. Install it in one of two ways:
 | Library API (`import "workler"`) | no | yes |
 | Update | run the install command again | `npm install -g workler` |
 
-Both run the same code and behave the same way. The binary always uses the Node.js 24 built into it and ignores `NODE_OPTIONS`; the npm package runs on your Node.js.
+Both run the same code and behave the same way. The binary always uses the Node.js 24 built into it and ignores `NODE_OPTIONS`; the npm package runs on your Node.js. Other Node.js variables, such as `NODE_V8_COVERAGE` and `OPENSSL_CONF`, still apply to the binary.
 
 ## Standalone binary
 
@@ -26,7 +26,7 @@ On Windows, in PowerShell:
 irm https://github.com/YJJosh/Workler/releases/latest/download/install.ps1 | iex
 ```
 
-The script downloads the build for your system, checks it against the release's `SHA256SUMS`, and stops if the checksum does not match. It installs without `sudo` or administrator rights:
+The script downloads the build for your system, checks it against the release's `SHA256SUMS`, and stops if the checksum does not match. The checksum comes from the same release, so it catches a damaged or incomplete download; to check where a file was built, [verify its attestation](#download-by-hand). It installs without `sudo` or administrator rights:
 
 | | Installs to | `PATH` |
 |---|---|---|
@@ -68,10 +68,12 @@ tar -xzf workler-linux-x64.tar.gz workler
 mv workler ~/.local/bin/
 ```
 
-Each file also has a [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds), which proves it was built by this repository's release workflow:
+Each file also has a [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds), which proves it was built by this repository's release workflow, run from `main`:
 
 ```bash
-gh attestation verify workler-linux-x64.tar.gz --repo YJJosh/Workler
+gh attestation verify workler-linux-x64.tar.gz --repo YJJosh/Workler \
+  --signer-workflow YJJosh/Workler/.github/workflows/prepare-release.yml \
+  --source-ref refs/heads/main
 ```
 
 ### macOS and Windows warnings

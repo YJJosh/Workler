@@ -21,23 +21,23 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       sha: ${{ steps.verified.outputs.sha }}
 
     steps:
       # The commit main pointed at on dispatch, which the provenance attestation names, even if main moves on.
       - name: Checkout main
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-          cache: npm
 
       - name: Validate release request
         env:
@@ -114,6 +114,7 @@ jobs:
   release:
     needs: [verify, binaries]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
@@ -121,25 +122,33 @@ jobs:
 
     steps:
       - name: Checkout the verified commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
 
       - name: Download the binaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: workler-*
-          path: assets
-          merge-multiple: true
+          path: artifacts
 
-      # SHA256SUMS lists every asset the install scripts and users download.
+      # One folder per artifact, each holding only its own archive, so no build job can replace another target's
+      # archive or add a file. SHA256SUMS lists every asset the install scripts and users download.
       - name: Collect the release assets
         run: |
           set -euo pipefail
+          mkdir assets
+          for archive in workler-darwin-arm64.tar.gz workler-darwin-x64.tar.gz workler-linux-x64.tar.gz workler-linux-arm64.tar.gz workler-windows-x64.zip; do
+            artifact="artifacts/${archive%%.*}"
+            test "$(ls -A "$artifact")" = "$archive"
+            test -f "$artifact/$archive"
+            test ! -L "$artifact/$archive"
+            cp "$artifact/$archive" assets/
+          done
+          test "$(ls -A artifacts | wc -l)" -eq 5
           cp scripts/install.sh scripts/install.ps1 assets/
           cd assets
-          test "$(ls workler-* | wc -l)" = 5
           sha256sum workler-* install.sh install.ps1 > SHA256SUMS
           cat SHA256SUMS
 
@@ -175,7 +184,7 @@ jobs:
           echo "sha=${release_sha}" >> "$GITHUB_OUTPUT"
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: assets/*
 
