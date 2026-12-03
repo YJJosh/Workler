@@ -291,5 +291,6 @@ test('init in a linked git worktree leaves the main checkout marked as it was', 
   const linked = path.join(makeTempDir(t), 'linked');
   git(root, 'worktree', 'add', '-q', '--detach', linked);
   runCli(linked, 'init');
-  assert.strictEqual(git(root, 'config', '--get', 'workler.root'), git(root, 'rev-parse', '--show-toplevel'));
+  // Git prints forward slashes on Windows, Workler records the native spelling.
+  assert.strictEqual(path.resolve(git(root, 'config', '--get', 'workler.root')), path.resolve(git(root, 'rev-parse', '--show-toplevel')));
 });
