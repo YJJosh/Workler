@@ -79,9 +79,12 @@ function install(release, env = {}, { shell = 'sh', args = [SCRIPT], cwd } = {})
 function toolsWithout(release, hidden) {
   const tools = path.join(release.root, `tools-without-${hidden.join('-')}`);
   fs.mkdirSync(tools);
+  // By name, not existsSync: that follows links, and /bin and /usr/bin can share a dangling one.
+  const linked = new Set(hidden);
   for (const folder of ['/usr/bin', '/bin']) {
     for (const name of fs.readdirSync(folder)) {
-      if (!hidden.includes(name) && !fs.existsSync(path.join(tools, name))) {
+      if (!linked.has(name)) {
+        linked.add(name);
         fs.symlinkSync(path.join(folder, name), path.join(tools, name));
       }
     }
@@ -349,7 +352,7 @@ test('install.sh cut short before its last line names main installs nothing', { 
 
 test('install.sh refuses a plain HTTP download base that is not this machine', { skip }, (t) => {
   const release = makeRelease(t);
-  for (const base of ['http://mirror.example', 'http://127.0.0.1.evil.example', 'http://localhost@evil.example', 'ftp://127.0.0.1', '127.0.0.1:8765']) {
+  for (const base of ['http://mirror.example', 'http://127.0.0.1.evil.example', 'http://localhost@evil.example', 'http://localhost:@evil.example', 'http://127.0.0.1:80@evil.example/', 'http://localhost#@evil.example', 'http://localhost:8765:1', 'ftp://127.0.0.1', '127.0.0.1:8765']) {
     const result = install(release, { WORKLER_DOWNLOAD_BASE: base });
     assert.strictEqual(result.status, 1, base);
     assert.match(result.stderr, /must be an https:\/\/ URL/, base);

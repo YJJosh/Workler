@@ -85,9 +85,9 @@
     # still running from earlier updates cannot be deleted yet; a later update removes them.
     Get-ChildItem -LiteralPath $dir -Filter 'workler.exe.*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
     $old = "$target.$PID.old"
-    if (Test-Path -LiteralPath $target) { Move-Item -LiteralPath $target -Destination $old }
     # finally, not catch: Ctrl+C between the two renames skips catch blocks but runs finally.
     try {
+      if (Test-Path -LiteralPath $target) { Move-Item -LiteralPath $target -Destination $old }
       Move-Item -LiteralPath $staged -Destination $target
       $staged = $null
     } finally {
@@ -104,9 +104,11 @@
     $userPath = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
     $onPath = @($userPath.Split(';') | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -ieq $dir }).Count -gt 0
     if (-not $onPath) {
-      # A ; would split the entry in two and a % would expand at logon, since the value is REG_EXPAND_SZ.
-      if ($env:WORKLER_NO_MODIFY_PATH -eq '1' -or $dir -match '[;%]') {
+      if ($env:WORKLER_NO_MODIFY_PATH -eq '1') {
         Write-Host "add $dir to your PATH to run workler by name"
+      } elseif ($dir -match '[;%]') {
+        # A ; would split the entry in two and a % would expand at logon, since the value is REG_EXPAND_SZ.
+        Write-Host "$dir cannot go on PATH (it holds ; or %); run $target, or install into another folder with WORKLER_INSTALL_DIR"
       } else {
         $newPath = if ($userPath) { "$dir;$userPath" } else { $dir }
         Set-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value $newPath -Type ExpandString

@@ -173,8 +173,10 @@ async function main() {
   if (check.error || check.status !== 0 || check.stdout.trim() !== version || check.stderr !== '') {
     fail(`the built executable printed ${JSON.stringify(check.stdout)} / ${JSON.stringify(check.stderr)}, expected ${version}`);
   }
-  if (fs.readFileSync(exe).includes(fs.realpathSync(ROOT))) {
-    fail(`the built executable contains the path of this checkout, ${fs.realpathSync(ROOT)}`);
+  // The blob, not the executable: Node itself holds short strings such as /app that a checkout path can equal.
+  const embedded = fs.readFileSync(blob);
+  if ([work, fs.realpathSync(work)].some((folder) => embedded.includes(folder))) {
+    fail(`the SEA blob contains the path of the build folder, ${work}`);
   }
 
   fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(stage, 'LICENSE'));

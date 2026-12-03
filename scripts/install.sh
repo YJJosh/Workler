@@ -19,7 +19,7 @@ fail() {
 
 download() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --proto "$protocols" -o "$2" "$1" || fail "could not download $1"
+    curl -fsSL --proto "$protocols" --proto-redir =https -o "$2" "$1" || fail "could not download $1"
   elif command -v wget >/dev/null 2>&1; then
     # BusyBox wget downloads over TLS without checking the server's certificate.
     case "$1$(wget --help 2>&1)" in
@@ -77,7 +77,21 @@ main() {
     base=${WORKLER_DOWNLOAD_BASE%/}
     case "$base" in
       https://*) ;;
-      http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) protocols='=https,http' ;;
+      http://*)
+        authority=${base#http://}
+        authority=${authority%%/*}
+        # Only a loopback name and a port: anything more (such as an @) could turn the name into a user name.
+        case "$authority" in
+          127.0.0.1 | localhost) ;;
+          127.0.0.1:* | localhost:*)
+            case "${authority#*:}" in
+              '' | *[!0-9]*) fail "WORKLER_DOWNLOAD_BASE=$base must be an https:// URL" ;;
+            esac
+            ;;
+          *) fail "WORKLER_DOWNLOAD_BASE=$base must be an https:// URL" ;;
+        esac
+        protocols='=https,http'
+        ;;
       *) fail "WORKLER_DOWNLOAD_BASE=$base must be an https:// URL" ;;
     esac
   elif [ -n "$version" ]; then
