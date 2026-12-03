@@ -25,7 +25,7 @@ Deletes the workspace folder (`.workspaces/<name>`, `.worktrees/<name>`, or the 
 They are removed by name like any other, with the same checks. The folder holding the clone, and any sibling clones in it, stay. Then:
 
 - `--target <path>` makes `remove` refuse with `WORKSPACE_NOT_FOUND` unless the workspace is at `<path>`.
-- If the clone's folder is already gone, `remove` only drops the record and prints `forgot <name> (its folder was already gone)`.
+- If the clone's folder is already gone, `remove` only drops the record and prints `forgot <name> (nothing is at <path>: moved or deleted)`. A clone you moved elsewhere is not deleted; it is no workspace any more.
 - If something else sits at the recorded path (the clone was replaced, or another repository is there), `remove` refuses with `NOT_A_WORKSPACE`, **even with `--force`**: Workler never deletes a folder it did not make. Move it away, then run `remove` again.
 
 A workspace you ran [Portler](https://github.com/YJJosh/Portler) in holds its state in an ignored `.portler/`, which counts as local data like any other ignored folder. Stop its services and clear that state first (`portler down`, then `portler clean`); `--force` would delete the folder while the services keep running.

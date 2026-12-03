@@ -130,7 +130,7 @@ rules keep the same meaning on every supported platform.
 For each rule, the destination inside the workspace is inspected first:
 
 - **Source missing** → the rule is skipped with a note (`skip ... source does not exist`). This is fine — e.g. `link node_modules` before anyone has run `npm install`.
-- **Already correct** → reported as `ok` and left alone. A symlink that already points at the right source counts as *already linked*; a copy whose destination content matches the source counts as *up to date*.
+- **Already correct** → reported as `ok` and left alone. A symlink that already points at the right source counts as *already linked*; a copy whose destination content matches the source is reported as *destination matches source*. A rule path that is itself a link whose target is gone counts as a missing source and is skipped (`source does not exist`); dangling links *inside* a copied folder are copied as they are.
 - **Fresh** → the symlink is created (`linked`) or the content copied (`copied`, or `seeded` for a seed).
 - **Seed destination exists** → always `ok`, whatever it holds: `already seeded` when it is the entry the seed made, `destination exists; a seed never replaces it` otherwise. A seed never replaces anything.
 - **Anything else** — a symlink pointing elsewhere, a regular file, a directory — is a **conflict**. Nothing is overwritten; see [Safety, `--force`, `--dry-run`](/guide/safety).

@@ -11,11 +11,11 @@ An optional `.workler` at the project root holds `copy`/`link`/`seed` rules (quo
 
 ```
 workler add <name> [base] [--branch <b>] [--checkout <ref>] [--target <path>] [--no-setup] [--copy-links] [--force] [--dry-run]
-workler path <name>                                  # print workspace path
+workler path <name>[/<project>]                      # print workspace path
 workler list                                         # workspaces with branch and path
-workler apply [name] [--all] [--force] [--dry-run]   # re-apply copy/link/seed rules
-workler setup [name]                                 # re-run setup commands
-workler remove <name> [--force]                      # refuses local files and unpreserved/unknown history
+workler apply [name[/<project>]] [--all] [--copy-links | --no-copy-links] [--force] [--dry-run]   # re-apply copy/link/seed rules
+workler setup [name[/<project>]]                     # re-run setup commands
+workler remove <name> [--target <path>] [--force]    # refuses local files and unpreserved/unknown history
 workler status | fetch | sync | branch-sync          # main project + every workspace
 workler init                                         # optional: write a starter .workler
 workler shell-init                                   # eval output to get `wcd <name>`
@@ -48,7 +48,7 @@ Remove only workspaces you created. Never pass `--force` without asking — it d
 3. **Check `workler status`** at the source/group root: `HISTORY` runs `remove`'s offline proof — every ref, `HEAD`, and reflog commit must be reachable from a direct local source branch/tag or detached source `HEAD` (mirrors, remote-tracking refs, loose objects, and pushed commits do not count; `unknown` blocks — fix inspection instead of forcing).
 4. **Import unpreserved commits deliberately**: review listed commits and ask before discarding rewritten/dropped work (never auto-restore). Run the exact-commit Bash/Git Bash fetch command `status`/refusal prints into an unused source branch (never force-fetch over one or rely on a workspace branch name; in groups, import into that member's source), then rerun `status`.
 5. **Save local files separately**: `clean` (tracked only) and `preserved in source` are not permission to delete; importing history does **not** back up dirty, staged, untracked, or ignored files. `remove` neither refuses nor lists `.workler` outputs, so check what `seed` and `setup --if-missing` folders hold.
-6. **Run `workler remove <name>`**: deal with each listed entry instead of `--force`. In groups, every existing member must pass against its own source.
+6. **Run `workler remove <name>`**: deal with each listed entry instead of `--force` (it also covers submodules, skip-worktree files, linked `git worktree`s and nested `--target` workspaces). An `add` that was interrupted shows as `broken: incomplete` and plain `remove` deletes it. In groups, every existing member must pass against its own source.
 
 Full removal rules, limits, and PowerShell/cmd quoting notes: `reference/cli/remove` and `guide/safety`.
 
@@ -59,8 +59,8 @@ Full removal rules, limits, and PowerShell/cmd quoting notes: `reference/cli/rem
 
 ## Documentation
 
-Read docs matching `workler --version` (e.g. `0.4.0`):
-- **Pinned Markdown:** `https://raw.githubusercontent.com/YJJosh/Workler/v<version>/docs/<page>.md` (e.g. `.../v0.4.0/docs/reference/cli/remove.md`, `.../v0.4.0/docs/guide/safety.md`). For many pages: `git clone --depth 1 --branch v<version> https://github.com/YJJosh/Workler`.
+Read docs matching `workler --version` (e.g. `0.5.0`):
+- **Pinned Markdown:** `https://raw.githubusercontent.com/YJJosh/Workler/v<version>/docs/<page>.md` (e.g. `.../v0.5.0/docs/reference/cli/remove.md`, `.../v0.5.0/docs/guide/safety.md`). For many pages: `git clone --depth 1 --branch v<version> https://github.com/YJJosh/Workler`.
 - **Website (latest only):** https://yjjosh.github.io/Workler/ (`guide/rules` → `docs/guide/rules.md`; `reference/cli/` → `docs/reference/cli/index.md`).
 - **Pages:** `guide/` getting-started, workspaces, rules, setup, safety, sync, nested-workspaces, project-groups, shell-helper; `reference/` configuration, generated-files, api, `cli/<command>`.
 - A 404 at your tag or a rejected flag means it does not exist in your version. Follow your tag's docs over this file, and ask before upgrading Workler.

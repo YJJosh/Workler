@@ -197,7 +197,9 @@ a repository, or is reached through a symbolic link fails with
 `NOT_A_GIT_REPO`; links are never followed. A group-level rule for `.workler` itself is CONFIG_INVALID: `add` copies the group's file into every group workspace.
 
 The `.workler` [`setup` commands](/guide/setup) then run inside the finished
-workspace unless `setup: false` is passed (what `add --no-setup` does). They
+workspace unless `setup: false` is passed (what `add --no-setup` does). The
+`WORKLER_NO_SETUP` environment variable is read by the CLI only; a library
+caller passes `setup: false` itself. They
 run after the locks are released, sequentially, through the platform
 shell, with the workspace as `cwd` and `WORKLER_WORKSPACE`,
 `WORKLER_WORKSPACE_PATH`, and `WORKLER_ROOT` added to `process.env`. A
@@ -419,8 +421,9 @@ listings) are exported so callers do not hard-code them.
 ## Locking
 
 The mutating API operations (`initProject`, `createWorkspace`,
-`removeWorkspace`) and mutating CLI operations (`add`, `apply`, `remove`,
-`fetch`, `sync`, and `branch-sync`) take a per-project lock for their duration,
+`removeWorkspace`, `addGroupProject`, `removeGroupProject`) and mutating CLI
+operations (`init`, `add`, `apply`, `remove`, `fetch`, `sync`, and
+`branch-sync`) take a per-project lock for their duration,
 so mutating commands addressed to the same project root are serialized. Dry
 runs and read-only operations never lock. Setup commands run **outside** the
 lock: `createWorkspace` releases it before the first command starts, and
@@ -441,7 +444,8 @@ does not block sibling workspaces — nor does anything stop a concurrent
   `LockError` (`code: "LOCKED"`, with `lockPath` and `holder`). There is
   no built-in waiting — retry at whatever cadence suits the caller.
 - **Stale-lock recovery:** a lock whose holder can be proven dead is
-  reclaimed automatically — same hostname and the pid no longer exists,
+  reclaimed automatically, one process at a time (a `.reclaim` file beside
+  the lock serializes it) — same hostname and the pid no longer exists,
   or an unreadable/torn lock file is at least 30 seconds old. Fresh malformed
   files are protected because another process may still be writing them. A
   lock from a different host is never reclaimed (liveness cannot be checked);

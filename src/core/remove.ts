@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIG_FILE, MAIN_WORKSPACE_NAME, PACKAGE_NAME, WORKSPACES_DIR_NAMES } from '../constants';
+import { CONFIG_FILE, MAIN_WORKSPACE_NAME, PACKAGE_NAME, TARGET_WORKSPACE_SECTION, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
 import { canonicalPath, pathsReferToSameLocation, removeTree } from '../fs-utils';
 import { managedWorkspacePaths, pathBelow, readRules } from '../config';
@@ -76,7 +76,8 @@ export function removeWorkspace(
       throw new WorklerError(
         'NOT_A_WORKSPACE',
         `not the clone Workler made for ${name}: ${recorded.path}\n` +
-          'it was replaced, or another repository is there; move or delete that folder yourself, then run remove again',
+          'it was replaced, or another repository is there; move or delete that folder yourself, then run remove again ' +
+          `(or, if that path should never have been recorded, drop the record: git config --remove-section ${TARGET_WORKSPACE_SECTION}.${name})`,
         { name, path: recorded.path },
       );
     }

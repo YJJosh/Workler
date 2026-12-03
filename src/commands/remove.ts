@@ -40,5 +40,5 @@ If its folder is already gone, remove only forgets it.`);
     force: parsed.flags.force === true,
     ...(target === undefined ? {} : { target: path.resolve(target) }),
   });
-  console.log(result.missing ? `forgot ${result.name} (its folder was already gone)` : `removed ${result.name}`);
+  console.log(result.missing ? `forgot ${result.name} (nothing is at ${result.path}: moved or deleted)` : `removed ${result.name}`);
 }

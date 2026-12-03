@@ -26,7 +26,7 @@ spike      spike      no upstream clean  unknown: Git inspection failed (or exce
 | --- | --- |
 | `BRANCH` | Branch name, `<branch> (no commits)` for an unborn branch, or `(detached <sha>)` |
 | `UPSTREAM` | `up to date`, `ahead N`, `behind N`, `ahead N, behind N`, `gone` (the tracked branch was deleted on the remote), or `no upstream` |
-| `HISTORY` | `preserved in source`, `N commit(s) not preserved in source`, `unknown: <reason>`, or `-` for main/source rows and members not cloned |
+| `HISTORY` | `preserved in source`, `N commit(s) not preserved in source`, `unknown: <reason>`, or `-` for main/source rows, members not cloned and a `--target` workspace whose folder is gone |
 | `STATE` | `clean`, `dirty` (uncommitted changes to **tracked** files), `unknown: git status failed`, or `broken: <reason>` |
 
 Untracked and ignored files — including everything created by [copy rules](/reference/configuration) — never count as dirty in `STATE`. **Neither `clean` nor `preserved in source` alone means removable.** Remove also checks untracked/ignored files and nested workspaces; importing history does not back up those files.
