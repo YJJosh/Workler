@@ -66,7 +66,7 @@ main() {
   if [ -n "${WORKLER_VERSION:-}" ] && [ -z "$version" ]; then
     fail "WORKLER_VERSION=$WORKLER_VERSION is not a version such as 0.6.0"
   fi
-  # GitHub downloads, redirects included, stay on HTTPS. WORKLER_DOWNLOAD_BASE (a mirror, or a local test server)
+  # With curl, GitHub downloads, redirects included, stay on HTTPS. WORKLER_DOWNLOAD_BASE (a mirror, or a local test server)
   # may use plain HTTP; the checksum file then comes from the same place.
   protocols='=https'
   if [ -n "${WORKLER_DOWNLOAD_BASE:-}" ]; then

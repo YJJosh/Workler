@@ -151,6 +151,11 @@ jobs:
           RELEASE_SHA: ${{ needs.verify.outputs.sha }}
         run: |
           set -euo pipefail
+          # verify's read-only token cannot see drafts; this token can.
+          if gh release view "v${RELEASE_VERSION}" >/dev/null 2>&1; then
+            echo "::error::a GitHub Release for v${RELEASE_VERSION} already exists; review/publish its draft, or delete it if the run that made it failed, before retrying"
+            exit 1
+          fi
           gh auth setup-git
           release_sha="$RELEASE_SHA"
           tag="v${RELEASE_VERSION}"
