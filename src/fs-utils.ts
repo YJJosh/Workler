@@ -62,12 +62,43 @@ export function renameWithRetry(from: string, to: string): void {
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (code === 'EACCES' && process.platform === 'darwin' && renameReadOnlyFolder(from, to)) {
+        return;
+      }
       if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code) || Date.now() >= deadline) {
         throw error;
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
     }
   }
+}
+
+// macOS 15 refuses (EACCES) to rename a folder its owner cannot write, even within one parent; macOS 26 allows it.
+// False, with nothing changed, when `from` is not such a folder or cannot be made writable.
+function renameReadOnlyFolder(from: string, to: string): boolean {
+  let mode: number;
+  try {
+    const stat = fs.lstatSync(from);
+    if (!stat.isDirectory() || (stat.mode & 0o200) !== 0) {
+      return false;
+    }
+    mode = stat.mode & 0o7777;
+    fs.chmodSync(from, mode | 0o200);
+  } catch (_) {
+    return false;
+  }
+  try {
+    fs.renameSync(from, to);
+  } catch (error) {
+    fs.chmodSync(from, mode);
+    throw error;
+  }
+  try {
+    fs.chmodSync(to, mode);
+  } catch (_) {
+    // The move is done; the folder only stays writable.
+  }
+  return true;
 }
 
 /**

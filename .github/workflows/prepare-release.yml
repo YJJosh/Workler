@@ -1,7 +1,8 @@
 name: prepare release
 
-# Merge the package version bump through a PR first. This workflow only tags
-# the verified main commit and creates a draft; it never writes to main.
+# Merge the package version bump through a PR first. This workflow verifies
+# main, builds the standalone binaries from that exact commit, then tags it and
+# creates a draft with the binaries attached; it never writes to main.
 on:
   workflow_dispatch:
     inputs:
@@ -11,29 +12,32 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: prepare-release
   cancel-in-progress: false
 
 jobs:
-  prepare:
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      sha: ${{ steps.verified.outputs.sha }}
 
     steps:
+      # The commit main pointed at on dispatch, which the provenance attestation names, even if main moves on.
       - name: Checkout main
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-          cache: npm
 
       - name: Validate release request
         env:
@@ -71,7 +75,13 @@ jobs:
 
           tag="v${RELEASE_VERSION}"
           if gh release view "$tag" >/dev/null 2>&1; then
-            echo "::error::a GitHub Release for ${tag} already exists; review/publish its draft or delete it before retrying"
+            echo "::error::a GitHub Release for ${tag} already exists; review/publish its draft, or delete it if the run that made it failed, before retrying"
+            exit 1
+          fi
+          # Fails before the binaries are built and attested, not after.
+          existing_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq .object.sha 2>/dev/null)" || existing_sha=""
+          if [ -n "$existing_sha" ] && [ "$existing_sha" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::tag ${tag} already points to ${existing_sha}, not ${GITHUB_SHA}"
             exit 1
           fi
 
@@ -86,19 +96,77 @@ jobs:
           npm run docs:build
           npm pack --dry-run
 
-      - name: Tag the verified main commit
-        id: release_tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ inputs.version }}
+      - name: Record the verified commit
+        id: verified
         run: |
           set -euo pipefail
           # Verification must not change the tracked contents being released.
           git diff --exit-code
           git diff --cached --exit-code
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+  binaries:
+    needs: verify
+    uses: ./.github/workflows/binaries.yml
+    with:
+      ref: ${{ needs.verify.outputs.sha }}
+
+  release:
+    needs: [verify, binaries]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout the verified commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      - name: Download the binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: workler-*
+          path: artifacts
+
+      # One folder per artifact, each holding only its own archive, so no build job can replace another target's
+      # archive or add a file. SHA256SUMS lists every asset the install scripts and users download.
+      - name: Collect the release assets
+        run: |
+          set -euo pipefail
+          mkdir assets
+          for archive in workler-darwin-arm64.tar.gz workler-darwin-x64.tar.gz workler-linux-x64.tar.gz workler-linux-arm64.tar.gz workler-windows-x64.zip; do
+            artifact="artifacts/${archive%%.*}"
+            test "$(ls -A "$artifact")" = "$archive"
+            test -f "$artifact/$archive"
+            test ! -L "$artifact/$archive"
+            cp "$artifact/$archive" assets/
+          done
+          test "$(ls -A artifacts | wc -l)" -eq 5
+          cp scripts/install.sh scripts/install.ps1 assets/
+          cd assets
+          sha256sum workler-* install.sh install.ps1 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Tag the verified main commit
+        id: release_tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_SHA: ${{ needs.verify.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # verify's read-only token cannot see drafts; this token can.
+          if gh release view "v${RELEASE_VERSION}" >/dev/null 2>&1; then
+            echo "::error::a GitHub Release for v${RELEASE_VERSION} already exists; review/publish its draft, or delete it if the run that made it failed, before retrying"
+            exit 1
+          fi
           gh auth setup-git
-          release_sha="$(git rev-parse HEAD)"
+          release_sha="$RELEASE_SHA"
           tag="v${RELEASE_VERSION}"
           existing_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq .object.sha 2>/dev/null)" || existing_sha=""
           if [ -n "$existing_sha" ]; then
@@ -115,6 +183,11 @@ jobs:
           fi
           echo "sha=${release_sha}" >> "$GITHUB_OUTPUT"
 
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: assets/*
+
       - name: Create draft GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -123,13 +196,19 @@ jobs:
         run: |
           set -euo pipefail
           tag="v${RELEASE_VERSION}"
-          gh release create "$tag" \
+          # gh keeps a draft whose upload failed. It is left for a person to delete: the next run refuses to start
+          # while it exists, and deleting it here could remove a complete draft from an earlier attempt.
+          if ! gh release create "$tag" \
             --verify-tag \
             --title "Workler ${tag}" \
             --notes "<!-- release-sha:${RELEASE_SHA} -->" \
             --generate-notes \
-            --draft
+            --draft \
+            assets/*; then
+            echo "::error::creating the draft for ${tag} failed; if a draft for ${tag} exists, it may lack assets: delete it, then run prepare release again"
+            exit 1
+          fi
 
           url="$(gh release view "$tag" --json url --jq .url)"
           echo "Draft release: ${url}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Review the generated notes without removing the hidden release-sha comment, then publish the release to start npm publishing." >> "$GITHUB_STEP_SUMMARY"
+          echo "Review the generated notes without removing the hidden release-sha comment, then publish the release to start npm publishing. The standalone binaries, SHA256SUMS and install scripts are already attached." >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,7 @@
+# sha256 of the official Node.js executable each standalone build embeds, for the version in binary-node-version.
+# Rewritten from nodejs.org by: sh scripts/update-binary-node-sha256.sh
+894ae01870116658d6b7e55b0af48100b27f2929cd42a9da3b75be23efa7197e  darwin-arm64
+7281c6e841c1528b6cb17b0af38f7dde3ebf28ea2f561c11237fb843ac6d7331  darwin-x64
+20cde0b1c49e2e26eb1807a4db216f18b015dd4c94e7a04fcab6b1bbaed35ec7  linux-x64
+ebaf02f4cae1bc12b64920702fb2eb6691d96345438f4732505d6c0105c52580  linux-arm64
+1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25  windows-x64

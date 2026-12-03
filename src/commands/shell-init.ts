@@ -9,7 +9,7 @@ function invokedExecutableName(): string {
   }
 
   // Written into shell code unquoted, so only a plain command name is used.
-  const scriptName = path.basename(process.argv[1] || '').replace(/\.js$/, '');
+  const scriptName = path.basename(process.argv[1] || '').replace(/\.(js|exe)$/i, '');
   return scriptName && scriptName !== 'cli' && /^[A-Za-z0-9._-]+$/.test(scriptName) ? scriptName : PACKAGE_NAME;
 }
 

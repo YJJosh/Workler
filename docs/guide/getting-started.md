@@ -2,10 +2,21 @@
 
 ## Install
 
-Workler needs Node.js `>= 18` and `git` on your `PATH`.
+Workler needs `git` on your `PATH`. Install the standalone binary, which needs no Node.js (on Windows, see [Install](/guide/install)):
+
+```bash
+curl -fsSL https://github.com/YJJosh/Workler/releases/latest/download/install.sh | sh
+```
+
+or, with Node.js 18 or newer, the npm package:
 
 ```bash
 npm install -g workler
+```
+
+[Install](/guide/install) covers Windows, pinned versions, checksums and manual downloads. Check it works:
+
+```bash
 workler help
 ```
 

@@ -1,0 +1,188 @@
+name: standalone binaries
+
+# Builds the standalone workler executables (Node.js single executable applications, no Node.js needed to run
+# them) on each target's own runner, runs the whole test suite against each one, runs it with no Node.js on PATH,
+# and installs it through the install script. ci.yml calls this on every change; prepare-release.yml calls it for
+# the exact commit it releases and attaches the uploaded archives to the draft.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build; empty builds the commit that started the calling workflow.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: darwin-arm64, archive: workler-darwin-arm64.tar.gz }
+          - { os: macos-15-intel, target: darwin-x64, archive: workler-darwin-x64.tar.gz }
+          - { os: ubuntu-latest, target: linux-x64, archive: workler-linux-x64.tar.gz }
+          - { os: ubuntu-24.04-arm, target: linux-arm64, archive: workler-linux-arm64.tar.gz }
+          - { os: windows-latest, target: windows-x64, archive: workler-windows-x64.zip }
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      # The binary embeds this exact Node.js, so it comes from the pin, never from a range.
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: scripts/binary-node-version
+          # A release build (a ref is given) restores no cache: any job on main can write one, and a restore can
+          # place files anywhere on the runner.
+          cache: ${{ inputs.ref == '' && 'npm' || '' }}
+
+      # No dependency install scripts in the job that builds release binaries; esbuild runs from its platform package.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build the binary
+        run: npm run build:binary
+
+      - name: Unpack the archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release/unpacked
+          if [ "${{ runner.os }}" = Windows ]; then
+            pwsh -NoProfile -Command "Expand-Archive -Path release/${{ matrix.archive }} -DestinationPath release/unpacked"
+            echo "WORKLER_BIN=$(cygpath -w "$PWD/release/unpacked/workler.exe")" >> "$GITHUB_ENV"
+          else
+            tar -xzf "release/${{ matrix.archive }}" -C release/unpacked
+            echo "WORKLER_BIN=$PWD/release/unpacked/workler" >> "$GITHUB_ENV"
+          fi
+          echo "WORKLER_VERSION_EXPECTED=$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
+
+      # The CLI tests start the binary instead of `node dist/cli.js`; API tests still load dist/.
+      - name: Test suite against the binary
+        shell: bash
+        env:
+          WORKLER_TEST_BIN: ${{ env.WORKLER_BIN }}
+        run: node test/run.js
+
+      # Debian slim has no Node.js and no libatomic, which some Node.js builds need.
+      - name: Smoke test without Node.js (Linux container)
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm \
+            -v "$PWD/release/unpacked:/opt/workler:ro" -v "$PWD/scripts:/scripts:ro" \
+            debian:bookworm-slim sh -c '
+              set -e
+              apt-get update -qq >/dev/null
+              apt-get install -y -qq --no-install-recommends git >/dev/null
+              sh /scripts/binary-smoke.sh /opt/workler/workler "$0"
+            ' "$WORKLER_VERSION_EXPECTED"
+
+      - name: Smoke test without Node.js (macOS)
+        if: runner.os == 'macOS'
+        run: env -i HOME="$HOME" PATH=/usr/bin:/bin sh scripts/binary-smoke.sh "$WORKLER_BIN" "$WORKLER_VERSION_EXPECTED"
+
+      # Only git's folder, Git for Windows' tools and System32: no hosted-tool or Program Files Node.js.
+      - name: Smoke test without Node.js (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          git_dir="$(dirname "$(command -v git)")"
+          PATH="$git_dir:/usr/bin:/c/Windows/System32:/c/Windows" sh scripts/binary-smoke.sh "$WORKLER_BIN" "$WORKLER_VERSION_EXPECTED"
+
+      # The installers download from a local server here; on a release they read the same files from GitHub.
+      - name: Install through the install script
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release/serve
+          cp "release/${{ matrix.archive }}" release/serve/
+          (cd release/serve && sha256sum "${{ matrix.archive }}" > SHA256SUMS 2>/dev/null || shasum -a 256 "${{ matrix.archive }}" > SHA256SUMS)
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} -m http.server 8765 --bind 127.0.0.1 --directory release/serve > /dev/null 2>&1 &
+          for try in 1 2 3 4 5 6 7 8 9 10; do
+            curl -fsS -o /dev/null http://127.0.0.1:8765/SHA256SUMS && break
+            [ "$try" -lt 10 ] || { echo "::error::the local download server did not start"; exit 1; }
+            sleep 1
+          done
+          export WORKLER_DOWNLOAD_BASE=http://127.0.0.1:8765
+          # Twice: the second run replaces the first install, as an update does. On Windows the second run uses
+          # Windows PowerShell 5.1, which the documented `irm | iex` runs in on a stock machine.
+          if [ "${{ runner.os }}" = Windows ]; then
+            export WORKLER_INSTALL_DIR="$(cygpath -w "$RUNNER_TEMP/workler-bin")" WORKLER_NO_MODIFY_PATH=1
+            pwsh -NoProfile -Command "Get-Content -Raw scripts/install.ps1 | Invoke-Expression"
+            powershell -NoProfile -Command "Get-Content -Raw scripts/install.ps1 | Invoke-Expression"
+            installed="$("$RUNNER_TEMP/workler-bin/workler.exe" --version)"
+          else
+            export WORKLER_INSTALL_DIR="$RUNNER_TEMP/workler-bin"
+            sh scripts/install.sh
+            sh scripts/install.sh
+            installed="$("$RUNNER_TEMP/workler-bin/workler" --version)"
+          fi
+          test "$installed" = "$WORKLER_VERSION_EXPECTED"
+          ls -a "$RUNNER_TEMP/workler-bin"
+          test "$(ls -A "$RUNNER_TEMP/workler-bin" | wc -l)" -eq 1
+
+          # A wrong checksum installs nothing.
+          cp release/serve/SHA256SUMS release/SHA256SUMS.good
+          printf '%064d  %s\n' 0 "${{ matrix.archive }}" > release/serve/SHA256SUMS
+          mkdir -p "$RUNNER_TEMP/workler-bad"
+          if [ "${{ runner.os }}" = Windows ]; then
+            export WORKLER_INSTALL_DIR="$(cygpath -w "$RUNNER_TEMP/workler-bad")"
+            if powershell -NoProfile -Command "Get-Content -Raw scripts/install.ps1 | Invoke-Expression"; then
+              echo "::error::install.ps1 installed despite a wrong checksum"; exit 1
+            fi
+          else
+            export WORKLER_INSTALL_DIR="$RUNNER_TEMP/workler-bad"
+            if sh scripts/install.sh; then echo "::error::install.sh installed despite a wrong checksum"; exit 1; fi
+          fi
+          test -z "$(ls -A "$RUNNER_TEMP/workler-bad")"
+          cp release/SHA256SUMS.good release/serve/SHA256SUMS
+
+      # The one install that writes the user Path, as a stock `irm | iex` does; the runner is thrown away afterwards.
+      - name: Install with a user PATH change (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WORKLER_DOWNLOAD_BASE: http://127.0.0.1:8765
+        run: |
+          $server = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', 'release/serve' -PassThru -WindowStyle Hidden
+          try {
+            foreach ($try in 1..10) {
+              try { Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/SHA256SUMS | Out-Null; break } catch { Start-Sleep 1 }
+            }
+            $env:WORKLER_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'workler-path-bin'
+            # An unexpanded entry, which the install must keep as written.
+            $before = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            $seeded = if ($before) { "%USERPROFILE%\workler-test;$before" } else { '%USERPROFILE%\workler-test' }
+            Set-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value $seeded -Type ExpandString
+            # SystemDefault already allows TLS 1.2 and 1.3, so the install must leave it as it is.
+            powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = 'SystemDefault'; Get-Content -Raw scripts/install.ps1 | Invoke-Expression; if ([int][Net.ServicePointManager]::SecurityProtocol -ne 0) { throw 'install.ps1 changed SystemDefault TLS' }"
+            if ($LASTEXITCODE -ne 0) { throw 'install.ps1 failed' }
+            $key = Get-Item 'HKCU:\Environment'
+            $raw = $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            if ($key.GetValueKind('Path') -ne 'ExpandString') { throw "user Path is $($key.GetValueKind('Path')), not ExpandString" }
+            if ($raw -ne "$env:WORKLER_INSTALL_DIR;$seeded") { throw "user Path is not the install folder followed by the old value: $raw" }
+            # A second run must not add the folder again.
+            powershell -NoProfile -Command "Get-Content -Raw scripts/install.ps1 | Invoke-Expression"
+            $again = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            if ($again -ne $raw) { throw "the second install changed the user Path: $again" }
+          } finally {
+            Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+          }
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workler-${{ matrix.target }}
+          path: release/${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 7
