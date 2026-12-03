@@ -78,6 +78,12 @@ jobs:
             echo "::error::a GitHub Release for ${tag} already exists; review/publish its draft or delete it before retrying"
             exit 1
           fi
+          # Fails before the binaries are built and attested, not after.
+          existing_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq .object.sha 2>/dev/null)" || existing_sha=""
+          if [ -n "$existing_sha" ] && [ "$existing_sha" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::tag ${tag} already points to ${existing_sha}, not ${GITHUB_SHA}"
+            exit 1
+          fi
 
       - name: Install dependencies
         run: npm ci
@@ -137,11 +143,6 @@ jobs:
           sha256sum workler-* install.sh install.ps1 > SHA256SUMS
           cat SHA256SUMS
 
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: assets/*
-
       - name: Tag the verified main commit
         id: release_tag
         env:
@@ -167,6 +168,11 @@ jobs:
             git push origin "refs/tags/${tag}"
           fi
           echo "sha=${release_sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: assets/*
 
       - name: Create draft GitHub release
         env:

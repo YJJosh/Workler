@@ -104,7 +104,11 @@ jobs:
           cp "release/${{ matrix.archive }}" release/serve/
           (cd release/serve && sha256sum "${{ matrix.archive }}" > SHA256SUMS 2>/dev/null || shasum -a 256 "${{ matrix.archive }}" > SHA256SUMS)
           ${{ runner.os == 'Windows' && 'python' || 'python3' }} -m http.server 8765 --bind 127.0.0.1 --directory release/serve > /dev/null 2>&1 &
-          for _ in 1 2 3 4 5 6 7 8 9 10; do curl -fsS -o /dev/null http://127.0.0.1:8765/SHA256SUMS && break; sleep 1; done
+          for try in 1 2 3 4 5 6 7 8 9 10; do
+            curl -fsS -o /dev/null http://127.0.0.1:8765/SHA256SUMS && break
+            [ "$try" -lt 10 ] || { echo "::error::the local download server did not start"; exit 1; }
+            sleep 1
+          done
           export WORKLER_DOWNLOAD_BASE=http://127.0.0.1:8765
           # Twice: the second run replaces the first install, as an update does. On Windows the second run uses
           # Windows PowerShell 5.1, which the documented `irm | iex` runs in on a stock machine.

@@ -32,7 +32,7 @@ function run(command, args, options = {}) {
 
 // Node's own license must ship with a binary that contains Node. Official archives keep it in the install folder.
 function nodeLicense() {
-  const folder = path.dirname(process.execPath);
+  const folder = path.dirname(fs.realpathSync(process.execPath));
   const candidates = process.platform === 'win32' ? [path.join(folder, 'LICENSE')] : [path.join(folder, '..', 'LICENSE')];
   const found = candidates.find((candidate) => fs.existsSync(candidate));
   if (!found) {
@@ -133,7 +133,7 @@ async function main() {
 
   const { NODE_OPTIONS, ...env } = process.env;
   const check = spawnSync(exe, ['--version'], { encoding: 'utf8', env });
-  if (check.status !== 0 || check.stdout.trim() !== version || check.stderr !== '') {
+  if (check.error || check.status !== 0 || check.stdout.trim() !== version || check.stderr !== '') {
     fail(`the built executable printed ${JSON.stringify(check.stdout)} / ${JSON.stringify(check.stderr)}, expected ${version}`);
   }
 

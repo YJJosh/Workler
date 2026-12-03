@@ -34,7 +34,9 @@
   }
   $dir = $env:WORKLER_INSTALL_DIR
   if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs\workler' }
+  $dir = [IO.Path]::GetFullPath($dir).TrimEnd('\')
 
+  $staged = $null
   $tmp = Join-Path ([IO.Path]::GetTempPath()) ('workler-install-' + [Guid]::NewGuid())
   New-Item -ItemType Directory -Path $tmp | Out-Null
   try {
@@ -65,17 +67,18 @@
       # Windows could not start it at all.
     }
     if (-not $installed) {
-      Remove-Item -Force $staged
       throw 'workler install: the downloaded workler does not run on this system; the existing installation, if any, is unchanged'
     }
-    # Windows locks a running exe against overwrite but allows a rename, so an old copy moves aside first.
-    $old = "$target.old"
-    Remove-Item -Force $old -ErrorAction SilentlyContinue
-    if (Test-Path $target) { Move-Item -Force $target $old }
+    # Windows locks a running exe against overwrite but allows a rename, so an old copy moves aside first. Old copies
+    # still running from earlier updates cannot be deleted yet; a later update removes them.
+    Get-ChildItem -Path $dir -Filter 'workler.exe.*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
+    $old = "$target.$PID.old"
+    if (Test-Path $target) { Move-Item $target $old }
     try {
       Move-Item $staged $target
+      $staged = $null
     } catch {
-      if (Test-Path $old) { Move-Item -Force $old $target }
+      if (Test-Path $old) { Move-Item $old $target }
       throw
     }
     Remove-Item -Force $old -ErrorAction SilentlyContinue
@@ -99,14 +102,26 @@
         Write-Host "added $dir to your user PATH; open a new terminal to use it there"
       }
     }
-    $first = Get-Command workler -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($first -and $first.Source -ine $target) {
-      Write-Host "note: $($first.Source) comes first on your PATH (an npm install?), so ``workler`` runs that one"
+    # New terminals search the machine Path, then the user Path. Only a note, so a malformed entry never fails the install.
+    try {
+      $searchPath = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+      foreach ($folder in $searchPath.Split(';')) {
+        if (-not $folder) { continue }
+        $found = @('workler.exe', 'workler.cmd', 'workler.ps1', 'workler.bat') | ForEach-Object { Join-Path $folder $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if ($found) {
+          if ($found -ine $target) {
+            Write-Host "note: $found comes first on your PATH (an npm install?), so ``workler`` runs that one"
+          }
+          break
+        }
+      }
+    } catch {
     }
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
       Write-Host 'note: workler needs git, which is not on your PATH'
     }
   } finally {
+    if ($staged) { Remove-Item -Force $staged -ErrorAction SilentlyContinue }
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   }
 }

@@ -67,6 +67,9 @@ main() {
   detect_target
   version=${WORKLER_VERSION:-}
   version=${version#v}
+  if [ -n "${WORKLER_VERSION:-}" ] && [ -z "$version" ]; then
+    fail "WORKLER_VERSION=$WORKLER_VERSION is not a version such as 0.6.0"
+  fi
   # GitHub downloads, redirects included, stay on HTTPS. WORKLER_DOWNLOAD_BASE (a mirror, or a local test server)
   # may use plain HTTP; the checksum file then comes from the same place.
   protocols='=https'
@@ -85,7 +88,9 @@ main() {
   archive="workler-$os-$arch.tar.gz"
 
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
+  staged=
+  trap 'rm -rf "$tmp" ${staged:+"$staged"}' EXIT
+  trap 'exit 130' INT TERM
   say "downloading $base/$archive"
   download "$base/$archive" "$tmp/$archive"
   download "$base/SHA256SUMS" "$tmp/SHA256SUMS"
@@ -110,10 +115,10 @@ main() {
   cp "$tmp/x/workler" "$staged"
   chmod 755 "$staged"
   if ! installed=$("$staged" --version); then
-    rm -f "$staged"
     fail "the downloaded workler does not run on this system; the existing installation, if any, is unchanged"
   fi
   mv -f "$staged" "$dir/workler"
+  staged=
   say "installed workler $installed to $dir/workler"
 
   case ":$PATH:" in
