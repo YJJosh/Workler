@@ -41,6 +41,31 @@ function nodeLicense() {
   return found;
 }
 
+// node.exe is Authenticode-signed; the signature cannot survive the injection, and a copy that keeps its certificate
+// table is malformed rather than unsigned. Node's docs use `signtool remove /s`; this drops the table the same way.
+function removeWindowsSignature(file) {
+  const exe = fs.readFileSync(file);
+  const header = exe.readUInt32LE(0x3c);
+  if (exe.toString('latin1', header, header + 4) !== 'PE\0\0') {
+    fail(`${file} is not a PE executable`);
+  }
+  const optionalHeader = header + 24;
+  const pe32Plus = exe.readUInt16LE(optionalHeader) === 0x20b;
+  // Data directory 4 is the certificate table; its "address" is a file offset.
+  const entry = optionalHeader + (pe32Plus ? 112 : 96) + 4 * 8;
+  const offset = exe.readUInt32LE(entry);
+  const size = exe.readUInt32LE(entry + 4);
+  if (size === 0) {
+    return;
+  }
+  if (offset + size !== exe.length) {
+    fail(`the certificate table of ${file} is not at its end`);
+  }
+  exe.writeUInt32LE(0, entry);
+  exe.writeUInt32LE(0, entry + 4);
+  fs.writeFileSync(file, exe.subarray(0, offset));
+}
+
 async function main() {
   if (process.version !== `v${NODE_VERSION}`) {
     fail(`run this with Node.js ${NODE_VERSION} (scripts/binary-node-version), not ${process.version}`);
@@ -93,6 +118,8 @@ async function main() {
   fs.chmodSync(exe, 0o755);
   if (process.platform === 'darwin') {
     run('codesign', ['--remove-signature', exe]);
+  } else if (process.platform === 'win32') {
+    removeWindowsSignature(exe);
   }
   await require('postject').inject(exe, 'NODE_SEA_BLOB', fs.readFileSync(blob), {
     sentinelFuse: SEA_FUSE,
@@ -119,8 +146,9 @@ async function main() {
     // Windows' own bsdtar writes zip; a Git for Windows `tar` earlier on PATH cannot.
     run(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-a', '-cf', archive, '-C', stage, ...files]);
   } else {
-    // COPYFILE_DISABLE keeps macOS tar from adding ._ metadata files.
-    run('tar', ['-czf', archive, '-C', stage, ...files], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+    // Owned by root, not the build user, when unpacked as root. COPYFILE_DISABLE keeps macOS tar from adding ._ files.
+    const owner = process.platform === 'darwin' ? ['--uid', '0', '--gid', '0'] : ['--owner=0', '--group=0', '--numeric-owner'];
+    run('tar', ['-czf', archive, ...owner, '-C', stage, ...files], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
   }
 
   const sha256 = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');

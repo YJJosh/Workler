@@ -25,10 +25,11 @@ jobs:
       sha: ${{ steps.verified.outputs.sha }}
 
     steps:
+      # The commit main pointed at on dispatch, which the provenance attestation names, even if main moves on.
       - name: Checkout main
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -120,7 +121,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: workler-*
           path: assets
@@ -175,13 +176,17 @@ jobs:
         run: |
           set -euo pipefail
           tag="v${RELEASE_VERSION}"
-          gh release create "$tag" \
+          # gh keeps a draft whose upload failed; a draft missing assets must not stay around to be published.
+          if ! gh release create "$tag" \
             --verify-tag \
             --title "Workler ${tag}" \
             --notes "<!-- release-sha:${RELEASE_SHA} -->" \
             --generate-notes \
             --draft \
-            assets/*
+            assets/*; then
+            gh release delete "$tag" --yes || echo "::error::delete the incomplete draft for ${tag} before retrying"
+            exit 1
+          fi
 
           url="$(gh release view "$tag" --json url --jq .url)"
           echo "Draft release: ${url}" >> "$GITHUB_STEP_SUMMARY"

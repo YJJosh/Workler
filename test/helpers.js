@@ -75,7 +75,7 @@ function remotes(repo) {
 }
 
 // WORKLER_TEST_BIN runs the CLI tests against a standalone executable instead of `node dist/cli.js`.
-const BIN = process.env.WORKLER_TEST_BIN || undefined;
+const BIN = process.env.WORKLER_TEST_BIN ? path.resolve(process.env.WORKLER_TEST_BIN) : undefined;
 
 function spawnCli(args, options) {
   return BIN ? spawnSync(BIN, args, options) : spawnSync(process.execPath, [CLI, ...args], options);

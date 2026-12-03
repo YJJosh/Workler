@@ -106,19 +106,25 @@ jobs:
           ${{ runner.os == 'Windows' && 'python' || 'python3' }} -m http.server 8765 --bind 127.0.0.1 --directory release/serve > /dev/null 2>&1 &
           for _ in 1 2 3 4 5 6 7 8 9 10; do curl -fsS -o /dev/null http://127.0.0.1:8765/SHA256SUMS && break; sleep 1; done
           export WORKLER_DOWNLOAD_BASE=http://127.0.0.1:8765
+          # Twice: the second run replaces the first install, as an update does. On Windows the second run uses
+          # Windows PowerShell 5.1, which the documented `irm | iex` runs in on a stock machine.
           if [ "${{ runner.os }}" = Windows ]; then
             export WORKLER_INSTALL_DIR="$(cygpath -w "$RUNNER_TEMP/workler-bin")" WORKLER_NO_MODIFY_PATH=1
             pwsh -NoProfile -Command "Get-Content -Raw scripts/install.ps1 | Invoke-Expression"
+            powershell -NoProfile -Command "Get-Content -Raw scripts/install.ps1 | Invoke-Expression"
             installed="$("$RUNNER_TEMP/workler-bin/workler.exe" --version)"
           else
             export WORKLER_INSTALL_DIR="$RUNNER_TEMP/workler-bin"
             sh scripts/install.sh
+            sh scripts/install.sh
             installed="$("$RUNNER_TEMP/workler-bin/workler" --version)"
           fi
           test "$installed" = "$WORKLER_VERSION_EXPECTED"
+          ls -a "$RUNNER_TEMP/workler-bin"
+          test "$(ls -A "$RUNNER_TEMP/workler-bin" | wc -l)" -eq 1
 
       - name: Upload the archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: workler-${{ matrix.target }}
           path: release/${{ matrix.archive }}
