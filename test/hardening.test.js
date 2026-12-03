@@ -601,7 +601,9 @@ test('status reports an unreadable index as unknown and exits non-zero', (t) => 
 test('branch-sync reports all work then exits non-zero when a mirrored ref cannot be represented', (t) => {
   const root = makeProject(t);
   const workspace = api.createWorkspace(root, { name: 'legacy' });
-  git(workspace.path, 'config', 'workler.name', 'legacy name with spaces');
+  const renamed = path.join(path.dirname(workspace.path), 'legacy name with spaces');
+  fs.renameSync(workspace.path, renamed);
+  git(renamed, 'config', 'workler.name', 'legacy name with spaces');
 
   const result = runCli(root, 'branch-sync');
   assert.strictEqual(result.status, 1);

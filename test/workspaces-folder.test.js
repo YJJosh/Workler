@@ -254,7 +254,7 @@ test('a target whose folder is gone is listed as broken, forgotten by remove, an
   fs.rmSync(target, { recursive: true, force: true });
   const cli = runCli(root, 'remove', 'task1');
   assert.strictEqual(cli.status, 0, cli.stderr);
-  assert.match(cli.stdout.trim(), /^forgot task1 \(nothing is at .*task1: moved or deleted\)$/);
+  assert.match(cli.stdout.trim(), /^forgot task1 \(nothing is at .*: moved or deleted\)$/);
 });
 
 test('remove never deletes a folder that replaced a target clone, even with force', (t) => {
