@@ -5,6 +5,7 @@ export function helpCommand(): void {
 
 Usage:
   ${PACKAGE_NAME} --version
+  ${PACKAGE_NAME} help [command]
   ${PACKAGE_NAME} init
   ${PACKAGE_NAME} add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>]
                  [--copy-links] [--force] [--no-setup] [--dry-run]
@@ -54,8 +55,9 @@ in the same layout and runs each repository's "setup" commands in its clone,
 then the group's own; "path", "apply", "setup" and "status" address one member
 as <name>/<path>. Each repository keeps its own ${CONFIG_FILE} and its own workspaces.
 
-Run "${PACKAGE_NAME} init" to prepare a project, and "${PACKAGE_NAME} <command> --help"
-for details on each command.
+Run "${PACKAGE_NAME} init" to prepare a project, and "${PACKAGE_NAME} help <command>" (or
+"${PACKAGE_NAME} <command> --help") for details on each command. After "--", every
+argument is a name ("${PACKAGE_NAME} remove -- -old").
 
 Documentation: https://yjjosh.github.io/Workler
 `);

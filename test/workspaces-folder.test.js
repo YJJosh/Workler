@@ -254,7 +254,7 @@ test('a target whose folder is gone is listed as broken, forgotten by remove, an
   fs.rmSync(target, { recursive: true, force: true });
   const cli = runCli(root, 'remove', 'task1');
   assert.strictEqual(cli.status, 0, cli.stderr);
-  assert.strictEqual(cli.stdout.trim(), 'forgot task1 (its folder was already gone)');
+  assert.match(cli.stdout.trim(), /^forgot task1 \(nothing is at .*: moved or deleted\)$/);
 });
 
 test('remove never deletes a folder that replaced a target clone, even with force', (t) => {
@@ -542,4 +542,20 @@ test('a target cannot be the workspaces folder of a project group itself', (t) =
       folder,
     );
   }
+});
+
+test('a project whose folder name ends in a space works end to end', { skip: process.platform === 'win32' }, (t) => {
+  const root = path.join(makeTempDir(t), 'proj ');
+  fs.mkdirSync(root);
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, '-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init');
+  const real = fs.realpathSync.native(root);
+  const workspace = api.createWorkspace(real, { name: 'spaced' });
+  assert.ok(workspace.path.startsWith(real));
+  assert.strictEqual(runCli(real, 'status').status, 0);
+  assert.strictEqual(api.removeWorkspace(real, 'spaced').name, 'spaced');
+  const target = path.join(makeTempDir(t), 'out', 'aimed');
+  const aimed = runCli(real, 'add', 'aimed', '--target', target);
+  assert.strictEqual(aimed.status, 0, aimed.stderr);
+  assert.strictEqual(api.resolveWorkspacePath(real, 'aimed'), fs.realpathSync.native(target));
 });

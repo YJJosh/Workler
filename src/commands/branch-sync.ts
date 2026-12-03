@@ -56,7 +56,7 @@ function branchSyncAll(root: string): void {
   if (targets.length === 0) {
     console.log('no workspaces');
     failures += pruneRemovedWorkspaceRefs(root, current, WORKSPACE_REFS);
-    if (failures > 0) throw new Error(`${failures} branch-sync operation failed`);
+    if (failures > 0) throw new Error(`${failures} branch-sync operation${failures === 1 ? '' : 's'} failed`);
     return;
   }
 
@@ -132,7 +132,7 @@ function branchSyncGroup(root: string): void {
   }
   for (const source of sources) {
     if (source.broken) continue;
-    failures += pruneRemovedWorkspaceRefs(source.path, current, namespace);
+    failures += pruneRemovedWorkspaceRefs(source.path, current, namespace, `${targetLabel(source)}: `);
   }
   if (failures > 0) {
     throw new Error(`${failures} branch-sync operation${failures === 1 ? '' : 's'} failed`);
@@ -141,7 +141,7 @@ function branchSyncGroup(root: string): void {
 
 // Deletes the mirrors of removed workspaces. Broken workspaces still have a
 // directory, so they stay in `current` and keep their refs.
-function pruneRemovedWorkspaceRefs(root: string, current: Set<string>, namespace: string): number {
+function pruneRemovedWorkspaceRefs(root: string, current: Set<string>, namespace: string, label = ''): number {
   const output = git(root, ['for-each-ref', '--format=%(refname)', `${namespace}/`]);
   if (!output) {
     return 0;
@@ -166,10 +166,10 @@ function pruneRemovedWorkspaceRefs(root: string, current: Set<string>, namespace
       for (const ref of refs) {
         git(root, ['update-ref', '-d', ref]);
       }
-      console.log(`  pruned ${namespace}/${workspace}/ (workspace removed)`);
+      console.log(`  ${label}pruned ${namespace}/${workspace}/ (workspace removed)`);
     } catch (error) {
       failures++;
-      console.log(`  failed to prune ${namespace}/${workspace}/: ${(error as Error).message}`);
+      console.log(`  ${label}failed to prune ${namespace}/${workspace}/: ${(error as Error).message}`);
     }
   }
   return failures;
@@ -189,15 +189,16 @@ function listLocalBranches(repo: string): RootBranch[] {
 function syncWorkspaceBranches(root: string, target: SyncTarget, rootBranches: RootBranch[]): number {
   ensureRootRemote(target.path, root);
 
-  git(target.path, ['fetch', '--prune', ROOT_REMOTE]);
+  // --no-tags: branch-sync moves branches only; Git would otherwise copy every tag that points into them.
+  git(target.path, ['fetch', '--prune', '--no-tags', ROOT_REMOTE]);
 
   if (rootBranches.length === 0) {
     console.log('  (root has no local branches)');
     return 0;
   }
 
-  // Undefined on a detached HEAD: every branch is safe to move.
-  const checkedOut = gitMaybe(target.path, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  // Branches checked out in the clone or in any `git worktree` made from it; moving one would leave its index behind.
+  const checkedOut = checkedOutBranches(target.path);
   const width = Math.max(...rootBranches.map((entry) => entry.branch.length));
 
   let failures = 0;
@@ -221,13 +222,24 @@ function ensureRootRemote(repo: string, root: string): void {
   }
 }
 
-function syncBranch(repo: string, rootBranch: RootBranch, checkedOut: string | undefined): string {
+function checkedOutBranches(repo: string): Set<string> {
+  const listed = git(repo, ['worktree', 'list', '--porcelain']);
+  return new Set(listed.split('\n').filter((line) => line.startsWith('branch refs/heads/')).map((line) => line.slice('branch refs/heads/'.length)));
+}
+
+function syncBranch(repo: string, rootBranch: RootBranch, checkedOut: Set<string>): string {
   const { branch, sha } = rootBranch;
   const localSha = gitMaybe(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
+  // Also an unborn branch, which has no ref yet: a worktree on an orphan branch would see its files staged for deletion.
+  if (checkedOut.has(branch) && localSha !== sha) {
+    return 'skipped (checked out)';
+  }
 
   if (localSha === undefined) {
     try {
-      git(repo, ['branch', branch, sha]);
+      // update-ref, not `git branch`, which would read a branch named `-m` as an option. The empty old value
+      // makes Git refuse if the branch appeared since the read.
+      git(repo, ['update-ref', `refs/heads/${branch}`, sha, '']);
       return 'created';
     } catch (error) {
       return `failed: ${(error as Error).message}`;
@@ -235,9 +247,6 @@ function syncBranch(repo: string, rootBranch: RootBranch, checkedOut: string | u
   }
   if (localSha === sha) {
     return 'up-to-date';
-  }
-  if (branch === checkedOut) {
-    return 'skipped (checked out)';
   }
   // A branch with local-only commits is never moved.
   if (gitMaybe(repo, ['merge-base', '--is-ancestor', localSha, sha]) === undefined) {
@@ -258,7 +267,7 @@ function mirrorIntoRoot(root: string, target: SyncTarget, namespace: string): st
     return `skipped (broken: ${target.broken})`;
   }
   try {
-    git(root, ['fetch', '--prune', target.path, `+refs/heads/*:${namespace}/${target.name}/*`]);
+    git(root, ['fetch', '--prune', '--no-tags', target.path, `+refs/heads/*:${namespace}/${target.name}/*`]);
     const refs = git(root, ['for-each-ref', '--format=%(refname)', `${namespace}/${target.name}`]);
     const count = refs ? refs.split('\n').length : 0;
     return `${count} branch${count === 1 ? '' : 'es'} -> ${namespace}/${target.name}/`;

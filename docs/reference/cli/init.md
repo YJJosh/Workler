@@ -15,7 +15,7 @@ Run anywhere inside a repository; Workler uses the Git top level:
 1. Creates a starter [`.workler`](/reference/configuration) file with commented syntax examples (`link`, `copy`, `seed` and `setup` lines) — kept as-is if it already exists.
 2. Creates the `.workspaces/` directory. A project that already has a `.worktrees/` folder (made by Workler 0.4 or older) keeps it instead; `init` never renames it.
 3. Excludes that folder from git via `.git/info/exclude` — local to your machine, so your committed `.gitignore` is untouched.
-4. Records the project as a workler root (`git config workler.root` and `workler.name main`).
+4. Records the project as a workler root (`git config workler.root` and `workler.name main`), unless it already has a `workler.root`: inside a workspace, `init` keeps the parent and name `add` recorded, so the workspace stays one.
 
 Outside a git repository, the exclude line goes to `.gitignore` instead, with a warning.
 

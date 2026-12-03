@@ -20,12 +20,19 @@ export function runCommand(command: string | undefined, args: string[]): void {
     case '-h':
     case '--help':
     case 'help':
-      helpCommand();
+      // `help add` and `--help add` are `add --help`; `help help` and `help --help` are plain help.
+      if (args.length === 0 || (args.length === 1 && ['help', '-h', '--help'].includes(args[0]))) {
+        helpCommand();
+      } else if (args.length === 1 && !args[0].startsWith('-')) {
+        runCommand(args[0], ['--help']);
+      } else {
+        throw new Error(`usage: ${PACKAGE_NAME} help [command]`);
+      }
       break;
     case '-v':
     case '--version':
     case 'version':
-      versionCommand();
+      versionCommand(args);
       break;
     case 'init':
       initCommand(args);

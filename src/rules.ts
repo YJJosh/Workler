@@ -72,7 +72,7 @@ export interface RuleApplyResult {
   destination: string;
   /**
    * 'ok': nothing to do. 'applied': linked, copied or seeded. 'planned': dry run would apply. 'skipped': source
-   * missing. 'conflict': dry run only; otherwise a conflict throws RULE_CONFLICT. A seed never conflicts.
+   * missing. 'conflict': dry run only; otherwise conflicts throw RULE_CONFLICT once the other rules ran. A seed never conflicts.
    */
   status: 'ok' | 'applied' | 'planned' | 'skipped' | 'conflict';
   /** Reason for 'ok' or 'skipped'. */
@@ -120,75 +120,107 @@ export function applyRules(root: string, workspacePath: string, options: ApplyRu
     options.onResult?.(result);
   };
 
+  // A conflict stops only its own rule: the others still apply, and every conflict is reported at the end.
+  const conflicts: WorklerError[] = [];
   for (const rule of rules) {
-    const source = path.join(root, rule.targetPath);
-    const destination = path.join(workspacePath, rule.targetPath);
-    assertInside(root, source, `rule escapes project: ${rule.raw}`);
-    assertInside(workspacePath, destination, `rule escapes workspace: ${rule.raw}`);
-
-    // A relative path can still traverse a symlink or junction. Check both
-    // trees before even skipping a missing source.
-    const sourceSymlinkAncestor = findSymlinkAncestor(root, source);
-    if (sourceSymlinkAncestor) {
-      const target = fs.readlinkSync(sourceSymlinkAncestor);
-      throw new WorklerError(
-        'RULE_CONFLICT',
-        `cannot ${rule.action} ${rule.targetPath}: source parent traverses a symlink\n` +
-          `${conflictDetails(source, destination, `source symlinked parent ${sourceSymlinkAncestor} -> ${target}`)}\n` +
-          'remove or replace the symlinked parent first; --force will not traverse it',
-        {
-          action: rule.action,
-          targetPath: rule.targetPath,
-          source,
-          destination,
-          symlinkAncestor: sourceSymlinkAncestor,
-          target,
-        },
-      );
+    try {
+      applyRule(root, workspacePath, rule, options, emit);
+    } catch (error) {
+      if (!(error instanceof WorklerError) || error.code !== 'RULE_CONFLICT') {
+        throw error;
+      }
+      conflicts.push(error);
     }
-
-    const destinationSymlinkAncestor = findSymlinkAncestor(workspacePath, destination);
-    if (destinationSymlinkAncestor) {
-      const target = fs.readlinkSync(destinationSymlinkAncestor);
-      throw new WorklerError(
-        'RULE_CONFLICT',
-        `cannot ${rule.action} ${rule.targetPath}: destination parent traverses a symlink\n` +
-          `${conflictDetails(source, destination, `symlinked parent ${destinationSymlinkAncestor} -> ${target}`)}\n` +
-          'remove or replace the symlinked parent first; --force will not write outside the workspace',
-        {
-          action: rule.action,
-          targetPath: rule.targetPath,
-          source,
-          destination,
-          symlinkAncestor: destinationSymlinkAncestor,
-          target,
-        },
-      );
-    }
-
-    if (!fs.existsSync(source)) {
-      emit({
-        action: rule.action,
-        targetPath: rule.targetPath,
-        source,
-        destination,
-        status: 'skipped',
-        note: `source does not exist: ${source}`,
-      });
-      continue;
-    }
-
-    const pair: ProjectPair = { project: root, workspace: workspacePath };
-    emit(
-      rule.action === 'seed'
-        ? applySeed(source, destination, rule, options, pair)
-        : rule.action === 'link' && !options.copyLinks
-          ? applyLink(source, destination, rule, options)
-          : applyCopy(source, destination, rule, options, pair),
+  }
+  if (conflicts.length === 1) {
+    throw conflicts[0];
+  }
+  if (conflicts.length > 1) {
+    const rerun = 're-run with --force to replace the destination';
+    const messages = conflicts.map((conflict) => conflict.message.split('\n').filter((line) => line !== rerun).join('\n'));
+    throw new WorklerError(
+      'RULE_CONFLICT',
+      `${messages.join('\n')}\n${conflicts.length} rule conflicts; the other rules were applied` +
+        (conflicts.some((conflict) => conflict.message.endsWith(rerun)) ? `\n${rerun}s` : ''),
+      { ...conflicts[0].details, conflicts: conflicts.map((conflict) => conflict.details) },
     );
   }
 
   return outcome;
+}
+
+function applyRule(
+  root: string,
+  workspacePath: string,
+  rule: WorklerRule,
+  options: ApplyRulesOptions,
+  emit: (result: RuleApplyResult) => void,
+): void {
+  const source = path.join(root, rule.targetPath);
+  const destination = path.join(workspacePath, rule.targetPath);
+  assertInside(root, source, `rule escapes project: ${rule.raw}`);
+  assertInside(workspacePath, destination, `rule escapes workspace: ${rule.raw}`);
+
+  // A relative path can still traverse a symlink or junction. Check both
+  // trees before even skipping a missing source.
+  const sourceSymlinkAncestor = findSymlinkAncestor(root, source);
+  if (sourceSymlinkAncestor) {
+    const target = fs.readlinkSync(sourceSymlinkAncestor);
+    throw new WorklerError(
+      'RULE_CONFLICT',
+      `cannot ${rule.action} ${rule.targetPath}: source parent traverses a symlink\n` +
+        `${conflictDetails(source, destination, `source symlinked parent ${sourceSymlinkAncestor} -> ${target}`)}\n` +
+        'remove or replace the symlinked parent first; --force will not traverse it',
+      {
+        action: rule.action,
+        targetPath: rule.targetPath,
+        source,
+        destination,
+        symlinkAncestor: sourceSymlinkAncestor,
+        target,
+      },
+    );
+  }
+
+  const destinationSymlinkAncestor = findSymlinkAncestor(workspacePath, destination);
+  if (destinationSymlinkAncestor) {
+    const target = fs.readlinkSync(destinationSymlinkAncestor);
+    throw new WorklerError(
+      'RULE_CONFLICT',
+      `cannot ${rule.action} ${rule.targetPath}: destination parent traverses a symlink\n` +
+        `${conflictDetails(source, destination, `symlinked parent ${destinationSymlinkAncestor} -> ${target}`)}\n` +
+        'remove or replace the symlinked parent first; --force will not write outside the workspace',
+      {
+        action: rule.action,
+        targetPath: rule.targetPath,
+        source,
+        destination,
+        symlinkAncestor: destinationSymlinkAncestor,
+        target,
+      },
+    );
+  }
+
+  if (!fs.existsSync(source)) {
+    emit({
+      action: rule.action,
+      targetPath: rule.targetPath,
+      source,
+      destination,
+      status: 'skipped',
+      note: `source does not exist: ${source}`,
+    });
+    return;
+  }
+
+  const pair: ProjectPair = { project: root, workspace: workspacePath };
+  emit(
+    rule.action === 'seed'
+      ? applySeed(source, destination, rule, options, pair)
+      : rule.action === 'link' && !options.copyLinks
+        ? applyLink(source, destination, rule, options)
+        : applyCopy(source, destination, rule, options, pair),
+  );
 }
 
 export function formatRuleResult(result: RuleApplyResult): string {

@@ -18,10 +18,10 @@ Where [`workler sync`](/reference/cli/sync) deals with `origin`, `branch-sync` d
 
 Never touched, each skipped with a note:
 
-- the branch currently **checked out** in a workspace
+- the branch currently **checked out** in a workspace, or in any linked `git worktree` made from it
 - a branch with **local-only or diverged** commits
 
-**Workspaces → root.** Each workspace's local branches are mirrored into the root as **read-only refs** under `refs/workler/<workspace>/<branch>` — no local branches are created in the root. Stale mirrors of removed workspaces are pruned. Workler reports every workspace, then exits non-zero if any fetch, ref update, mirror, or prune operation failed.
+**Workspaces → root.** Each workspace's local branches are mirrored into the root as **read-only refs** under `refs/workler/<workspace>/<branch>` — no local branches are created in the root. Neither direction copies tags. Stale mirrors of removed workspaces are pruned. Workler reports every workspace, then exits non-zero if any fetch, ref update, mirror, or prune operation failed.
 
 ## Output
 

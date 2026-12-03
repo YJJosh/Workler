@@ -75,8 +75,10 @@ jobs:
       - name: Install npm with trusted publishing support
         run: npm install -g npm@11.15.0
 
+      # This job can mint the npm publishing token, so no dependency's install script runs here; the package
+      # has no runtime dependencies, and the build below runs tsc itself.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Typecheck
         run: npm run check

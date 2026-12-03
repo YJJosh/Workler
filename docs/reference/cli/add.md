@@ -25,7 +25,7 @@ If a setup command fails, the workspace is complete and is **kept**. `add` print
 | Invocation | Result |
 | --- | --- |
 | `workler add feat` | **New** branch `feat` from the main project's current `HEAD`, checked out. Fails if `feat` already exists. |
-| `workler add feat main` | **New** branch `feat` starting at `main`. `[base]` may be a local branch, remote branch (e.g. `origin/main`), tag, or commit. A remote-branch base also sets upstream tracking. |
+| `workler add feat main` | **New** branch `feat` starting at `main`. `[base]` may be a local branch, remote branch (e.g. `origin/main`), tag, or commit. An `origin/*` base also sets upstream tracking (other remotes are not carried into the clone). |
 | `workler add exp --branch feat/x` | Workspace `exp` on branch `feat/x` — created from `HEAD` if missing, checked out if it exists. |
 | `workler add exp main --branch feat/x` | **New** branch `feat/x` starting at `main`, while keeping the filesystem-safe workspace name `exp`. |
 | `workler add hotfix --checkout main` | No new branch: checks out `main` at the root's exact resolved tip, with upstream only when the real origin snapshot has it. Tags, commits, `HEAD`, and `@` land on a detached `HEAD`. The supported way to put several workspaces on one branch. |
@@ -59,16 +59,21 @@ done   feature-a
 path   /path/to/project/.workspaces/feature-a
 ```
 
-Rule lines use the same status words as [`workler apply`](/reference/cli/apply): `ok`, `linked`, `copied`, `seeded`, `skip`, `would`, `conflict`. A `copied` or `seeded` line says in parentheses whether the files were cloned or copied, and why not cloned (see [Clones and copies](/guide/rules#clones-and-copies)); a `warning:` line may follow it. Each setup command is announced with a `setup` heading and then prints whatever it prints; a guarded command whose `--if-missing` path exists gets a `skip` line instead; with no `setup` lines, nothing is announced. When `--no-setup` or `WORKLER_NO_SETUP` skips declared commands, one line says so and names which: `skip   setup (3 commands, --no-setup)` or `skip   setup (1 command, WORKLER_NO_SETUP)` (the flag is named when both are present). When stdout is not a terminal, the commands' stdout is routed to stderr, so a script reading the `path` line sees only Workler's own output. With `--dry-run`, commands are listed as `would  setup ...` (`... (only if <path> is missing)` for a guarded one).
+Rule lines use the same status words as [`workler apply`](/reference/cli/apply): `ok`, `linked`, `copied`, `seeded`, `skip`, `would`, `conflict`. A `copied` or `seeded` line says in parentheses whether the files were cloned or copied, and why not cloned (see [Clones and copies](/guide/rules#clones-and-copies)); a `warning:` line may follow it. Each setup command is announced with a `setup` heading and then prints whatever it prints; a guarded command whose `--if-missing` path exists gets a `skip` line instead; with no `setup` lines, nothing is announced; with no rules either, `add` prints `no workspace rules`. When `--no-setup` or `WORKLER_NO_SETUP` skips declared commands, one line says so and names which: `skip   setup (3 commands, --no-setup)` or `skip   setup (1 command, WORKLER_NO_SETUP)` (the flag is named when both are present). When stdout is not a terminal, the commands' stdout is routed to stderr, so a script reading the `path` line sees only Workler's own output. With `--dry-run`, commands are listed as `would  setup ...` (`... (only if <path> is missing)` for a guarded one).
 
 ## Errors
 
-- Workspace `<name>` already exists (in either workspaces folder, or at a target), or the name is invalid (`main`, path separators, only dots).
+- Workspace `<name>` already exists (in either workspaces folder, or at a target), also spelled with other case or in another Unicode form (`Feat` next to `feat`: macOS and Windows treat them as one folder and one ref), or the name is invalid (`main` in any case, path separators, only dots, or not usable in a Git ref: no spaces, `..`, `~^:?*[\`, leading dot or trailing `.lock`).
 - `--target`: something already exists at the path; or the path is inside a Git work tree but not two folders below the workspaces folder it uses, inside a Git directory (a `.git` folder or a bare repository) or the workspaces folder of a non-Git folder with a `.workler` (such as a project group), has a new folder name ending in a dot or space, or below a file; or the project is a project group.
 - Branch `<name>` already exists (for the create-a-branch forms) — use `--checkout <name>` instead.
-- The `[base]`/`--branch`/`--checkout` ref does not exist.
+- The `[base]` or `--checkout` ref does not exist. (`--branch` creates a branch that does not exist yet.)
+- A new branch would clash with the branch the clone starts on (`--branch main/topic` while main is on `main`): Git cannot have a branch and a folder of branches with one name.
 - A rule destination conflicts (see [Safety](/guide/safety)) — re-run `workler apply <name> --force` after resolving.
 - A setup command exits non-zero — the workspace is kept; re-run `workler setup <name>` after fixing the cause.
+
+An `add` interrupted (Ctrl-C) or failing before its checkout finished leaves a clone marked `workler.addIncomplete`: `workler status` shows it as `broken: incomplete`, running `add` again says so, and `workler remove <name>` deletes it without `--force` while it holds no untracked or ignored files. A rule conflict leaves the finished workspace in place: resolve it and run `workler apply <name>`, or remove it with `--force`.
+
+`--checkout main~1`, `main^` and other revisions are commits, not branch names: the workspace gets a detached `HEAD` there.
 
 ## Clones at a path you choose
 

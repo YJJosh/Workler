@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { canWriteConfigPath, pathsOverlap, quoteConfigPath, readConfig } from '../config';
@@ -33,9 +34,9 @@ function writeConfigLines(root: string, update: (lines: string[], newline: strin
   const trailing = before.endsWith('\n');
   const lines = (trailing ? before.slice(0, before.endsWith('\r\n') ? -2 : -1) : before).split(/\r?\n/);
   const after = update(lines, newline).join(newline) + (trailing ? newline : '');
-  const temporary = `${configPath}.${process.pid}.tmp`;
+  const temporary = `${configPath}.${randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(temporary, after);
+    fs.writeFileSync(temporary, after, { flag: 'wx' });
     fs.renameSync(temporary, configPath);
   } catch (error) {
     fs.rmSync(temporary, { force: true });
@@ -58,6 +59,9 @@ function isProjectLine(line: string): boolean {
  * Workspaces created before keep their own member list; only new ones clone it.
  */
 export function addGroupProject(rootInput: string, project: string): GroupProjectsResult {
+  if (typeof project !== 'string') {
+    throw new WorklerError('INVALID_OPTIONS', 'project must be a string path relative to the group root');
+  }
   const info = requireGroup(rootInput);
   return withProjectLocks(lockRootsOf(info), `add project ${project}`, () => {
     const config = readConfig(info.root);
@@ -97,6 +101,9 @@ export function addGroupProject(rootInput: string, project: string): GroupProjec
  * workspaces that hold a clone of it keep it until they are removed.
  */
 export function removeGroupProject(rootInput: string, project: string): GroupProjectsResult {
+  if (typeof project !== 'string') {
+    throw new WorklerError('INVALID_OPTIONS', 'project must be a string path relative to the group root');
+  }
   const info = requireGroup(rootInput);
   return withProjectLocks(lockRootsOf(info), `remove project ${project}`, () => {
     const entries = readConfig(info.root).projects;

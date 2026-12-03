@@ -313,8 +313,13 @@ export function initProject(rootInput: string): InitResult {
     let excludePath: string | undefined;
     let gitignorePath: string | undefined;
     if (gitRepo) {
-      git(root, ['config', '--local', 'workler.root', canonicalPath(root)]);
-      git(root, ['config', '--local', 'workler.name', MAIN_WORKSPACE_NAME]);
+      // A workspace keeps the parent and name its add recorded; a main project (or an unmarked one) is marked, which
+      // also refreshes its workler.root after a move. A linked `git worktree` shares its main checkout's config.
+      const name = gitMaybe(root, ['config', '--local', '--get', 'workler.name']);
+      if ((name === undefined || name === MAIN_WORKSPACE_NAME) && hasIndependentGitDirectory(root)) {
+        git(root, ['config', '--local', 'workler.root', canonicalPath(root)]);
+        git(root, ['config', '--local', 'workler.name', MAIN_WORKSPACE_NAME]);
+      }
       excludePath = gitInfoExcludePath(root);
       addLineIfMissing(excludePath, `${workspacesDir}/`);
     } else {

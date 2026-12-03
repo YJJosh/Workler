@@ -3,7 +3,7 @@ import path from 'node:path';
 import { CONFIG_FILE, LEGACY_WORKSPACES_DIR, MAIN_WORKSPACE_NAME, PACKAGE_NAME, TARGET_WORKSPACE_SECTION, WORKSPACES_DIR, WORKSPACES_DIR_NAMES } from './constants';
 import { WorklerError } from './errors';
 import { canonicalPath, pathsReferToSameLocation } from './fs-utils';
-import { findGitTopLevel, git, gitConfigUnset, gitMaybe, gitMaybeUntrimmed, hasIndependentGitDirectory, isGitTopLevel } from './git';
+import { findGitTopLevel, git, gitConfigPath, gitConfigUnset, gitMaybe, gitMaybeUntrimmed, hasIndependentGitDirectory, isGitTopLevel } from './git';
 import { groupProjects, hasGroupConfig, inspectMember, isGroupWorkspaceDirectory, memberPath, sourceBrokenReason } from './groups';
 import type { Workspace } from './types';
 
@@ -68,7 +68,7 @@ export function resolveParent(root: string): ParentResolution {
 
   // A member lives at <group>/.workspaces/<name>/<project>, cloned from <group>/<project>. A stale
   // workler.root is not trusted just because some directory exists at the recorded path.
-  const configured = gitMaybe(root, ['config', '--local', '--get', 'workler.root']);
+  const configured = gitConfigPath(root, 'workler.root');
   const membership = groupMembership(root);
   if (membership) {
     const expectedParent = memberPath(membership.group, membership.project);
@@ -143,7 +143,7 @@ export interface GroupMembership {
 // A clone an interrupted `add` did not finish marking is recognized by where
 // it sits. resolveParent validates the result against the filesystem.
 export function groupMembership(repo: string): GroupMembership | undefined {
-  const group = gitMaybe(repo, ['config', '--local', '--get', 'workler.group']);
+  const group = gitConfigPath(repo, 'workler.group');
   const workspace = gitMaybe(repo, ['config', '--local', '--get', 'workler.name']);
   const project = gitMaybe(repo, ['config', '--local', '--get', 'workler.groupProject']);
   if (group && workspace && project) {
@@ -356,7 +356,8 @@ export function listWorkspaces(root: string): Workspace[] {
         continue;
       }
 
-      found.push({ name: workspaceName(workspacePath), path: workspacePath });
+      // The folder names a default workspace; a workler.name that differs (edited, or a copied clone) does not.
+      found.push({ name: entry.name, path: workspacePath });
     }
   }
   found.push(...targets.map(({ name, path: targetPath }) => ({ name, path: targetPath })));
@@ -448,12 +449,6 @@ function sameSpelling(left: string, right: string): boolean {
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
-// --null keeps a path's leading or trailing spaces, which `gitMaybe` would trim.
-function gitConfigPath(repo: string, key: string): string | undefined {
-  const value = gitMaybeUntrimmed(repo, ['config', '--local', '--null', '--get', key]);
-  return value ? value.replace(/\0$/, '') || undefined : undefined;
-}
-
 function recordedIdentity(repo: string): { root: string; name: string; target?: string } | undefined {
   const listed = gitMaybeUntrimmed(repo, ['config', '--local', '--null', '--get-regexp', '^workler\\.(root|name|path)$']);
   const values = new Map<string, string>();
@@ -463,7 +458,7 @@ function recordedIdentity(repo: string): { root: string; name: string; target?: 
       values.set(record.slice(0, newline), record.slice(newline + 1));
     }
   }
-  const root = values.get('workler.root')?.trim();
+  const root = values.get('workler.root') || undefined;
   const name = values.get('workler.name')?.trim();
   if (!root || !name) {
     return undefined;
@@ -529,17 +524,39 @@ export function identifyWorkspace(dir: string): WorkspaceIdentity | undefined {
   return { root: source, name: identity.name, path: clone, target, ...(memberOf ? { group: memberOf.group } : {}) };
 }
 
-/** The name `add` recorded, or the directory name for an unmarked clone. */
+/** The name `add` recorded for a clone made at a target path, otherwise the directory name. */
 export function workspaceName(workspacePath: string): string {
-  return gitMaybe(workspacePath, ['config', '--local', '--get', 'workler.name']) || path.basename(workspacePath);
+  const identity = recordedIdentity(workspacePath);
+  return identity?.target !== undefined ? identity.name : path.basename(workspacePath);
+}
+
+/** Names typed or pasted in another Unicode form (macOS keeps NFD from Finder) still match. */
+export function sameWorkspaceName(left: string, right: string): boolean {
+  return left === right || left.normalize('NFC') === right.normalize('NFC');
 }
 
 export function findWorkspace(root: string, name: string): Workspace {
-  const workspace = listWorkspaces(root).find((item) => item.name === name);
+  const workspaces = listWorkspaces(root);
+  const workspace = workspaces.find((item) => item.name === name) ?? workspaces.find((item) => sameWorkspaceName(item.name, name));
   if (!workspace) {
-    throw new WorklerError('WORKSPACE_NOT_FOUND', `workspace not found: ${name}`, { name });
+    throw new WorklerError('WORKSPACE_NOT_FOUND', `workspace not found: ${name}${didYouMean(workspaces, name)}${insideWorkspaceHint(root)}`, { name });
   }
   return workspace;
+}
+
+/** For a not-found message: a listed name that differs only in case. */
+export function didYouMean(workspaces: readonly Workspace[], name: string): string {
+  const fold = (value: string) => value.normalize('NFC').toLowerCase();
+  const near = workspaces.find((workspace) => workspace.name !== MAIN_WORKSPACE_NAME && fold(workspace.name) === fold(name));
+  return near === undefined ? '' : ` (did you mean ${near.name}?)`;
+}
+
+/** For a not-found message: names run inside a workspace address that workspace's own nested workspaces. */
+export function insideWorkspaceHint(root: string): string {
+  const parent = parentProject(root);
+  return parent === undefined
+    ? ''
+    : `\n(you are inside the workspace ${root}, where names mean its own nested workspaces; run workler in ${parent} to reach the others)`;
 }
 
 // Remembered so a later plain `apply` keeps the copies instead of reporting

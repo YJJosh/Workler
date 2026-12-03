@@ -8,12 +8,14 @@ function invokedExecutableName(): string {
     return shimName;
   }
 
+  // Written into shell code unquoted, so only a plain command name is used.
   const scriptName = path.basename(process.argv[1] || '').replace(/\.(js|exe)$/i, '');
-  return scriptName && scriptName !== 'cli' ? scriptName : PACKAGE_NAME;
+  return scriptName && scriptName !== 'cli' && /^[A-Za-z0-9._-]+$/.test(scriptName) ? scriptName : PACKAGE_NAME;
 }
 
 export function shellInitCommand(args: string[]): void {
-  if (assertNoArgs(args, 'shell-init')) return;
+  if (assertNoArgs(args, 'shell-init', `Prints a shell function for bash and zsh: eval "$(${PACKAGE_NAME} shell-init)" in your shell profile,
+then "wcd <name>" changes into a workspace (it runs "${PACKAGE_NAME} path <name>" and cd).`)) return;
   const executableName = invokedExecutableName();
   console.log(`wcd() {
   if [ "$#" -eq 0 ]; then
@@ -21,7 +23,7 @@ export function shellInitCommand(args: string[]): void {
     return 2
   fi
   local dest
-  dest="$(${executableName} path "$1")" || return $?
+  dest="$(${executableName} path -- "$1")" || return $?
   cd "$dest"
 }`);
 }

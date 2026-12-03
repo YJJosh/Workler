@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathsReferToSameLocation } from './fs-utils';
-import { git, gitConfigUnset, gitMaybe } from './git';
+import { git, gitConfigPath, gitConfigUnset, gitMaybe } from './git';
 
 // What Workler writes into its .keep files; Git ignores a .keep's content. Other .keep files are never touched.
 const KEEP_MARKER = 'workler: shared with the main project\n';
@@ -53,8 +53,12 @@ function exists(file: string): boolean {
 // Partial clones fetch missing objects on demand and alternates borrow another store: either way a pack's
 // objects are not all there, and remove's history proof refuses both.
 function cannotShare(repo: string, objects: string): string | undefined {
-  if (exists(path.join(objects, 'info', 'alternates'))) {
+  if (exists(path.join(objects, 'info', 'alternates')) || exists(path.join(objects, 'info', 'http-alternates'))) {
     return 'uses alternates';
+  }
+  // A shallow repository's packs can hold commits whose parents it lacks, which would corrupt a full clone.
+  if (gitMaybe(repo, ['rev-parse', '--is-shallow-repository']) !== 'false') {
+    return 'is shallow';
   }
   if (gitMaybe(repo, ['config', '--get', 'extensions.partialclone'])) {
     return 'is a partial clone';
@@ -228,7 +232,7 @@ interface ShareTarget {
 
 // The checks before anything is linked; a string says why not ('' for a repository that is no workspace of `main`).
 function shareTarget(main: string, workspace: string): ShareTarget | string {
-  const recordedRoot = gitMaybe(workspace, ['config', '--local', '--get', 'workler.root']);
+  const recordedRoot = gitConfigPath(workspace, 'workler.root');
   if (recordedRoot === undefined || !pathsReferToSameLocation(recordedRoot, main)) {
     return '';
   }

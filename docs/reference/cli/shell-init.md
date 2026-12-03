@@ -25,7 +25,7 @@ wcd() {
     return 2
   fi
   local dest
-  dest="$(workler path "$1")" || return $?
+  dest="$(workler path -- "$1")" || return $?
   cd "$dest"
 }
 ```

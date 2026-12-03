@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { pathsReferToSameLocation } from './fs-utils';
-import { displayPath } from './git';
+import { canonicalPath, pathsReferToSameLocation } from './fs-utils';
+import { displayPath, gitDirOnly, submoduleRepositories, type SubmoduleRepository } from './git';
 import { memberPath, sourceBrokenReason } from './groups';
-import { TARGET_MISSING } from './multi-git';
+import { INCOMPLETE_ADD, TARGET_MISSING } from './multi-git';
 import type { SyncTarget } from './multi-git';
 
 /** Commit preservation, NOT working-tree cleanliness or a backup guarantee. */
@@ -15,6 +15,10 @@ export interface HistoryAssessment {
   /** At most five full commit IDs, as examples. */
   commits?: string[];
   reason?: string;
+  /** Set when the commits are in a submodule (its path, or its name under .git/modules) and on none of its remote-tracking branches. */
+  submodule?: string;
+  /** True when every unpreserved commit is on the upstream of the source's current branch, so fast-forwarding it preserves them. */
+  onSourceRemotes?: boolean;
 }
 
 const OUTPUT_LIMIT = 32 * 1024 * 1024;
@@ -22,7 +26,7 @@ const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 // Independent of Git environment overrides, with no network, replacements or
 // optional writes. A timeout/output limit is an inspection failure, not proof.
-function inspect(repo: string, args: string[], input?: string, allowed = [0]): string {
+function inspect(repo: string, args: string[], input?: string, allowed = [0], keepSpaces = false): string {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (key.toUpperCase().startsWith('GIT_')) delete env[key];
@@ -38,7 +42,7 @@ function inspect(repo: string, args: string[], input?: string, allowed = [0]): s
   if (result.error || result.signal || result.stderr.trim() || result.status === null || !allowed.includes(result.status)) {
     throw new Error('Git inspection failed (or exceeded the 30s / 32 MiB per-command limit)');
   }
-  return result.stdout.trim();
+  return keepSpaces ? result.stdout.replace(/\r?\n$/, '') : result.stdout.trim();
 }
 
 function realDirectory(dir: string): boolean {
@@ -88,7 +92,7 @@ function unlinkedMetadata(dotGit: string): void {
 function inspectRepository(repo: string): string[] {
   const dotGit = path.join(repo, '.git');
   if (!realDirectory(repo) || !realDirectory(dotGit) || !realDirectory(path.join(dotGit, 'objects')) ||
-      !pathsReferToSameLocation(inspect(repo, ['rev-parse', '--show-toplevel']), repo)) {
+      !pathsReferToSameLocation(inspect(repo, ['rev-parse', '--show-toplevel'], undefined, [0], true), repo)) {
     throw new Error('source and workspace must be independent repository directories, not linked checkouts');
   }
   for (const entry of ['commondir', 'shallow', 'info/grafts', 'objects/info/alternates', 'objects/info/http-alternates']) {
@@ -162,7 +166,20 @@ export function assessHistory(source: string, workspace: string): HistoryAssessm
     const candidates = ids(inspect(workspace, ['rev-list', '--all', '--reflog']));
     inspect(workspace, ['rev-list', '--objects', '--quiet', '--all', '--reflog']);
     const missing = candidates.filter((commit) => !preserved.has(commit));
-    return missing.length === 0 ? { state: 'safe' } : { state: 'unsafe', unpreservedCount: missing.length, commits: missing.slice(0, 5) };
+    if (missing.length > 0) {
+      // Only the upstream of the source's current branch: fast-forwarding is what preserves those.
+      // for-each-ref, not `@{upstream}`, which older Git reports on stderr when there is none.
+      const upstreamRef = symbolic ? inspect(source, ['for-each-ref', '--format=%(upstream)', symbolic]) : '';
+      const upstream = upstreamRef ? inspect(source, ['rev-parse', '--verify', '--quiet', upstreamRef], undefined, [0, 1]) : '';
+      // And the source branch must be behind it, not diverged, for `merge --ff-only` to work.
+      const behind = OID.test(upstream) && inspect(source, ['rev-list', '--count', `${upstream}..HEAD`]) === '0';
+      const onUpstream = behind && new Set(walk(source, [upstream]));
+      return {
+        state: 'unsafe', unpreservedCount: missing.length, commits: missing.slice(0, 5),
+        ...(onUpstream && missing.every((commit) => onUpstream.has(commit)) ? { onSourceRemotes: true } : {}),
+      };
+    }
+    return assessSubmodules(source, workspace);
   } catch (error) {
     // Never include raw stderr, config, ref names or paths in this diagnostic.
     const reason = error instanceof Error && !('code' in error) ? error.message : 'repository files could not be inspected';
@@ -170,12 +187,88 @@ export function assessHistory(source: string, workspace: string): HistoryAssessm
   }
 }
 
+// Submodule commits come from and go back to the submodule's own remote, not the source, so a commit counts as
+// preserved when one of its remote-tracking branches has it, or the source's own copy of that submodule reaches it (a
+// pin on a tag or below a shallow tip). Covers repositories `git submodule deinit` left behind.
+function assessSubmodules(source: string, workspace: string): HistoryAssessment {
+  const modules = submoduleRepositories(workspace);
+  if (modules === undefined) {
+    throw new Error('submodule repositories could not be listed');
+  }
+  for (const module of modules) {
+    // A Git folder outside the workspace (`clone --separate-git-dir`) survives its deletion.
+    if (!isBelowPath(path.relative(canonicalPath(workspace), module.gitDir))) {
+      continue;
+    }
+    const label = module.path ?? path.relative(path.join(canonicalPath(workspace), '.git', 'modules'), module.gitDir).split(path.sep).join('/');
+    const candidates = ids(inspect(module.gitDir, [...gitDirOnly(module.gitDir), 'rev-list', '--reflog', '--all', '--not', '--remotes']));
+    const inSource = candidates.length === 0 ? new Set<string>() : sourceSubmoduleCommits(source, workspace, module);
+    const commits = candidates.filter((commit) => !inSource.has(commit));
+    if (commits.length > 0) {
+      return { state: 'unsafe', unpreservedCount: commits.length, commits: commits.slice(0, 5), submodule: label };
+    }
+  }
+  return { state: 'safe' };
+}
+
+// What the source's own copy of the same submodule reaches from its refs and HEAD, with every object present. Empty
+// when it has none, or when that copy is not an independent repository outside the workspace.
+function sourceSubmoduleCommits(source: string, workspace: string, module: SubmoduleRepository): Set<string> {
+  const workspaceRoot = canonicalPath(workspace);
+  const relative = path.relative(path.join(workspaceRoot, '.git'), module.gitDir);
+  const candidates = [
+    ...(relative.startsWith('modules') ? [path.join(source, '.git', relative)] : []),
+    // A checkout's .git may be a folder or a file naming one in the source's modules folder.
+    ...(module.path !== undefined && fs.existsSync(path.join(source, ...module.path.split('/'), '.git'))
+      ? [inspect(path.join(source, ...module.path.split('/')), ['rev-parse', '--absolute-git-dir'])]
+      : []),
+  ];
+  const sourceGitDir = canonicalPath(path.join(source, '.git'));
+  const gitDir = candidates.map((candidate) => canonicalPath(candidate)).find((candidate) => {
+    try {
+      const inWorkspace = path.relative(workspaceRoot, candidate);
+      return candidate !== sourceGitDir && !isBelowPath(inWorkspace) && realDirectory(candidate) && fs.existsSync(path.join(candidate, 'HEAD')) &&
+        !fs.existsSync(path.join(candidate, 'objects', 'info', 'alternates')) && !fs.existsSync(path.join(candidate, 'objects', 'info', 'http-alternates'));
+    } catch (_) {
+      return false;
+    }
+  });
+  if (gitDir === undefined) {
+    return new Set();
+  }
+  // The same limits as the top-level proof: no shared stores, grafts or linked metadata, and only durable refs.
+  if (['commondir', 'info/grafts', 'objects/info/alternates', 'objects/info/http-alternates'].some((entry) => entryPresent(path.join(gitDir, entry)))) {
+    return new Set();
+  }
+  unlinkedMetadata(gitDir);
+  const durable = [...gitDirOnly(gitDir), 'rev-list', 'HEAD', '--branches', '--tags'];
+  const reached = ids(inspect(gitDir, durable));
+  // Missing trees or blobs fail this, which throws and makes the assessment unknown.
+  inspect(gitDir, [...gitDirOnly(gitDir), 'rev-list', '--objects', '--quiet', 'HEAD', '--branches', '--tags']);
+  return new Set(reached);
+}
+
+function entryPresent(file: string): boolean {
+  try {
+    fs.lstatSync(file);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+function isBelowPath(relative: string): boolean {
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
 export function targetHistory(root: string, target: SyncTarget): HistoryAssessment | undefined {
   // An absent member or target clone has no history to delete, but it is not "safe" either.
   if (
     target.name === 'main' ||
     (target.project !== undefined && target.broken === 'missing (not cloned)') ||
-    (target.project === undefined && target.broken === TARGET_MISSING)
+    (target.project === undefined && target.broken === TARGET_MISSING) ||
+    target.broken === INCOMPLETE_ADD
   ) return undefined;
   if (target.broken) return { state: 'unknown', reason: 'workspace repository is missing or broken' };
   if (target.project !== undefined && sourceBrokenReason(root, target.project) !== undefined) {
@@ -187,6 +280,9 @@ export function targetHistory(root: string, target: SyncTarget): HistoryAssessme
 export function describeHistory(history: HistoryAssessment): string {
   if (history.state === 'safe') return 'preserved in source';
   if (history.state === 'unknown') return `unknown: ${history.reason}`;
+  if (history.submodule !== undefined) {
+    return `${history.unpreservedCount} commit(s) in submodule ${historyLabel(history.submodule)} on none of its remote-tracking branches`;
+  }
   return `${history.unpreservedCount} commit(s) not preserved in source`;
 }
 
@@ -206,6 +302,15 @@ function bashWord(value: string): string {
 export function historyAdvice(source: string, workspace: string, history: HistoryAssessment): string[] {
   const commit = history.commits?.[0];
   if (!commit) return ['Inspect/repair the repositories and rerun workler status; history preservation is unknown.'];
+  if (history.submodule !== undefined) {
+    return ['Push those commits from the submodule to its remote (or keep them on a branch there), then rerun workler status.'];
+  }
+  if (history.onSourceRemotes) {
+    return [
+      "These commits are on the upstream of the source's current branch, which that branch is behind.",
+      `Fast-forward the source, for example: git -C ${bashWord(source)} merge --ff-only @{upstream}, or workler sync while main is clean.`,
+    ];
+  }
   if (source.length + workspace.length > 4000) return ['Import the listed commits into durable source branches (see workler remove documentation), then rerun status.'];
   return [
     `Example: preserve ${commit} in an unused source branch (choose another branch name if needed). Bash / Git Bash:`,

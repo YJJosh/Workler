@@ -601,7 +601,9 @@ test('status reports an unreadable index as unknown and exits non-zero', (t) => 
 test('branch-sync reports all work then exits non-zero when a mirrored ref cannot be represented', (t) => {
   const root = makeProject(t);
   const workspace = api.createWorkspace(root, { name: 'legacy' });
-  git(workspace.path, 'config', 'workler.name', 'legacy name with spaces');
+  const renamed = path.join(path.dirname(workspace.path), 'legacy name with spaces');
+  fs.renameSync(workspace.path, renamed);
+  git(renamed, 'config', 'workler.name', 'legacy name with spaces');
 
   const result = runCli(root, 'branch-sync');
   assert.strictEqual(result.status, 1);
@@ -640,4 +642,36 @@ test('git clone failures use the API SETUP_FAILED contract and leave no lock', (
     (error) => error.code === 'SETUP_FAILED' && /clone failed/.test(error.message),
   );
   assert.strictEqual(fs.existsSync(api.projectLockPath(root)), false);
+});
+
+test('rule paths with Windows aliases of .git, streams or drive-relative parts are rejected', (t) => {
+  const root = makeProject(t);
+  api.createWorkspace(root, { name: 'aliases' });
+  for (const rule of ['copy .git./config\n', 'copy ".git /config"\n', 'copy GIT~1/config\n', 'copy C:outside.txt\n',
+    'copy notes.txt:stream\n', 'copy .workspaces./x\n', 'setup --if-missing "vendor " echo hi\n']) {
+    fs.writeFileSync(path.join(root, '.workler'), rule);
+    const result = runCli(root, 'apply', 'aliases', '--force');
+    assert.strictEqual(result.status, 1, rule);
+    assert.match(result.stderr, /workler: \.workler:1:/, rule);
+  }
+});
+
+test('a setup guard behind a linked folder skips while present, is refused while missing, and is never recorded', { skip: process.platform === 'win32' }, (t) => {
+  const outside = makeTempDir(t);
+  fs.writeFileSync(path.join(outside, 'stamp'), 'x\n');
+  const root = makeProject(t, { workler: `setup --if-missing ext/stamp ${NODE} -e "require('fs').writeFileSync('ran','')"\n` });
+  fs.symlinkSync(outside, path.join(root, 'ext'));
+  git(root, 'add', 'ext');
+  git(root, 'commit', '-qm', 'link ext');
+
+  const present = runCli(root, 'add', 'present');
+  assert.strictEqual(present.status, 0, present.stderr);
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'present', 'ran')));
+  assert.throws(() => git(path.join(root, '.workspaces', 'present'), 'config', '--get-all', 'workler.setupOutput'));
+
+  fs.rmSync(path.join(outside, 'stamp'));
+  const missing = runCli(root, 'add', 'missing');
+  assert.strictEqual(missing.status, 1);
+  assert.match(missing.stderr, /ext\/stamp is missing behind the link .*ext, so the command would write through it outside the workspace/);
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'missing', 'ran')));
 });

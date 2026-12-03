@@ -1,15 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIG_FILE, MAIN_WORKSPACE_NAME, WORKSPACES_DIR_NAMES } from '../constants';
+import { CONFIG_FILE, MAIN_WORKSPACE_NAME, PACKAGE_NAME, TARGET_WORKSPACE_SECTION, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
 import { canonicalPath, pathsReferToSameLocation, removeTree } from '../fs-utils';
-import { managedWorkspacePaths, pathBelow } from '../config';
-import { describeLocalData, displayPath, gitWorkTreeLocalData, LOCAL_DATA_SHOWN, type LocalDataEntry } from '../git';
+import { managedWorkspacePaths, pathBelow, readRules } from '../config';
+import { describeLocalData, displayPath, LOCAL_DATA_SHOWN, removableLocalData, type LocalDataEntry } from '../git';
 import { ancestorReason, foreignMemberReason, groupWorkspaceExtras, inspectMember, memberPath, sourceBrokenReason, workspaceProjects } from '../groups';
 import { assessHistory, describeHistory, historyAdvice, historyLabel } from '../history';
 import { withProjectLocks } from '../lock';
 import { recordedOutputs } from '../setup';
-import { forgetTargetWorkspace, listWorkspaces, namesRecordedPath, targetWorkspaces, validateWorkspaceName } from '../workspaces';
+import { didYouMean, forgetTargetWorkspace, insideWorkspaceHint, listWorkspaces, namesRecordedPath, sameWorkspaceName, targetWorkspaces, validateWorkspaceName } from '../workspaces';
 import { lockRootsOf, requireProject } from './project';
 
 export interface RemoveWorkspaceOptions {
@@ -62,29 +62,47 @@ export function removeWorkspace(
   const info = requireProject(rootInput);
 
   return withProjectLocks(lockRootsOf(info), `remove ${name}`, () => {
-    const recorded = targetWorkspaces(info.root).find((candidate) => candidate.name === name && candidate.state !== 'elsewhere');
+    // Exact names first, across records and clones alike: Linux file systems can hold both Unicode forms of one name
+    // as two folders, and another form is only a fallback when nothing has the exact name.
+    const records = targetWorkspaces(info.root).filter((candidate) => candidate.state !== 'elsewhere');
+    const listed = listWorkspaces(info.root);
+    const anyExact = records.some((candidate) => candidate.name === name) || listed.some((candidate) => candidate.name === name);
+    const matches = (candidate: { name: string }) => (anyExact ? candidate.name === name : sameWorkspaceName(candidate.name, name));
+    const recorded = records.find(matches);
     const atTarget = (found: string) => options.target === undefined || namesRecordedPath(options.target, canonicalPath(found));
-    const named = listWorkspaces(info.root).filter((candidate) => candidate.name === name);
+    const named = listed.filter(matches);
     const workspace = named.find((candidate) => atTarget(candidate.path)) ?? (options.target === undefined ? named[0] : undefined);
     const recordAsked = recorded !== undefined && recorded.state !== 'clone' && (options.target === undefined ? workspace === undefined : atTarget(recorded.path));
     if (recorded !== undefined && recordAsked) {
       if (recorded.state === 'missing') {
-        forgetTargetWorkspace(info.root, name);
+        forgetTargetWorkspace(info.root, recorded.name);
         return { name, path: recorded.path, missing: true };
       }
       // Never deleted, even with --force: the recorded path holds something Workler did not make.
       throw new WorklerError(
         'NOT_A_WORKSPACE',
         `not the clone Workler made for ${name}: ${recorded.path}\n` +
-          'it was replaced, or another repository is there; move or delete that folder yourself, then run remove again',
+          'it was replaced, or another repository is there; move or delete that folder yourself, then run remove again ' +
+          `(or, if that path should never have been recorded, drop the record: git config --remove-section ${TARGET_WORKSPACE_SECTION}.${recorded.name})`,
         { name, path: recorded.path },
+      );
+    }
+    // By the names readdir returns: on macOS and Windows `Feat` would open the workspace `feat`.
+    const folder = options.target === undefined && named.length === 0
+      ? WORKSPACES_DIR_NAMES.map((dir) => path.join(info.root, dir)).filter((dir) => listsEntry(dir, name)).map((dir) => path.join(dir, name)).find(isDirectory)
+      : undefined;
+    if (workspace === undefined && folder !== undefined) {
+      throw new WorklerError(
+        'WORKSPACE_NOT_FOUND',
+        `${folder} is not a Workler clone (a plain folder, or a linked git worktree: \`git worktree remove\` that one), so remove never deletes it; delete it yourself`,
+        { name, path: folder },
       );
     }
     if (workspace === undefined) {
       throw new WorklerError(
         'WORKSPACE_NOT_FOUND',
         options.target === undefined || named.length === 0
-          ? `workspace not found: ${name}`
+          ? `workspace not found: ${name}${didYouMean(listed, name)}${insideWorkspaceHint(info.root)}`
           : `workspace ${name} is at ${named[0].path}, not ${options.target}`,
         { name, ...(options.target === undefined ? {} : { target: options.target }) },
       );
@@ -108,16 +126,31 @@ export function removeWorkspace(
         }
       } else {
         const managed = managedWorkspacePaths(info.root, workspace.path, recordedOutputs(workspace.path, 'clone'));
-        const entries = gitWorkTreeLocalData(workspace.path, managed, LOCAL_DATA_SHOWN + 1);
+        const entries = removableLocalData(workspace.path, managed, LOCAL_DATA_SHOWN + 1);
         if (entries === undefined || entries.length > 0) {
           throw new WorklerError(
             'WORKSPACE_DIRTY',
             `workspace has local changes: ${workspace.path}\n` +
               describeLocalData(entries).map((line) => `  ${line}`).join('\n') +
+              staleCopyHint(info.root, name, entries) +
               '\nUse --force to remove anyway.',
             { name, path: workspace.path, ...(entries === undefined ? {} : { entries }) },
           );
         }
+      }
+      // A clone made with --target from inside this workspace lives outside it and would lose its source.
+      const clones = info.isGroup
+        ? projects.filter((project) => inspectMember(workspace.path, project).state === 'clone').map((project) => memberPath(workspace.path, project))
+        : [workspace.path];
+      const nested = clones.flatMap((clone) => targetWorkspaces(clone).filter((target) => target.state === 'clone'));
+      if (nested.length > 0) {
+        throw new WorklerError(
+          'WORKSPACE_DIRTY',
+          `workspace has nested workspaces made with --target: ${workspace.path}\n` +
+            nested.map((target) => `  ${displayPath(target.name)}: ${displayPath(target.path)}`).join('\n') +
+            '\nRemove them first (workler remove <name> from inside this workspace), or use --force to remove anyway.',
+          { name, path: workspace.path, nested: nested.map((target) => target.path) },
+        );
       }
       // Preflight ALL group members before deleting anything. Never count a
       // mirror in the source (branch-sync prunes those after removal).
@@ -153,10 +186,43 @@ export function removeWorkspace(
     removeTree(workspace.path);
     // Only the record of the path just removed; one for another path keeps protecting it.
     if (targeted) {
-      forgetTargetWorkspace(info.root, name);
+      forgetTargetWorkspace(info.root, recorded.name);
     }
     return { name, path: workspace.path };
   });
+}
+
+// A copy-rule output that stopped matching its source counts as local data: edited here, or the source changed.
+function staleCopyHint(root: string, name: string, entries: readonly LocalDataEntry[] | undefined): string {
+  let copies: string[];
+  try {
+    copies = readRules(root).filter((rule) => rule.action === 'copy').map((rule) => rule.targetPath);
+  } catch (_) {
+    return '';
+  }
+  const stale = (entries ?? []).some((entry) => {
+    const entryPath = entry.path.replace(/\/$/, '');
+    return copies.some((copy) => entryPath === copy || entryPath.startsWith(`${copy}/`) || copy.startsWith(`${entryPath}/`));
+  });
+  return stale
+    ? `\n  (copy rule outputs that differ from their source: edited here, or changed in main since; if you have no edits to keep, \`${PACKAGE_NAME} apply ${name} --force\` refreshes them)`
+    : '';
+}
+
+function listsEntry(dir: string, name: string): boolean {
+  try {
+    return fs.readdirSync(dir).includes(name);
+  } catch (_) {
+    return false;
+  }
+}
+
+function isDirectory(dir: string): boolean {
+  try {
+    return fs.lstatSync(dir).isDirectory();
+  } catch (_) {
+    return false;
+  }
 }
 
 function isInside(root: string, child: string): boolean {
@@ -197,7 +263,7 @@ function groupLocalData(workspacePath: string, groupRoot: string, projects: stri
       reasons.push({ reason: `${project}: ${ancestorReason(check) ?? 'not a Git clone (unknown contents)'}` });
       continue;
     }
-    const entries = gitWorkTreeLocalData(member, memberManagedPaths(groupRoot, project, member, groupManaged), LOCAL_DATA_SHOWN + 1);
+    const entries = removableLocalData(member, memberManagedPaths(groupRoot, project, member, groupManaged), LOCAL_DATA_SHOWN + 1);
     if (entries === undefined || entries.length > 0) {
       reasons.push({ reason: `${project}: uncommitted changes or untracked files`, entries });
     }
@@ -240,5 +306,5 @@ function configCopyReason(workspacePath: string): string {
   } catch (_) {
     // Unreadable: the generic wording below still holds.
   }
-  return `${CONFIG_FILE}: differs from the group's ${CONFIG_FILE} (edited here, or the group's file changed after this workspace was created)`;
+  return `${CONFIG_FILE}: differs from the group's ${CONFIG_FILE} and from the copy add made (edited here)`;
 }

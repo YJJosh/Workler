@@ -66,6 +66,42 @@ function isStale(lockPath: string, holder: LockHolder | undefined): boolean {
   }
 }
 
+// Two processes can both judge one dead lock stale; deleting by path after that would let the slower one delete the
+// lock the faster one just took. A second `wx` file serializes reclaiming, and the holder is re-read inside it. The
+// guard names its holder like the lock does, so only a dead holder's guard is cleared.
+function removeIfStillStale(lockPath: string, seen: LockHolder | undefined): boolean {
+  const guard = `${lockPath}.reclaim`;
+  const token = randomUUID();
+  const mine = JSON.stringify({ pid: process.pid, hostname: os.hostname(), operation: 'reclaim', createdAt: new Date().toISOString(), token });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.writeFileSync(guard, mine, { flag: 'wx' });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || attempt > 0) {
+        return false;
+      }
+      const holder = readLockHolder(guard);
+      if (!isStale(guard, holder) || readLockHolder(guard)?.token !== holder?.token) {
+        return false;
+      }
+      fs.rmSync(guard, { force: true });
+    }
+  }
+  try {
+    const current = readLockHolder(lockPath);
+    if (current?.token !== seen?.token || !isStale(lockPath, current)) {
+      return !fs.existsSync(lockPath);
+    }
+    fs.rmSync(lockPath, { force: true });
+    return true;
+  } finally {
+    if (readLockHolder(guard)?.token === token) {
+      fs.rmSync(guard, { force: true });
+    }
+  }
+}
+
 export function acquireProjectLock(root: string, operation: string): ProjectLock {
   let lock: ProjectLock | undefined = acquireLockFile(root, operation);
   try {
@@ -83,10 +119,9 @@ export function acquireProjectLock(root: string, operation: string): ProjectLock
         continue;
       }
       const holder = readLockHolder(other);
-      if (!isStale(other, holder)) {
-        throw new LockError(other, holder);
+      if (!isStale(other, holder) || !removeIfStillStale(other, holder)) {
+        throw new LockError(other, readLockHolder(other) ?? holder);
       }
-      fs.rmSync(other, { force: true });
     }
     return lock;
   } catch (error) {
@@ -136,11 +171,10 @@ function acquireLockFile(root: string, operation: string): ProjectLock {
         throw error;
       }
       const existing = readLockHolder(lockPath);
-      if (attempt === 0 && isStale(lockPath, existing)) {
-        fs.rmSync(lockPath, { force: true });
+      if (attempt === 0 && isStale(lockPath, existing) && removeIfStillStale(lockPath, existing)) {
         continue;
       }
-      throw new LockError(lockPath, existing);
+      throw new LockError(lockPath, readLockHolder(lockPath) ?? existing);
     }
   }
   // Unreachable: the loop either returns or throws.

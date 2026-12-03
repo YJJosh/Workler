@@ -535,7 +535,7 @@ export function relativeToCwd(filePath: string): string {
   if (!relative) {
     return '.';
   }
-  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+  if (!isBelow(relative)) {
     return canonicalFile;
   }
   return relative;

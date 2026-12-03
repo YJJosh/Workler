@@ -19,7 +19,7 @@ workler add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path
 | Command | Result |
 | --- | --- |
 | `workler add feat` | Creates a **new** branch `feat` from the main project's current `HEAD` and checks it out. |
-| `workler add feat main` | Creates a **new** branch `feat` starting at `main`. The base may be a local branch, a remote branch (e.g. `origin/main`), a tag, or a commit. A remote-branch base also sets upstream tracking. |
+| `workler add feat main` | Creates a **new** branch `feat` starting at `main`. The base may be a local branch, a remote branch (e.g. `origin/main`), a tag, or a commit. An `origin/*` base also sets upstream tracking (other remotes are not carried into the clone). |
 | `workler add exp --branch feat/x` | Workspace named `exp`, branch named `feat/x`. Creates `feat/x` from `HEAD` if it does not exist, otherwise checks it out. |
 | `workler add exp main --branch feat/x` | Creates branch `feat/x` from `main`, while the workspace remains named `exp`. |
 | `workler add hotfix --checkout main` | No new branch: checks out `main` at the root's resolved tip. Tags, commits, `HEAD`, and `@` are checked out on a detached `HEAD`. |

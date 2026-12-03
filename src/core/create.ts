@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig, readRules, readSetupCommands } from '../config';
-import { CONFIG_FILE, PACKAGE_NAME, ROOT_REMOTE, WORKSPACES_DIR_NAMES } from '../constants';
+import { CONFIG_FILE, INCOMPLETE_ADD_KEY, PACKAGE_NAME, ROOT_REMOTE, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
 import { addLineIfMissing, assertInside, canonicalPath } from '../fs-utils';
-import { findGitTopLevel, git, isGitTopLevel, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, localBranchExists } from '../git';
-import { forProject, memberPath, sourceBrokenReason } from '../groups';
+import { findGitTopLevel, git, gitConfigUnset, isGitTopLevel, isIncompleteAdd, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, localBranchExists } from '../git';
+import { CONFIG_COPY_HASH_KEY, configCopyHash, forProject, memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
 import { validateBranchName, validateNewWorkspaceName, validateStartRef, validateWorkspaceRefName } from '../names';
 import { markClonePacks } from '../packs';
@@ -181,6 +181,8 @@ function validateOptions(options: CreateWorkspaceOptions): void {
   // Names and refs are validated before the clone exists, so a name git
   // rejects never leaves a clone on disk.
   validateNewWorkspaceName(options.name);
+  // Before the branch check, whose message would suggest --branch for a name that cannot work either way.
+  validateWorkspaceRefName(options.name);
   if (options.branch !== undefined) {
     validateBranchName(options.branch, '--branch');
   }
@@ -193,7 +195,6 @@ function validateOptions(options: CreateWorkspaceOptions): void {
   if (!options.branch && !options.checkout) {
     validateBranchName(options.name, 'workspace name (used as the branch name)');
   }
-  validateWorkspaceRefName(options.name);
 }
 
 // Checked for group members too, so a group never accepts a repository that
@@ -251,13 +252,13 @@ function assertTargetAllowed(info: ProjectInfo, options: CreateWorkspaceOptions)
 }
 
 function workspaceTarget(root: string, name: string): string {
+  assertNameFree(root, name);
   for (const dir of WORKSPACES_DIR_NAMES) {
     const existing = path.join(root, dir, name);
     if (entryExists(existing)) {
       throw new WorklerError('WORKSPACE_EXISTS', `workspace already exists: ${existing}`, { name, path: existing });
     }
   }
-  assertNameFree(root, name);
   const workspacesDir = path.join(root, workspacesDirName(root));
   const target = path.join(workspacesDir, name);
   assertInside(workspacesDir, target, `workspace path escaped ${path.basename(workspacesDir)}`);
@@ -265,13 +266,19 @@ function workspaceTarget(root: string, name: string): string {
 }
 
 // One name per source: branch-sync mirrors a workspace under refs/workler/<name>/. A recorded
-// target whose folder is gone frees its name; `add` drops that record.
+// target whose folder is gone frees its name; `add` drops that record. Compared ignoring case and Unicode
+// form, since macOS and Windows file systems (folders and loose refs alike) treat such names as one.
 function assertNameFree(root: string, name: string): void {
+  const fold = (value: string) => value.normalize('NFC').toLowerCase();
   const taken =
-    listWorkspaces(root).find((workspace) => workspace.name === name) ??
-    targetWorkspaces(root).find((workspace) => workspace.name === name && workspace.state !== 'missing');
+    listWorkspaces(root).find((workspace) => fold(workspace.name) === fold(name)) ??
+    targetWorkspaces(root).find((workspace) => fold(workspace.name) === fold(name) && workspace.state !== 'missing');
   if (taken !== undefined) {
-    throw new WorklerError('WORKSPACE_EXISTS', `workspace already exists: ${name} (${taken.path})`, { name, path: taken.path });
+    const differs = taken.name === name ? '' : `; ${taken.name} differs only in case or Unicode form, which macOS and Windows treat as the same name`;
+    const interrupted = entryExists(path.join(taken.path, '.git')) && isIncompleteAdd(taken.path)
+      ? `\nan earlier add of ${taken.name} was interrupted; \`${PACKAGE_NAME} remove ${taken.name}\` deletes it`
+      : '';
+    throw new WorklerError('WORKSPACE_EXISTS', `workspace already exists: ${taken.name} (${taken.path})${differs}${interrupted}`, { name, path: taken.path });
   }
 }
 
@@ -496,7 +503,7 @@ function createSingleLocked(
       forgetTargetWorkspace(root, options.name);
     }
     const partial = left
-      ? '\nthe partial clone was left in place so you can inspect or remove it manually'
+      ? `\nthe partial clone was left in place; \`${PACKAGE_NAME} remove ${options.name}\` deletes it`
       : '';
     throw new WorklerError(
       'SETUP_FAILED',
@@ -509,6 +516,7 @@ function createSingleLocked(
   try {
     executeCheckout(plan.target, plan.checkout as CheckoutPlan, progress);
     configureWorkspace(root, plan.target, options.name);
+    gitConfigUnset(plan.target, INCOMPLETE_ADD_KEY);
     if (options.copyLinks === true) {
       setWorkspaceCopiesLinks(plan.target, true);
     }
@@ -521,9 +529,8 @@ function createSingleLocked(
   } catch (error) {
     throw new WorklerError(
       'SETUP_FAILED',
-      `setup failed for ${plan.target}: ${(error as Error).message}\n` +
-        'the clone was left in place so you can inspect or remove it manually',
-      { name: options.name, path: plan.target, cause: (error as Error).message },
+      unfinishedMessage(error, plan.target, options.name),
+      { name: options.name, path: plan.target, cause: (error as Error).message, ...conflictDetails(error) },
     );
   }
 
@@ -540,8 +547,28 @@ function createSingleLocked(
 
 // No --local: with it Git fails when hardlinks are impossible (another volume, "Invalid cross-device
 // link"); a plain path still hardlinks objects where it can and copies them otherwise.
+// The RULE_CONFLICT details, kept for API callers when the error is wrapped.
+function conflictDetails(error: unknown): { conflicts?: unknown[] } {
+  if (!(error instanceof WorklerError) || error.code !== 'RULE_CONFLICT' || error.details === undefined) {
+    return {};
+  }
+  const conflicts = error.details.conflicts;
+  return { conflicts: Array.isArray(conflicts) ? conflicts : [error.details] };
+}
+
+// A rule conflict leaves a finished clone the user can repair; anything earlier leaves one marked incomplete.
+function unfinishedMessage(error: unknown, target: string, name: string): string {
+  const message = (error as Error).message;
+  if (error instanceof WorklerError && error.code === 'RULE_CONFLICT') {
+    return `could not apply the rules in ${target}: ${message}\n` +
+      `the workspace was kept; resolve the conflict and run \`${PACKAGE_NAME} apply ${name}\`, or \`${PACKAGE_NAME} remove ${name} --force\``;
+  }
+  return `could not finish ${target}: ${message}\nthe partial clone was left in place; \`${PACKAGE_NAME} remove ${name}\` deletes it`;
+}
+
 function cloneFromPath(source: string, target: string, options: string[] = []): void {
-  git(null, ['clone', ...options, source, target]);
+  // --origin: a global clone.defaultRemoteName would otherwise name the source remote something else.
+  git(null, ['clone', '--origin', 'origin', '-c', `${INCOMPLETE_ADD_KEY}=true`, ...options, source, target]);
   markClonePacks(source, target);
 }
 
@@ -583,9 +610,10 @@ function createGroupLocked(
   fs.mkdirSync(plan.target, { recursive: true });
   fs.copyFileSync(path.join(root, CONFIG_FILE), path.join(plan.target, CONFIG_FILE));
 
+  const configHash = configCopyHash(fs.readFileSync(path.join(plan.target, CONFIG_FILE)));
   const results: MemberCreateResult[] = [];
   for (const member of plan.projects ?? []) {
-    results.push(createMember(root, member, options, progress));
+    results.push(createMember(root, member, options, progress, configHash));
   }
 
   let rules: ApplyRulesOutcome;
@@ -602,9 +630,8 @@ function createGroupLocked(
   } catch (error) {
     throw new WorklerError(
       'SETUP_FAILED',
-      `setup failed for ${plan.target}: ${(error as Error).message}\n` +
-        `the workspace was left in place so you can inspect it, or run \`${PACKAGE_NAME} remove ${options.name} --force\``,
-      { name: options.name, path: plan.target, cause: (error as Error).message },
+      unfinishedMessage(error, plan.target, options.name),
+      { name: options.name, path: plan.target, cause: (error as Error).message, ...conflictDetails(error) },
     );
   }
 
@@ -627,8 +654,9 @@ function createMember(
   member: MemberPlan,
   options: CreateWorkspaceOptions,
   progress: (message: string) => void,
+  configHash: string,
 ): MemberCreateResult {
-  const leftInPlace = `the partial workspace was left in place so you can inspect it, or run \`${PACKAGE_NAME} remove ${options.name} --force\``;
+  const leftInPlace = `the partial workspace was left in place; \`${PACKAGE_NAME} remove ${options.name}\` deletes it`;
   fs.mkdirSync(path.dirname(member.target), { recursive: true });
 
   progress(`project ${member.project}`);
@@ -650,6 +678,8 @@ function createMember(
     configureWorkspace(member.root, member.target, options.name);
     git(member.target, ['config', '--local', 'workler.group', canonicalPath(group)]);
     git(member.target, ['config', '--local', 'workler.groupProject', member.project]);
+    git(member.target, ['config', '--local', CONFIG_COPY_HASH_KEY, configHash]);
+    gitConfigUnset(member.target, INCOMPLETE_ADD_KEY);
     if (options.copyLinks === true) {
       setWorkspaceCopiesLinks(member.target, true);
       // The group folder has no git config, so each member remembers its mode.
@@ -664,8 +694,8 @@ function createMember(
   } catch (error) {
     throw new WorklerError(
       'SETUP_FAILED',
-      `${member.project}: setup failed for ${member.target}: ${(error as Error).message}\n${leftInPlace}`,
-      { name: options.name, path: member.target, project: member.project, cause: (error as Error).message },
+      `${member.project}: ${unfinishedMessage(error, member.target, options.name)}`,
+      { name: options.name, path: member.target, project: member.project, cause: (error as Error).message, ...conflictDetails(error) },
     );
   }
 
@@ -673,6 +703,33 @@ function createMember(
 }
 
 function planCheckout(root: string, options: CreateWorkspaceOptions): CheckoutPlan {
+  const plan = planCheckoutKind(root, options);
+  if (plan.kind === 'create-branch') {
+    assertNoBranchPathClash(root, plan.branch);
+  }
+  return plan;
+}
+
+// The clone keeps the source's current branch; Git stores branches as files and folders, so `main/topic` cannot
+// sit next to `main`, and checkout would fail only after the clone exists.
+function assertNoBranchPathClash(root: string, branch: string): void {
+  // Full name: --short answers `heads/main` when a tag is also named main.
+  const current = gitMaybe(root, ['symbolic-ref', '--quiet', 'HEAD'])?.replace(/^refs\/heads\//, '');
+  if (current !== undefined && current !== branch && (branch.startsWith(`${current}/`) || current.startsWith(`${branch}/`))) {
+    throw new WorklerError(
+      'BRANCH_EXISTS',
+      `branch "${branch}" cannot be created next to the branch "${current}" the clone starts on; Git cannot have both a branch and a folder of branches with one name`,
+      { branch },
+    );
+  }
+}
+
+// `main~1` or `main^0` resolve under refs/heads/ too, but name a commit, not a branch.
+function isBranchRef(ref: string): boolean {
+  return gitMaybe(null, ['check-ref-format', ref]) !== undefined;
+}
+
+function planCheckoutKind(root: string, options: CreateWorkspaceOptions): CheckoutPlan {
   // --checkout never creates a branch.
   if (options.checkout) {
     const existing = planExistingBranch(root, options.checkout);
@@ -726,7 +783,7 @@ function branchExistsError(branch: string): WorklerError {
 
 function planNewBranchFromBase(root: string, branch: string, base: string): CheckoutPlan {
   // Only origin/* bases track: other remotes are not carried into the clone.
-  const remoteSha = revParseCommit(root, `refs/remotes/${base}`);
+  const remoteSha = isBranchRef(`refs/remotes/${base}`) ? revParseCommit(root, `refs/remotes/${base}`) : undefined;
   if (remoteSha !== undefined) {
     const upstream = base.startsWith('origin/') ? base : undefined;
     return { kind: 'create-branch', branch, startPoint: remoteSha, startPointLabel: base, upstream };
@@ -745,7 +802,7 @@ function planNewBranchFromBase(root: string, branch: string, base: string): Chec
 // Local in the main project, or on its origin (then a tracking branch is created).
 function planExistingBranch(root: string, branch: string): CheckoutPlan | undefined {
   // origin/HEAD usually exists, but --checkout HEAD or @ must detach.
-  if (branch === 'HEAD' || branch === '@') {
+  if (branch === 'HEAD' || branch === '@' || !isBranchRef(`refs/heads/${branch}`)) {
     return undefined;
   }
   const localSha = revParseCommit(root, `refs/heads/${branch}`);

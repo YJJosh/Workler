@@ -92,3 +92,20 @@ test('the lock is released after successful and failed operations', (t) => {
   assert.throws(() => api.createWorkspace(root, { name: 'feat' }), (e) => e.code === 'WORKSPACE_EXISTS');
   assert.ok(!fs.existsSync(api.projectLockPath(root)));
 });
+
+test('a dead lock is not reclaimed while another process is reclaiming it, and an abandoned reclaim is cleared', (t) => {
+  const root = makeProject(t);
+  const lockPath = api.projectLockPath(root);
+  writeLock(root, { ...LIVE_HOLDER(), pid: deadPid(), token: 'dead' });
+  const guard = `${lockPath}.reclaim`;
+  fs.writeFileSync(guard, JSON.stringify(LIVE_HOLDER()));
+
+  assert.throws(() => api.createWorkspace(root, { name: 'racing' }), (e) => e instanceof api.LockError);
+  assert.ok(fs.existsSync(lockPath), 'the reclaiming process decides, not this one');
+
+  fs.writeFileSync(guard, JSON.stringify({ ...LIVE_HOLDER(), pid: deadPid() }));
+  const ws = api.createWorkspace(root, { name: 'after' });
+  assert.ok(fs.existsSync(ws.path));
+  assert.ok(!fs.existsSync(guard));
+  assert.ok(!fs.existsSync(lockPath));
+});

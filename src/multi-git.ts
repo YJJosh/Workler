@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { MAIN_WORKSPACE_NAME } from './constants';
 import { canonicalPath } from './fs-utils';
-import { git, gitMaybe } from './git';
+import { git, gitMaybe, isIncompleteAdd, NO_FSMONITOR } from './git';
 import { groupProjects, isGroupWorkspaceDirectory, memberBrokenReason, memberPath, sourceBrokenReason, workspaceProjects } from './groups';
 import { fetchWithSharedPacks } from './packs';
 import { existingWorkspacesDirs, isAtOrBelow, listWorkspaces, targetWorkspaces } from './workspaces';
@@ -17,6 +17,8 @@ export interface SyncTarget extends Workspace {
   folder?: string;
 }
 
+/** `broken` of a clone whose `add` was interrupted: plain `remove` deletes it. */
+export const INCOMPLETE_ADD = 'incomplete: its add was interrupted; remove it and add it again';
 /** `broken` of a workspace made at a `target` whose folder is gone: `remove` only forgets it. */
 export const TARGET_MISSING = 'missing (moved or deleted)';
 /** `broken` of a workspace made at a `target` where something else now sits: never deleted. */
@@ -36,6 +38,8 @@ export function listSyncTargets(root: string): SyncTarget[] {
   for (const target of targets) {
     if (!target.broken && gitMaybe(target.path, ['rev-parse', '--git-dir']) === undefined) {
       target.broken = 'git cannot read this repository';
+    } else if (!target.broken && target.name !== MAIN_WORKSPACE_NAME && isIncompleteAdd(target.path)) {
+      target.broken = INCOMPLETE_ADD;
     }
   }
   return targets;
@@ -149,14 +153,23 @@ export interface BranchInfo {
   detached: boolean;
   /** Branch name, or the short commit SHA when detached. */
   branch: string;
+  /** A branch with no commits yet. */
+  unborn?: boolean;
 }
 
+// symbolic-ref, not `rev-parse --abbrev-ref`, which answers `heads/main` when a tag is also named `main`.
 export function branchInfo(repo: string): BranchInfo {
-  const ref = gitMaybe(repo, ['rev-parse', '--abbrev-ref', 'HEAD']);
-  if (ref && ref !== 'HEAD') {
-    return { detached: false, branch: ref };
+  const ref = gitMaybe(repo, ['symbolic-ref', '--quiet', 'HEAD']);
+  if (ref?.startsWith('refs/heads/')) {
+    const unborn = gitMaybe(repo, ['rev-parse', '--verify', '--quiet', 'HEAD']) === undefined;
+    return { detached: false, branch: ref.slice('refs/heads/'.length), ...(unborn ? { unborn } : {}) };
   }
   return { detached: true, branch: gitMaybe(repo, ['rev-parse', '--short', 'HEAD']) || '?' };
+}
+
+/** The remote `branch` tracks (`.` for a local branch), or undefined when it tracks nothing. */
+export function upstreamRemote(repo: string, branch: string): string | undefined {
+  return gitMaybe(repo, ['config', '--get', `branch.${branch}.remote`]) || undefined;
 }
 
 export interface AheadBehind {
@@ -190,7 +203,7 @@ export function describeAheadBehind(counts: AheadBehind): string {
 
 /** Tracked files only: copy rules create untracked files and a fast-forward never overwrites those. Undefined when Git fails. */
 export function trackedChanges(repo: string): boolean | undefined {
-  const status = gitMaybe(repo, ['status', '--porcelain', '--untracked-files=no']);
+  const status = gitMaybe(repo, [...NO_FSMONITOR, 'status', '--porcelain', '--untracked-files=no']);
   return status === undefined ? undefined : status !== '';
 }
 

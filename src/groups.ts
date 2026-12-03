@@ -247,6 +247,8 @@ export function groupWorkspaceExtras(dir: string, groupRoot: string, projects: s
     try {
       entries = fs.readdirSync(current, { withFileTypes: true });
     } catch (_) {
+      // What cannot be listed cannot be shown to hold nothing.
+      extras.push(relative === '' ? '.' : relative);
       return;
     }
     entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
@@ -254,7 +256,7 @@ export function groupWorkspaceExtras(dir: string, groupRoot: string, projects: s
       const entryPath = relative ? `${relative}/${entry.name}` : entry.name;
       if (!relative && entry.name === CONFIG_FILE) {
         // Once the copy differs from the group's file it is local data.
-        if (configCopyMatches(dir, groupRoot)) {
+        if (configCopyMatches(dir, groupRoot, projects)) {
           continue;
         }
         extras.push(entryPath);
@@ -291,18 +293,39 @@ export function groupWorkspaceExtras(dir: string, groupRoot: string, projects: s
   return extras;
 }
 
-// A symlink in its place is the user's, even when it points at the group's file. Project lines
-// may differ: a workspace keeps the members it was created with while the group's list changes.
-function configCopyMatches(dir: string, groupRoot: string): boolean {
+/** Git config key in each member clone: a hash of the group's .workler as `add` copied it into the workspace folder. */
+export const CONFIG_COPY_HASH_KEY = 'workler.groupConfigHash';
+
+export function configCopyHash(content: Buffer): string {
+  return crypto.createHash('sha256').update(content).digest('hex');
+}
+
+// A symlink in its place is the user's, even when it points at the group's file. The copy is unchanged while it
+// matches the group's file or the hash its members recorded at `add`, so editing the group's file later does not turn
+// older copies into local data, and editing a copy does.
+function configCopyMatches(dir: string, groupRoot: string, projects: string[]): boolean {
   try {
     const copy = path.join(dir, CONFIG_FILE);
     if (!fs.lstatSync(copy).isFile()) {
       return false;
     }
+    const content = fs.readFileSync(copy);
     const group = path.join(groupRoot, CONFIG_FILE);
-    if (fs.readFileSync(copy).equals(fs.readFileSync(group))) {
+    if (content.equals(fs.readFileSync(group))) {
       return true;
     }
+    // The copy's own members and the group's: an edit to the copy's project lines must not hide the clone holding the hash.
+    const recorded = new Set(
+      [...new Set([...workspaceProjects(dir, projects), ...projects])].flatMap((project) => {
+        const member = memberPath(dir, project);
+        const hash = hasIndependentGitDirectory(member) ? gitMaybe(member, ['config', '--local', '--get', CONFIG_COPY_HASH_KEY]) : undefined;
+        return hash ? [hash] : [];
+      }),
+    );
+    if (recorded.size > 0) {
+      return recorded.has(configCopyHash(content));
+    }
+    // A workspace made before the hash was recorded: only its project lines may differ.
     // Only a copy that still parses may differ in its project lines: an invalid edit is local data.
     readConfig(dir);
     const withoutProjects = (file: string) =>

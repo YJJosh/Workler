@@ -6,6 +6,7 @@ import { withProjectLocks } from '../lock';
 import {
   aheadBehindUpstream,
   branchInfo,
+  upstreamRemote,
   fetchSharingPacks,
   listSyncTargets,
   nameWidth,
@@ -93,6 +94,14 @@ function syncTarget(target: SyncTarget): SyncResult {
   if (head.detached) {
     return { line: `skipped (detached HEAD at ${head.branch})`, failed: false };
   }
+  if (head.unborn) {
+    return { line: `skipped (${head.branch} has no commits yet)`, failed: false };
+  }
+  // Only origin was fetched above; another remote's tracking branch may be stale.
+  const remote = upstreamRemote(target.path, head.branch);
+  if (remote !== undefined && remote !== 'origin' && remote !== '.') {
+    return { line: `skipped (${head.branch} tracks remote ${remote}; workler sync only fetches origin)`, failed: false };
+  }
 
   // Tracked changes block a sync. Untracked files don't: git refuses a merge
   // that would overwrite one.
@@ -106,7 +115,7 @@ function syncTarget(target: SyncTarget): SyncResult {
 
   const counts = aheadBehindUpstream(target.path);
   if (!counts) {
-    return { line: `skipped (no upstream for ${head.branch})`, failed: false };
+    return { line: remote === undefined ? `skipped (no upstream for ${head.branch})` : `skipped (upstream of ${head.branch} is gone)`, failed: false };
   }
   if (counts.behind === 0) {
     return {
@@ -119,7 +128,8 @@ function syncTarget(target: SyncTarget): SyncResult {
   }
 
   try {
-    git(target.path, ['merge', '--ff-only', '@{upstream}']);
+    // Git's merge replaces an ignored file (a copied .env, say) that upstream starts tracking unless told not to.
+    git(target.path, ['merge', '--ff-only', '--no-overwrite-ignore', '@{upstream}']);
     return {
       line: `fast-forwarded ${head.branch} (${counts.behind} commit${counts.behind === 1 ? '' : 's'})`,
       failed: false,

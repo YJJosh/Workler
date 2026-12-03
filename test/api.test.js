@@ -175,7 +175,7 @@ test('rule conflicts fail setup but leave the clone inspectable; force replaces'
   const target = path.join(root, '.workspaces', 'feat');
   assert.throws(
     () => api.createWorkspace(root, { name: 'feat' }),
-    (e) => e.code === 'SETUP_FAILED' && /left in place/.test(e.message) && /cannot copy data\.txt/.test(e.message),
+    (e) => e.code === 'SETUP_FAILED' && /workspace was kept/.test(e.message) && /cannot copy data\.txt/.test(e.message),
   );
   assert.ok(fs.existsSync(path.join(target, '.git')));
   assert.ok(!fs.existsSync(api.projectLockPath(root)));

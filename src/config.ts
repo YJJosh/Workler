@@ -407,8 +407,14 @@ function validateRulePath(targetPath: string, lineNumber: number, column: number
     parseError(lineNumber, column, rawLine, 'managing the project/workspace root is not allowed', 'a path below the project root');
   }
 
+  // Windows drops trailing dots and spaces (`.git.` opens .git), reads `name:stream` as an NTFS stream and `C:x` as
+  // relative to drive C, and `GIT~1` can be the 8.3 alias of .git. Rejected on every host, as Git rejects them.
+  const aliased = parts.find((part) => /[. ]$/.test(part) || part.includes(':'));
+  if (aliased !== undefined) {
+    parseError(lineNumber, column, rawLine, `path parts cannot end with a dot or a space or contain ":": "${aliased}"`, 'a portable path');
+  }
   const first = parts[0].toLowerCase();
-  if (first === '.git') {
+  if (first === '.git' || /^git~\d+$/.test(first)) {
     parseError(lineNumber, column, rawLine, 'managing .git is not allowed', 'a path outside .git');
   }
   const workspacesDir = WORKSPACES_DIR_NAMES.find((name) => name === first);
@@ -422,7 +428,8 @@ function validateRulePath(targetPath: string, lineNumber: number, column: number
 
 /** False when the parser, which has no escapes, cannot read the path back: line breaks, backslashes, both quote kinds. */
 export function canWriteConfigPath(value: string): boolean {
-  return !/[\r\n\\]/.test(value) && !(value.includes('"') && value.includes("'"));
+  return !/[\r\n\\]/.test(value) && !(value.includes('"') && value.includes("'")) &&
+    !value.split('/').some((part) => /[. ]$/.test(part) || part.includes(':')) && !/^git~\d+$/i.test(value.split('/')[0]);
 }
 
 /** Quotes with whichever quote the path lacks, when it needs quoting. */
