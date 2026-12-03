@@ -24,8 +24,8 @@ spike      spike      no upstream clean  unknown: Git inspection failed (or exce
 
 | Column | Values |
 | --- | --- |
-| `BRANCH` | Branch name, or `(detached <sha>)` |
-| `UPSTREAM` | `up to date`, `ahead N`, `behind N`, `ahead N, behind N`, or `no upstream` |
+| `BRANCH` | Branch name, `<branch> (no commits)` for an unborn branch, or `(detached <sha>)` |
+| `UPSTREAM` | `up to date`, `ahead N`, `behind N`, `ahead N, behind N`, `gone` (the tracked branch was deleted on the remote), or `no upstream` |
 | `HISTORY` | `preserved in source`, `N commit(s) not preserved in source`, `unknown: <reason>`, or `-` for main/source rows and members not cloned |
 | `STATE` | `clean`, `dirty` (uncommitted changes to **tracked** files), `unknown: git status failed`, or `broken: <reason>` |
 

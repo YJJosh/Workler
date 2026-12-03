@@ -149,14 +149,23 @@ export interface BranchInfo {
   detached: boolean;
   /** Branch name, or the short commit SHA when detached. */
   branch: string;
+  /** A branch with no commits yet. */
+  unborn?: boolean;
 }
 
+// symbolic-ref, not `rev-parse --abbrev-ref`, which answers `heads/main` when a tag is also named `main`.
 export function branchInfo(repo: string): BranchInfo {
-  const ref = gitMaybe(repo, ['rev-parse', '--abbrev-ref', 'HEAD']);
-  if (ref && ref !== 'HEAD') {
-    return { detached: false, branch: ref };
+  const ref = gitMaybe(repo, ['symbolic-ref', '--quiet', 'HEAD']);
+  if (ref?.startsWith('refs/heads/')) {
+    const unborn = gitMaybe(repo, ['rev-parse', '--verify', '--quiet', 'HEAD']) === undefined;
+    return { detached: false, branch: ref.slice('refs/heads/'.length), ...(unborn ? { unborn } : {}) };
   }
   return { detached: true, branch: gitMaybe(repo, ['rev-parse', '--short', 'HEAD']) || '?' };
+}
+
+/** The remote `branch` tracks (`.` for a local branch), or undefined when it tracks nothing. */
+export function upstreamRemote(repo: string, branch: string): string | undefined {
+  return gitMaybe(repo, ['config', '--get', `branch.${branch}.remote`]) || undefined;
 }
 
 export interface AheadBehind {

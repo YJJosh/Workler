@@ -3,7 +3,7 @@ import { PACKAGE_NAME } from '../constants';
 import { requireRepositoryOrGroup } from '../core/project';
 import { describeHistory, historyAdvice, historyLabel, targetHistory } from '../history';
 import { memberPath } from '../groups';
-import { aheadBehindUpstream, branchInfo, describeAheadBehind, listSyncTargets, targetLabel, trackedChanges } from '../multi-git';
+import { aheadBehindUpstream, branchInfo, describeAheadBehind, listSyncTargets, targetLabel, trackedChanges, upstreamRemote } from '../multi-git';
 import { findWorklerRoot } from '../workspaces';
 
 export function statusCommand(args: string[]): void {
@@ -45,8 +45,8 @@ Unsafe rows include a specific commit import example (Bash / Git Bash).`);
     if (changes === undefined) failures++;
     return {
       name,
-      branch: historyLabel(head.detached ? `(detached ${head.branch})` : head.branch),
-      upstream: counts ? describeAheadBehind(counts) : 'no upstream',
+      branch: historyLabel(head.detached ? `(detached ${head.branch})` : head.unborn ? `${head.branch} (no commits)` : head.branch),
+      upstream: counts ? describeAheadBehind(counts) : !head.detached && upstreamRemote(target.path, head.branch) !== undefined ? 'gone' : 'no upstream',
       state: changes === undefined ? 'unknown: git status failed' : changes ? 'dirty' : 'clean',
       history: preservation,
     };
