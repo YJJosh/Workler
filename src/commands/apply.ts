@@ -2,6 +2,7 @@ import path from 'node:path';
 import { parseCommandArgs } from '../cli-utils';
 import { readRules } from '../config';
 import { CONFIG_FILE, MAIN_WORKSPACE_NAME, PACKAGE_NAME } from '../constants';
+import { WorklerError } from '../errors';
 import { inspectProject, lockRootsOf, lockRootsWithSourcesOf, mergeLockRoots, requireProject } from '../core/project';
 import type { ProjectInfo } from '../core/project';
 import { inspectMember, memberPath, notACloneReason, requireDeclaredProject, sourceBrokenReason, splitWorkspaceAddress, workspaceProjects } from '../groups';
@@ -59,6 +60,7 @@ function applyWorkspace(info: ProjectInfo, workspace: Workspace, flags: ApplyFla
   }
 
   const cloned: string[] = [];
+  let conflicts = 0;
   for (const project of workspaceProjects(workspace.path, info.projects)) {
     const member = memberPath(workspace.path, project);
     const check = inspectMember(workspace.path, project);
@@ -73,13 +75,14 @@ function applyWorkspace(info: ProjectInfo, workspace: Workspace, flags: ApplyFla
       continue;
     }
     console.log(`project ${project}`);
-    applyAndPrint(memberPath(info.root, project), member, flags, { isRepo: true });
+    conflicts += continueAfterConflict(() => applyAndPrint(memberPath(info.root, project), member, flags, { isRepo: true }));
   }
 
   if (cloned.length === 0) {
     // With no member clone there is nowhere to record the copy-links mode,
     // and `add` never reuses this folder.
     console.log(`group rules: skipped (workspace ${workspace.name} has no member clone; remove it and run add again)`);
+    throwConflicts(conflicts);
     return;
   }
 
@@ -88,10 +91,32 @@ function applyWorkspace(info: ProjectInfo, workspace: Workspace, flags: ApplyFla
     if (flags.copyLinks !== undefined && !flags.dryRun) {
       setGroupWorkspaceCopiesLinks(cloned, flags.copyLinks);
     }
+    throwConflicts(conflicts);
     return;
   }
   console.log('group rules');
-  applyAndPrint(info.root, workspace.path, flags, { isRepo: false, members: cloned });
+  conflicts += continueAfterConflict(() => applyAndPrint(info.root, workspace.path, flags, { isRepo: false, members: cloned }));
+  throwConflicts(conflicts);
+}
+
+// A conflict stops only its own workspace or member: it is printed, and the rest still apply.
+function continueAfterConflict(apply: () => void): number {
+  try {
+    apply();
+    return 0;
+  } catch (error) {
+    if (!(error instanceof WorklerError) || error.code !== 'RULE_CONFLICT') {
+      throw error;
+    }
+    console.error(`${PACKAGE_NAME}: ${error.message}`);
+    return 1;
+  }
+}
+
+function throwConflicts(count: number): void {
+  if (count > 0) {
+    throw new WorklerError('RULE_CONFLICT', `rule conflicts in ${count} place${count === 1 ? '' : 's'}; the other rules were applied (see above)`);
+  }
 }
 
 export function applyCommand(args: string[]): void {
@@ -144,10 +169,12 @@ workspace refreshes it from its parent; --all does every workspace.
         console.log('no workspaces found');
         return;
       }
+      let conflicts = 0;
       for (const workspace of workspaces) {
         console.log(`applying ${workspace.name}`);
-        applyWorkspace(info, workspace, flags);
+        conflicts += continueAfterConflict(() => applyWorkspace(info, workspace, flags));
       }
+      throwConflicts(conflicts);
     });
     return;
   }

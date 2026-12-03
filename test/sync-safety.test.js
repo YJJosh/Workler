@@ -122,3 +122,18 @@ test('branch-sync copies no tags in either direction', (t) => {
   assert.strictEqual(git(root, 'tag', '--list', 'workspace-only'), '');
   assert.strictEqual(git(workspace.path, 'tag', '--list', 'root-only'), '');
 });
+
+test('branch-sync never creates a branch a linked worktree has checked out as an orphan', (t) => {
+  const root = makeProject(t);
+  const workspace = api.createWorkspace(root, { name: 'orphan' });
+  identify(workspace.path);
+  const linked = path.join(makeTempDir(t), 'draft');
+  git(workspace.path, 'worktree', 'add', '-q', '--detach', linked);
+  git(linked, 'checkout', '-q', '--orphan', 'draft');
+  git(root, 'branch', '-q', 'draft');
+
+  const result = runCli(root, 'branch-sync');
+  assert.strictEqual(result.status, 0, result.stderr);
+  assert.match(result.stdout, /draft\s+skipped \(checked out\)/);
+  assert.throws(() => git(workspace.path, 'rev-parse', '--verify', '--quiet', 'refs/heads/draft'));
+});

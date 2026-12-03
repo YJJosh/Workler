@@ -176,6 +176,10 @@ test('a clone an interrupted add left is listed as incomplete and removable with
   fs.writeFileSync(path.join(workspace.path, 'mine.txt'), 'mine\n');
   assertRefused(root, 'cut', 'WORKSPACE_DIRTY', /untracked: mine\.txt/);
   fs.rmSync(path.join(workspace.path, 'mine.txt'));
+  fs.writeFileSync(path.join(workspace.path, 'file1.txt'), 'edited after the interrupted add\n');
+  assertRefused(root, 'cut', 'WORKSPACE_DIRTY', /uncommitted: file1\.txt/);
+  fs.writeFileSync(path.join(workspace.path, 'file1.txt'), 'content 1\n');
+  assert.ok(!fs.existsSync(path.join(workspace.path, '.git', 'index')), 'the check writes no index');
   assert.strictEqual(api.removeWorkspace(root, 'cut').name, 'cut');
 });
 
@@ -224,4 +228,47 @@ test('remove prefers the workspace spelled exactly as given', { skip: process.pl
   fs.writeFileSync(path.join(decomposed, 'keep.txt'), 'keep\n');
   assert.strictEqual(api.removeWorkspace(root, 'café').path, composed.path);
   assert.ok(fs.existsSync(path.join(decomposed, 'keep.txt')));
+});
+
+test('remove sees a submodule that keeps its own .git folder, and worktrees of submodules', (t) => {
+  const sub = makeRepo(t, { includeWorkler: false });
+  const root = makeProject(t);
+  git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'lib');
+  git(root, 'commit', '-qm', 'add submodule');
+
+  const embedded = api.createWorkspace(root, { name: 'embedded' });
+  identify(embedded.path);
+  fs.rmSync(path.join(embedded.path, 'lib'), { recursive: true, force: true });
+  git(path.dirname(embedded.path), 'clone', '-q', sub, path.join(embedded.path, 'lib'));
+  identify(path.join(embedded.path, 'lib'));
+  fs.writeFileSync(path.join(embedded.path, 'lib', 'notes.txt'), 'notes\n');
+  assertRefused(root, 'embedded', 'WORKSPACE_DIRTY', /lib\/notes\.txt/);
+  fs.rmSync(path.join(embedded.path, 'lib', 'notes.txt'));
+  git(path.join(embedded.path, 'lib'), 'commit', '-q', '--allow-empty', '-m', 'local only');
+  git(path.join(embedded.path, 'lib'), 'checkout', '-q', '--detach', 'HEAD~1');
+  assertRefused(root, 'embedded', 'WORKSPACE_HISTORY', /in submodule lib/);
+
+  const withWorktree = api.createWorkspace(root, { name: 'sub-worktree' });
+  initSubmodules(withWorktree.path);
+  git(path.join(withWorktree.path, 'lib'), 'worktree', 'add', '-q', '--detach', path.join(makeTempDir(t), 'lib-wt'));
+  assertRefused(root, 'sub-worktree', 'WORKSPACE_DIRTY', /linked git worktree: .*lib-wt/);
+});
+
+test('hidden changes include the executable bit and names with a line break', { skip: process.platform === 'win32' }, (t) => {
+  const root = makeProject(t);
+  fs.writeFileSync(path.join(root, 'line\nbreak.txt'), 'x\n');
+  fs.writeFileSync(path.join(root, 'run.sh'), 'echo\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'files');
+  const workspace = api.createWorkspace(root, { name: 'modes' });
+  git(workspace.path, 'update-index', '--assume-unchanged', 'run.sh', 'line\nbreak.txt');
+  assert.strictEqual(api.removeWorkspace(root, 'modes').name, 'modes', 'unchanged flagged files are no data');
+
+  const again = api.createWorkspace(root, { name: 'modes' });
+  git(again.path, 'update-index', '--assume-unchanged', 'run.sh', 'line\nbreak.txt');
+  fs.chmodSync(path.join(again.path, 'run.sh'), 0o755);
+  assertRefused(root, 'modes', 'WORKSPACE_DIRTY', /hidden by skip-worktree or assume-unchanged\): run\.sh/);
+  fs.chmodSync(path.join(again.path, 'run.sh'), 0o644);
+  fs.writeFileSync(path.join(again.path, 'line\nbreak.txt'), 'edited\n');
+  assertRefused(root, 'modes', 'WORKSPACE_DIRTY', /line\\nbreak\.txt/);
 });

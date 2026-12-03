@@ -182,7 +182,7 @@ test('shell-init preserves the invoked executable name', (t) => {
 
   const result = spawnSync(process.execPath, [aliasPath, 'shell-init'], { encoding: 'utf8' });
   assert.strictEqual(result.status, 0, result.stderr);
-  assert.ok(result.stdout.includes(`dest="$(${aliasName} path "$1")"`));
+  assert.ok(result.stdout.includes(`dest="$(${aliasName} path -- "$1")"`));
 });
 
 test('shell-init accepts the executable name supplied by a platform shim', () => {
@@ -191,7 +191,7 @@ test('shell-init accepts the executable name supplied by a platform shim', () =>
     env: { ...process.env, WORKLER_INVOKED_AS: 'devworkler' },
   });
   assert.strictEqual(result.status, 0, result.stderr);
-  assert.ok(result.stdout.includes('dest="$(devworkler path "$1")"'));
+  assert.ok(result.stdout.includes('dest="$(devworkler path -- "$1")"'));
 });
 
 test('--version/-v/version print the bare package version; help keeps "workler <version>"', (t) => {
@@ -282,5 +282,5 @@ test('shell-init never writes an unsafe invoked name into shell code', { skip: p
   t.after(() => fs.rmSync(aliasPath, { force: true }));
   fs.copyFileSync(CLI, aliasPath);
   const result = spawnSync(process.execPath, [aliasPath, 'shell-init'], { encoding: 'utf8' });
-  assert.ok(result.stdout.includes('dest="$(workler path "$1")"'), result.stdout + result.stderr);
+  assert.ok(result.stdout.includes('dest="$(workler path -- "$1")"'), result.stdout + result.stderr);
 });

@@ -98,13 +98,12 @@ test('a dead lock is not reclaimed while another process is reclaiming it, and a
   const lockPath = api.projectLockPath(root);
   writeLock(root, { ...LIVE_HOLDER(), pid: deadPid(), token: 'dead' });
   const guard = `${lockPath}.reclaim`;
-  fs.writeFileSync(guard, '1\n');
+  fs.writeFileSync(guard, JSON.stringify(LIVE_HOLDER()));
 
   assert.throws(() => api.createWorkspace(root, { name: 'racing' }), (e) => e instanceof api.LockError);
   assert.ok(fs.existsSync(lockPath), 'the reclaiming process decides, not this one');
 
-  const old = new Date(Date.now() - 60_000);
-  fs.utimesSync(guard, old, old);
+  fs.writeFileSync(guard, JSON.stringify({ ...LIVE_HOLDER(), pid: deadPid() }));
   const ws = api.createWorkspace(root, { name: 'after' });
   assert.ok(fs.existsSync(ws.path));
   assert.ok(!fs.existsSync(guard));

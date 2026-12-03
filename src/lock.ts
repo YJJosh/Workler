@@ -66,29 +66,26 @@ function isStale(lockPath: string, holder: LockHolder | undefined): boolean {
   }
 }
 
-const RECLAIM_GUARD_STALE_MS = 10_000;
-
 // Two processes can both judge one dead lock stale; deleting by path after that would let the slower one delete the
-// lock the faster one just took. A second `wx` file serializes reclaiming, and the holder is re-read inside it.
+// lock the faster one just took. A second `wx` file serializes reclaiming, and the holder is re-read inside it. The
+// guard names its holder like the lock does, so only a dead holder's guard is cleared.
 function removeIfStillStale(lockPath: string, seen: LockHolder | undefined): boolean {
   const guard = `${lockPath}.reclaim`;
+  const token = randomUUID();
+  const mine = JSON.stringify({ pid: process.pid, hostname: os.hostname(), operation: 'reclaim', createdAt: new Date().toISOString(), token });
   for (let attempt = 0; ; attempt++) {
     try {
-      fs.writeFileSync(guard, `${process.pid}\n`, { flag: 'wx' });
+      fs.writeFileSync(guard, mine, { flag: 'wx' });
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || attempt > 0) {
         return false;
       }
-      // Held for a few file operations; an old one was left by a process that died while holding it.
-      try {
-        if (Date.now() - fs.statSync(guard).mtimeMs < RECLAIM_GUARD_STALE_MS) {
-          return false;
-        }
-        fs.rmSync(guard, { force: true });
-      } catch (_) {
+      const holder = readLockHolder(guard);
+      if (!isStale(guard, holder) || readLockHolder(guard)?.token !== holder?.token) {
         return false;
       }
+      fs.rmSync(guard, { force: true });
     }
   }
   try {
@@ -99,7 +96,9 @@ function removeIfStillStale(lockPath: string, seen: LockHolder | undefined): boo
     fs.rmSync(lockPath, { force: true });
     return true;
   } finally {
-    fs.rmSync(guard, { force: true });
+    if (readLockHolder(guard)?.token === token) {
+      fs.rmSync(guard, { force: true });
+    }
   }
 }
 

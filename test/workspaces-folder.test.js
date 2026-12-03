@@ -554,4 +554,8 @@ test('a project whose folder name ends in a space works end to end', { skip: pro
   assert.ok(workspace.path.startsWith(real));
   assert.strictEqual(runCli(real, 'status').status, 0);
   assert.strictEqual(api.removeWorkspace(real, 'spaced').name, 'spaced');
+  const target = path.join(makeTempDir(t), 'out', 'aimed');
+  const aimed = runCli(real, 'add', 'aimed', '--target', target);
+  assert.strictEqual(aimed.status, 0, aimed.stderr);
+  assert.strictEqual(api.resolveWorkspacePath(real, 'aimed'), fs.realpathSync.native(target));
 });

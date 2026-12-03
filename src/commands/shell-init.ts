@@ -23,7 +23,7 @@ then "wcd <name>" changes into a workspace (it runs "${PACKAGE_NAME} path <name>
     return 2
   fi
   local dest
-  dest="$(${executableName} path "$1")" || return $?
+  dest="$(${executableName} path -- "$1")" || return $?
   cd "$dest"
 }`);
 }

@@ -493,3 +493,28 @@ test('apply applies every rule it can and reports all conflicts together', (t) =
   assert.match(result.stderr, /2 rule conflicts; the other rules were applied\nre-run with --force to replace the destinations/);
   assert.strictEqual(fs.readFileSync(path.join(workspace.path, 'c.txt'), 'utf8'), 'c\n');
 });
+
+test('apply --all keeps going after a workspace with a conflict', (t) => {
+  const root = makeProject(t, { workler: 'copy .env\n' });
+  const first = api.createWorkspace(root, { name: 'a-first' });
+  const second = api.createWorkspace(root, { name: 'b-second' });
+  fs.writeFileSync(path.join(first.path, '.env'), 'mine\n');
+  fs.rmSync(path.join(second.path, '.env'));
+  const result = runCli(root, 'apply', '--all');
+  assert.strictEqual(result.status, 1);
+  assert.match(result.stderr, /cannot copy \.env/);
+  assert.match(result.stderr, /rule conflicts in 1 place; the other rules were applied/);
+  assert.ok(fs.existsSync(path.join(second.path, '.env')));
+});
+
+test('createWorkspace keeps every rule conflict in its error details', (t) => {
+  const root = makeProject(t, { workler: 'copy a.txt\ncopy b.txt\n' });
+  for (const name of ['a.txt', 'b.txt']) fs.writeFileSync(path.join(root, name), 'committed\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'tracked copies');
+  for (const name of ['a.txt', 'b.txt']) fs.writeFileSync(path.join(root, name), 'changed\n');
+  assert.throws(
+    () => api.createWorkspace(root, { name: 'two' }),
+    (error) => error.code === 'SETUP_FAILED' && Array.isArray(error.details.conflicts) && error.details.conflicts.length === 2,
+  );
+});

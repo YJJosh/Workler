@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
-import { pathsReferToSameLocation } from './fs-utils';
+import { canonicalPath, isBelow, pathsReferToSameLocation } from './fs-utils';
 import { INCOMPLETE_ADD_KEY, WORKSPACES_DIR_NAMES } from './constants';
 
 /** For Workler's own read-only status checks: never start a repository's file-system monitor helper, a program its config names. */
@@ -113,11 +113,17 @@ export function gitInherit(repo: string | null, args: string[]): void {
   }
 }
 
+/** A path-valued local config key exactly as written: --null keeps leading and trailing spaces `gitMaybe` would trim. */
+export function gitConfigPath(repo: string, key: string): string | undefined {
+  const value = gitMaybeUntrimmed(repo, ['config', '--local', '--null', '--get', key]);
+  return value ? value.replace(/\0$/, '') || undefined : undefined;
+}
+
 /** The projects `repo` descends from: its recorded `workler.root`, that one's, and so on, nearest first. */
 export function recordedRootChain(repo: string): string[] {
   const chain: string[] = [];
   for (let current = repo; chain.length < 32; ) {
-    const root = gitMaybe(current, ['config', '--local', '--get', 'workler.root']);
+    const root = gitConfigPath(current, 'workler.root');
     if (!root || pathsReferToSameLocation(root, current) || chain.some((seen) => pathsReferToSameLocation(seen, root))) {
       break;
     }
@@ -225,17 +231,23 @@ export function gitWorkTreeLocalData(repo: string, managedPaths: readonly string
   if (!add(hiddenChanges(repo)) || !add(linkedWorktrees(repo))) {
     return undefined;
   }
-  const modules = submoduleWorkTrees(repo);
+  const modules = submoduleRepositories(repo);
   if (modules === undefined) {
     return undefined;
   }
   for (const module of modules) {
     if (entries.length >= limit) break;
-    const managed = managedPaths.flatMap((managed) => {
-      const below = managed.startsWith(`${module.path}/`) ? managed.slice(module.path.length + 1) : undefined;
-      return below === undefined ? [] : [below];
-    });
-    if (!add(statusLocalData(module.workTree, managed, limit), module.path) || !add(hiddenChanges(module.workTree), module.path)) {
+    if (module.path === undefined || module.workTree === undefined) {
+      if (!add(linkedWorktrees(module.gitDir, module.gitDir))) return undefined;
+      continue;
+    }
+    const prefix = module.path;
+    const managed = managedPaths.flatMap((managed) => (managed.startsWith(`${prefix}/`) ? [managed.slice(prefix.length + 1)] : []));
+    if (
+      !add(statusLocalData(module.workTree, managed, limit), prefix) ||
+      !add(hiddenChanges(module.workTree), prefix) ||
+      !add(linkedWorktrees(module.workTree))
+    ) {
       return undefined;
     }
   }
@@ -303,11 +315,17 @@ function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
   }
   const entries: LocalDataEntry[] = [];
   const files: typeof flagged = [];
+  // Git compares the executable bit unless core.fileMode is off (the default on Windows).
+  const fileModes = flagged.length > 0 && process.platform !== 'win32' && gitMaybe(repo, ['config', '--bool', 'core.fileMode']) !== 'false';
   for (const entry of flagged) {
     let stat: fs.Stats;
     try {
       stat = fs.lstatSync(path.join(repo, ...entry.path.split('/')));
     } catch (_) {
+      continue;
+    }
+    if (fileModes && stat.isFile() && (entry.mode === '100755') !== ((stat.mode & 0o100) !== 0)) {
+      entries.push({ path: entry.path, kind: 'hidden' });
       continue;
     }
     if (entry.mode === '120000') {
@@ -319,31 +337,41 @@ function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
       files.push(entry);
     }
   }
-  if (files.length > 0) {
-    // --stdin-paths applies the path's clean filters (line endings, LFS), as `git add` would.
-    const hashes = gitMaybeInput(repo, [...NO_FSMONITOR, 'hash-object', '--stdin-paths'], files.map((file) => file.path).join('\n') + '\n');
+  // --stdin-paths applies the path's clean filters (line endings, LFS), as `git add` would. It reads one path per
+  // line, so a name holding a line break is hashed on its own, as an argument.
+  const batch = files.filter((file) => !/[\r\n]/.test(file.path));
+  if (batch.length > 0) {
+    const hashes = gitMaybeInput(repo, [...NO_FSMONITOR, 'hash-object', '--stdin-paths'], batch.map((file) => file.path).join('\n') + '\n');
     if (hashes === undefined) {
       return undefined;
     }
     const lines = hashes.split('\n');
-    files.forEach((file, index) => {
+    batch.forEach((file, index) => {
       if (lines[index] !== file.oid) entries.push({ path: file.path, kind: 'hidden' });
     });
+  }
+  for (const file of files.filter((candidate) => /[\r\n]/.test(candidate.path))) {
+    const hash = gitMaybe(repo, [...NO_FSMONITOR, 'hash-object', '--', file.path]);
+    if (hash === undefined) {
+      return undefined;
+    }
+    if (hash !== file.oid) entries.push({ path: file.path, kind: 'hidden' });
   }
   return entries;
 }
 
-// Linked `git worktree`s keep their HEAD and index inside this clone's .git, so deleting it breaks them. Only one Git
-// marks prunable (its folder is gone and it is not locked, as one on an unmounted drive would be) holds nothing.
-function linkedWorktrees(repo: string): LocalDataEntry[] | undefined {
-  // Not -z, which needs Git 2.36; records end with a blank line. Before 2.31 nothing is marked prunable, which only
-  // makes this stricter.
-  const listed = gitMaybeUntrimmed(repo, [...NO_FSMONITOR, 'worktree', 'list', '--porcelain']);
+// Linked `git worktree`s keep their HEAD and index inside the repository's Git folder, so deleting it breaks them. Only
+// one Git marks prunable (its folder is gone and it is not locked, as one on an unmounted drive would be) holds nothing.
+function linkedWorktrees(cwd: string, gitDir?: string): LocalDataEntry[] | undefined {
+  const base = [...NO_FSMONITOR, ...(gitDir === undefined ? [] : [`--git-dir=${gitDir}`]), 'worktree', 'list', '--porcelain'];
+  // -z (Git 2.36) keeps a path with a line break whole; older Git only has lines.
+  const nul = gitMaybeUntrimmed(cwd, [...base, '-z']);
+  const listed = nul ?? gitMaybeUntrimmed(cwd, base);
   if (listed === undefined) {
     return undefined;
   }
   const records: string[][] = [[]];
-  for (const field of listed.split(/\r?\n/)) {
+  for (const field of listed.split(nul === undefined ? /\r?\n/ : '\0')) {
     if (field === '') {
       records.push([]);
     } else {
@@ -357,7 +385,7 @@ function linkedWorktrees(repo: string): LocalDataEntry[] | undefined {
     .map((record) => ({ path: (record.find((field) => field.startsWith('worktree ')) ?? 'worktree ?').slice('worktree '.length), kind: 'worktree' as const }));
 }
 
-/** A submodule's repository inside a clone's `.git/modules`, and its checked-out work tree when there is one. */
+/** A submodule's repository inside a clone, and its checked-out work tree when there is one. */
 export interface SubmoduleRepository {
   gitDir: string;
   /** Forward-slash path of the work tree relative to the clone, when it is checked out there. */
@@ -366,8 +394,9 @@ export interface SubmoduleRepository {
 }
 
 /**
- * Every submodule repository under `repo`'s `.git/modules`, nested ones included, also those `git submodule deinit`
- * left without a work tree. Undefined when the folder cannot be read.
+ * Every submodule repository of `repo`, nested ones included: those in a `.git/modules` folder (also ones `git
+ * submodule deinit` left without a work tree) and checked-out ones that keep their own `.git` folder. Undefined when
+ * a folder or Git cannot be read.
  */
 export function submoduleRepositories(repo: string): SubmoduleRepository[] | undefined {
   const gitDir = gitMaybe(repo, ['rev-parse', '--absolute-git-dir']);
@@ -375,7 +404,15 @@ export function submoduleRepositories(repo: string): SubmoduleRepository[] | und
     return undefined;
   }
   const found: SubmoduleRepository[] = [];
-  const visit = (dir: string): boolean => {
+  const seen = new Set<string>();
+  const record = (module: SubmoduleRepository): boolean => {
+    const key = canonicalPath(module.gitDir);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    found.push(module);
+    return true;
+  };
+  const visitModules = (dir: string): boolean => {
     let names: fs.Dirent[];
     try {
       names = fs.readdirSync(dir, { withFileTypes: true });
@@ -387,34 +424,54 @@ export function submoduleRepositories(repo: string): SubmoduleRepository[] | und
       const candidate = path.join(dir, entry.name);
       // A submodule name may hold slashes, so a folder without HEAD is a level of its name.
       if (!fs.existsSync(path.join(candidate, 'HEAD'))) {
-        if (!visit(candidate)) return false;
+        if (!visitModules(candidate)) return false;
         continue;
       }
-      found.push({ gitDir: candidate, ...submoduleWorkTree(repo, candidate) });
-      if (!visit(path.join(candidate, 'modules'))) return false;
+      const module = { gitDir: candidate, ...submoduleWorkTree(repo, candidate) };
+      if (record(module) && !visitRepository(module.workTree, candidate)) return false;
     }
     return true;
   };
-  return visit(path.join(gitDir, 'modules')) ? found : undefined;
+  // Gitlinks whose folder holds its own .git directory (cloned in place, or by Git before 1.7.8) are in no modules folder.
+  const visitEmbedded = (workTree: string): boolean => {
+    const listed = gitMaybeUntrimmed(workTree, [...NO_FSMONITOR, 'ls-files', '-s', '-z']);
+    if (listed === undefined) {
+      return false;
+    }
+    for (const entry of listed.split('\0')) {
+      const match = /^160000 [0-9a-f]+ \d\t([\s\S]+)$/.exec(entry);
+      if (match === null) continue;
+      const moduleTree = path.join(workTree, ...match[1].split('/'));
+      const moduleGitDir = path.join(moduleTree, '.git');
+      let isDirectory = false;
+      try {
+        isDirectory = fs.lstatSync(moduleGitDir).isDirectory();
+      } catch (_) {
+        // Not checked out, or a .git file pointing into a modules folder.
+      }
+      if (!isDirectory) continue;
+      const relative = path.relative(repo, moduleTree);
+      const module = { gitDir: moduleGitDir, path: relative.split(path.sep).join('/'), workTree: moduleTree };
+      if (record(module) && !visitRepository(moduleTree, moduleGitDir)) return false;
+    }
+    return true;
+  };
+  const visitRepository = (workTree: string | undefined, repositoryGitDir: string): boolean =>
+    visitModules(path.join(repositoryGitDir, 'modules')) && (workTree === undefined || visitEmbedded(workTree));
+  return visitRepository(repo, gitDir) ? found : undefined;
 }
 
 function submoduleWorkTree(repo: string, gitDir: string): { path?: string; workTree?: string } {
-  const configured = gitMaybe(null, ['config', '--file', path.join(gitDir, 'config'), '--get', 'core.worktree']);
+  const configured = gitMaybeUntrimmed(null, ['config', '--file', path.join(gitDir, 'config'), '--null', '--get', 'core.worktree'])?.replace(/\0$/, '');
   if (!configured) {
     return {};
   }
   const workTree = path.resolve(gitDir, configured);
   const relative = path.relative(repo, workTree);
-  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative) || !fs.existsSync(path.join(workTree, '.git'))) {
+  if (relative === '' || !isBelow(relative) || !fs.existsSync(path.join(workTree, '.git'))) {
     return {};
   }
   return { path: relative.split(path.sep).join('/'), workTree };
-}
-
-function submoduleWorkTrees(repo: string): { path: string; workTree: string }[] | undefined {
-  return submoduleRepositories(repo)?.flatMap((module) =>
-    module.path !== undefined && module.workTree !== undefined ? [{ path: module.path, workTree: module.workTree }] : [],
-  );
 }
 
 /** An `add` that never finished checking out and marking this clone (Ctrl-C during the clone, say). */
@@ -424,24 +481,70 @@ export function isIncompleteAdd(repo: string): boolean {
 
 /**
  * gitWorkTreeLocalData for `remove`. A clone whose `add` was interrupted before Git wrote its index (Git writes it when
- * the checkout ends) holds only what that checkout wrote, possibly one file half-written: its tracked paths do not
- * count, files the checkout never makes (untracked, ignored) still do.
+ * the checkout ends) is compared with HEAD directly, without writing an index: a tracked file counts while it is
+ * missing, equal to HEAD or a prefix of it (the file the checkout was writing); anything else is local data.
  */
 export function removableLocalData(repo: string, managedPaths: readonly string[], limit: number): LocalDataEntry[] | undefined {
-  const index = path.join(repo, '.git', 'index');
-  if (!isIncompleteAdd(repo) || fs.existsSync(index)) {
+  if (!isIncompleteAdd(repo) || fs.existsSync(path.join(repo, '.git', 'index'))) {
     return gitWorkTreeLocalData(repo, managedPaths, limit);
   }
-  // Without an index every file reads as a staged deletion plus an untracked copy; read HEAD's tree for this check,
-  // then drop it again so the clone stays as the interrupted add left it.
-  if (gitMaybe(repo, ['read-tree', 'HEAD']) === undefined) {
-    return gitWorkTreeLocalData(repo, managedPaths, limit);
+  return incompleteCloneLocalData(repo, managedPaths)?.slice(0, limit);
+}
+
+function incompleteCloneLocalData(repo: string, managedPaths: readonly string[]): LocalDataEntry[] | undefined {
+  // HEAD is unborn when the clone stopped before its fetch finished; then nothing is tracked yet.
+  const tree = gitMaybe(repo, ['rev-parse', '--verify', '--quiet', 'HEAD']) === undefined ? '' : gitMaybeUntrimmed(repo, ['ls-tree', '-r', '-z', 'HEAD']);
+  // Without an index every file is "other"; no --exclude-standard, so ignored files are listed too.
+  const others = gitMaybeUntrimmed(repo, [...NO_FSMONITOR, 'ls-files', '-z', '--others']);
+  if (tree === undefined || others === undefined) {
+    return undefined;
   }
-  try {
-    return gitWorkTreeLocalData(repo, managedPaths)?.filter((entry) => entry.kind !== 'uncommitted').slice(0, limit);
-  } finally {
-    fs.rmSync(index, { force: true });
+  const tracked = new Map<string, { mode: string; oid: string }>();
+  for (const record of tree.split('\0')) {
+    const match = /^(\d+) \w+ ([0-9a-f]+)\t([\s\S]+)$/.exec(record);
+    if (match !== null) tracked.set(match[3], { mode: match[1], oid: match[2] });
   }
+  const entries: LocalDataEntry[] = [];
+  const toHash: { path: string; oid: string }[] = [];
+  for (const file of others.split('\0').filter(Boolean)) {
+    if (isUnderManagedPath(file, managedPaths)) continue;
+    const head = tracked.get(file);
+    if (head === undefined) {
+      entries.push({ path: file, kind: 'untracked' });
+    } else if (head.mode === '120000') {
+      if (!sameAsBlob(repo, Buffer.from(fs.readlinkSync(path.join(repo, ...file.split('/')))), head.oid)) entries.push({ path: file, kind: 'uncommitted' });
+    } else {
+      toHash.push({ path: file, oid: head.oid });
+    }
+  }
+  const batch = toHash.filter((file) => !/[\r\n]/.test(file.path));
+  const hashes = batch.length === 0 ? '' : gitMaybeInput(repo, [...NO_FSMONITOR, 'hash-object', '--stdin-paths'], batch.map((file) => file.path).join('\n') + '\n');
+  if (hashes === undefined) {
+    return undefined;
+  }
+  const lines = hashes.split('\n');
+  const differing = [...batch.filter((file, index) => lines[index] !== file.oid), ...toHash.filter((file) => /[\r\n]/.test(file.path))];
+  for (const file of differing) {
+    let content: Buffer;
+    try {
+      content = fs.readFileSync(path.join(repo, ...file.path.split('/')));
+    } catch (_) {
+      return undefined;
+    }
+    if (!sameAsBlob(repo, content, file.oid, true)) entries.push({ path: file.path, kind: 'uncommitted' });
+  }
+  return entries;
+}
+
+// `prefix`: also true while `content` is the start of the blob, as a file Git was still writing is.
+function sameAsBlob(repo: string, content: Buffer, oid: string, prefix = false): boolean {
+  const blob = spawnSync('git', ['cat-file', 'blob', oid], {
+    cwd: repo, env: withoutRepositoryVariables(process.env), maxBuffer: 1024 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  if (blob.status !== 0 || !Buffer.isBuffer(blob.stdout)) {
+    return false;
+  }
+  return prefix ? content.length <= blob.stdout.length && blob.stdout.subarray(0, content.length).equals(content) : blob.stdout.equals(content);
 }
 
 export function isGitWorkTreeFreeOfLocalData(repo: string, managedPaths: readonly string[] = []): boolean {

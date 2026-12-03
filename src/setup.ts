@@ -357,7 +357,11 @@ export interface PendingGuard {
 /** Warns for each pending guard whose path is still missing now that setup has finished. */
 export function settleGuards(pending: PendingGuard[], options: SetupOptions = {}): void {
   for (const guard of pending) {
-    // A link the command left dangling is missing too: the next run would refuse it.
+    // A link the command left dangling is missing too: the next run would refuse it. One reached through a link the
+    // commands made on the way is outside the workspace and never recorded.
+    if (findSymlinkAncestor(guard.target.path, guard.guardPath) !== undefined) {
+      continue;
+    }
     if (fs.existsSync(guard.guardPath)) {
       if (guard.setup.ifMissing !== undefined) {
         recordSetupOutput(guard.target, guard.setup.ifMissing, guard.guardPath);

@@ -530,7 +530,7 @@ function createSingleLocked(
     throw new WorklerError(
       'SETUP_FAILED',
       unfinishedMessage(error, plan.target, options.name),
-      { name: options.name, path: plan.target, cause: (error as Error).message },
+      { name: options.name, path: plan.target, cause: (error as Error).message, ...conflictDetails(error) },
     );
   }
 
@@ -547,6 +547,15 @@ function createSingleLocked(
 
 // No --local: with it Git fails when hardlinks are impossible (another volume, "Invalid cross-device
 // link"); a plain path still hardlinks objects where it can and copies them otherwise.
+// The RULE_CONFLICT details, kept for API callers when the error is wrapped.
+function conflictDetails(error: unknown): { conflicts?: unknown[] } {
+  if (!(error instanceof WorklerError) || error.code !== 'RULE_CONFLICT' || error.details === undefined) {
+    return {};
+  }
+  const conflicts = error.details.conflicts;
+  return { conflicts: Array.isArray(conflicts) ? conflicts : [error.details] };
+}
+
 // A rule conflict leaves a finished clone the user can repair; anything earlier leaves one marked incomplete.
 function unfinishedMessage(error: unknown, target: string, name: string): string {
   const message = (error as Error).message;
@@ -687,7 +696,7 @@ function createMember(
     throw new WorklerError(
       'SETUP_FAILED',
       `${member.project}: ${unfinishedMessage(error, member.target, options.name)}`,
-      { name: options.name, path: member.target, project: member.project, cause: (error as Error).message },
+      { name: options.name, path: member.target, project: member.project, cause: (error as Error).message, ...conflictDetails(error) },
     );
   }
 
@@ -705,7 +714,8 @@ function planCheckout(root: string, options: CreateWorkspaceOptions): CheckoutPl
 // The clone keeps the source's current branch; Git stores branches as files and folders, so `main/topic` cannot
 // sit next to `main`, and checkout would fail only after the clone exists.
 function assertNoBranchPathClash(root: string, branch: string): void {
-  const current = gitMaybe(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  // Full name: --short answers `heads/main` when a tag is also named main.
+  const current = gitMaybe(root, ['symbolic-ref', '--quiet', 'HEAD'])?.replace(/^refs\/heads\//, '');
   if (current !== undefined && current !== branch && (branch.startsWith(`${current}/`) || current.startsWith(`${branch}/`))) {
     throw new WorklerError(
       'BRANCH_EXISTS',

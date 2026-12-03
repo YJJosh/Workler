@@ -3,7 +3,7 @@ import path from 'node:path';
 import { CONFIG_FILE, LEGACY_WORKSPACES_DIR, MAIN_WORKSPACE_NAME, PACKAGE_NAME, TARGET_WORKSPACE_SECTION, WORKSPACES_DIR, WORKSPACES_DIR_NAMES } from './constants';
 import { WorklerError } from './errors';
 import { canonicalPath, pathsReferToSameLocation } from './fs-utils';
-import { findGitTopLevel, git, gitConfigUnset, gitMaybe, gitMaybeUntrimmed, hasIndependentGitDirectory, isGitTopLevel } from './git';
+import { findGitTopLevel, git, gitConfigPath, gitConfigUnset, gitMaybe, gitMaybeUntrimmed, hasIndependentGitDirectory, isGitTopLevel } from './git';
 import { groupProjects, hasGroupConfig, inspectMember, isGroupWorkspaceDirectory, memberPath, sourceBrokenReason } from './groups';
 import type { Workspace } from './types';
 
@@ -68,7 +68,7 @@ export function resolveParent(root: string): ParentResolution {
 
   // A member lives at <group>/.workspaces/<name>/<project>, cloned from <group>/<project>. A stale
   // workler.root is not trusted just because some directory exists at the recorded path.
-  const configured = gitMaybe(root, ['config', '--local', '--get', 'workler.root']);
+  const configured = gitConfigPath(root, 'workler.root');
   const membership = groupMembership(root);
   if (membership) {
     const expectedParent = memberPath(membership.group, membership.project);
@@ -143,7 +143,7 @@ export interface GroupMembership {
 // A clone an interrupted `add` did not finish marking is recognized by where
 // it sits. resolveParent validates the result against the filesystem.
 export function groupMembership(repo: string): GroupMembership | undefined {
-  const group = gitMaybe(repo, ['config', '--local', '--get', 'workler.group']);
+  const group = gitConfigPath(repo, 'workler.group');
   const workspace = gitMaybe(repo, ['config', '--local', '--get', 'workler.name']);
   const project = gitMaybe(repo, ['config', '--local', '--get', 'workler.groupProject']);
   if (group && workspace && project) {
@@ -449,11 +449,6 @@ function sameSpelling(left: string, right: string): boolean {
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
-// --null keeps a path's leading or trailing spaces, which `gitMaybe` would trim.
-function gitConfigPath(repo: string, key: string): string | undefined {
-  const value = gitMaybeUntrimmed(repo, ['config', '--local', '--null', '--get', key]);
-  return value ? value.replace(/\0$/, '') || undefined : undefined;
-}
 
 function recordedIdentity(repo: string): { root: string; name: string; target?: string } | undefined {
   const listed = gitMaybeUntrimmed(repo, ['config', '--local', '--null', '--get-regexp', '^workler\\.(root|name|path)$']);
@@ -464,7 +459,7 @@ function recordedIdentity(repo: string): { root: string; name: string; target?: 
       values.set(record.slice(0, newline), record.slice(newline + 1));
     }
   }
-  const root = values.get('workler.root')?.trim();
+  const root = values.get('workler.root') || undefined;
   const name = values.get('workler.name')?.trim();
   if (!root || !name) {
     return undefined;

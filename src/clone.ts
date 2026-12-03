@@ -249,10 +249,14 @@ function copyLink(source: string, destination: string): void {
     fs.symlinkSync(target, destination, 'junction');
     return;
   }
+  // Windows: the type comes from the source, since a relative target may not be copied yet.
+  const directory = process.platform === 'win32' && isDirectoryTarget(source);
   try {
-    fs.symlinkSync(target, destination);
+    fs.symlinkSync(target, destination, directory ? 'dir' : undefined);
   } catch (error) {
-    if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM' || !isDirectoryTarget(source)) {
+    // A junction whose target is gone still has an absolute target; it can only be remade as a junction.
+    const dangling = process.platform === 'win32' && path.isAbsolute(target) && !fs.existsSync(source);
+    if (!(directory || dangling) || (error as NodeJS.ErrnoException).code !== 'EPERM') {
       throw error;
     }
     fs.symlinkSync(path.resolve(path.dirname(source), target), destination, 'junction');

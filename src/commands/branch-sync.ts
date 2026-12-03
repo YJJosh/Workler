@@ -230,6 +230,10 @@ function checkedOutBranches(repo: string): Set<string> {
 function syncBranch(repo: string, rootBranch: RootBranch, checkedOut: Set<string>): string {
   const { branch, sha } = rootBranch;
   const localSha = gitMaybe(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
+  // Also an unborn branch, which has no ref yet: a worktree on an orphan branch would see its files staged for deletion.
+  if (checkedOut.has(branch) && localSha !== sha) {
+    return 'skipped (checked out)';
+  }
 
   if (localSha === undefined) {
     try {
@@ -243,9 +247,6 @@ function syncBranch(repo: string, rootBranch: RootBranch, checkedOut: Set<string
   }
   if (localSha === sha) {
     return 'up-to-date';
-  }
-  if (checkedOut.has(branch)) {
-    return 'skipped (checked out)';
   }
   // A branch with local-only commits is never moved.
   if (gitMaybe(repo, ['merge-base', '--is-ancestor', localSha, sha]) === undefined) {

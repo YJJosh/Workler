@@ -314,8 +314,9 @@ function configCopyMatches(dir: string, groupRoot: string, projects: string[]): 
     if (content.equals(fs.readFileSync(group))) {
       return true;
     }
+    // The copy's own members and the group's: an edit to the copy's project lines must not hide the clone holding the hash.
     const recorded = new Set(
-      workspaceProjects(dir, projects).flatMap((project) => {
+      [...new Set([...workspaceProjects(dir, projects), ...projects])].flatMap((project) => {
         const member = memberPath(dir, project);
         const hash = hasIndependentGitDirectory(member) ? gitMaybe(member, ['config', '--local', '--get', CONFIG_COPY_HASH_KEY]) : undefined;
         return hash ? [hash] : [];

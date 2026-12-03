@@ -336,13 +336,14 @@ test('init skips a repository whose name cannot be written to .workler, and says
   makeRepoAt(path.join(root, odd));
   makeRepoAt(path.join(root, slashed));
   makeRepoAt(path.join(root, 'has space'));
+  makeRepoAt(path.join(root, 'api:old'));
 
   // Quoting covers a space or one kind of quote; both kinds cannot be spelled.
   // Neither can a backslash: the parser would read `back\slash` as `back/slash`.
   const result = api.initProject(root);
   assert.deepStrictEqual(result.projects, ['has space', 'projects/api']);
   assert.deepStrictEqual(result.discoveredProjects, ['has space', 'projects/api']);
-  assert.deepStrictEqual(result.unwritableProjects, [slashed, odd]);
+  assert.deepStrictEqual(result.unwritableProjects, ['api:old', slashed, odd]);
   assert.ok(fs.readFileSync(result.configPath, 'utf8').includes('\nproject "has space"\n'));
   const info = api.inspectProject(root);
   assert.strictEqual(info.configError, undefined);
@@ -1658,10 +1659,13 @@ test('an edited .workler copy inside a group workspace counts as local data', (t
   assert.deepStrictEqual(api.removeWorkspace(root, 'feat'), { name: 'feat', path: again });
   assert.strictEqual(fs.existsSync(again), false);
 
-  // Project lines edited in the copy are local data too.
+  // Project lines edited in the copy are local data too, even when the edit drops every member that holds the hash.
   const third = api.createWorkspace(root, { name: 'feat' }).path;
   fs.appendFileSync(path.join(third, '.workler'), 'project extra\n');
   assert.throws(() => api.removeWorkspace(root, 'feat'), (error) => error.code === 'WORKSPACE_DIRTY' && /\.workler: differs/.test(error.message));
+  const original = fs.readFileSync(path.join(root, '.workler'), 'utf8');
+  fs.writeFileSync(path.join(third, '.workler'), original.replace(/^\s*project .*$/gm, '').concat('project scratch\n'));
+  assert.throws(() => api.removeWorkspace(root, 'feat'), (error) => error.code === 'WORKSPACE_DIRTY');
 });
 
 test('a .workler copy replaced by a symbolic link counts as local data, even when its target matches', (t) => {

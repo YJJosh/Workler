@@ -199,3 +199,9 @@ test('init inside a workspace keeps the parent and name its add recorded', (t) =
   assert.strictEqual(git(workspace.path, 'config', 'workler.name'), 'kept');
   assert.strictEqual(api.resolveWorkspacePath(root, 'kept'), workspace.path);
 });
+
+test('a tag named like the current branch does not hide a branch path clash', (t) => {
+  const root = makeProject(t);
+  git(root, 'tag', 'main');
+  assert.throws(() => api.createWorkspace(root, { name: 'topic', branch: 'main/topic' }), (error) => error.code === 'BRANCH_EXISTS');
+});
