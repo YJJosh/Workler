@@ -542,7 +542,8 @@ export function sameWorkspaceName(left: string, right: string): boolean {
 }
 
 export function findWorkspace(root: string, name: string): Workspace {
-  const workspace = listWorkspaces(root).find((item) => sameWorkspaceName(item.name, name));
+  const workspaces = listWorkspaces(root);
+  const workspace = workspaces.find((item) => item.name === name) ?? workspaces.find((item) => sameWorkspaceName(item.name, name));
   if (!workspace) {
     throw new WorklerError('WORKSPACE_NOT_FOUND', `workspace not found: ${name}${insideWorkspaceHint(root)}`, { name });
   }

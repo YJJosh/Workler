@@ -202,3 +202,26 @@ test('remove names a folder in .workspaces that is not a clone instead of saying
   assert.match(result.stderr, /plain is not a Workler clone/);
   assert.ok(fs.existsSync(path.join(root, '.workspaces', 'plain')));
 });
+
+test('a locked linked worktree whose folder is away still blocks remove; a prunable one does not', (t) => {
+  const root = makeProject(t);
+  const workspace = api.createWorkspace(root, { name: 'away' });
+  const base = makeTempDir(t);
+  git(workspace.path, 'worktree', 'add', '-q', path.join(base, 'locked'), '-b', 'locked');
+  git(workspace.path, 'worktree', 'lock', path.join(base, 'locked'));
+  fs.rmSync(path.join(base, 'locked'), { recursive: true, force: true });
+  assertRefused(root, 'away', 'WORKSPACE_DIRTY', /linked git worktree: .*locked/);
+
+  git(workspace.path, 'worktree', 'unlock', path.join(base, 'locked'));
+  assert.strictEqual(api.removeWorkspace(root, 'away').name, 'away');
+});
+
+test('remove prefers the workspace spelled exactly as given', { skip: process.platform !== 'linux' }, (t) => {
+  const root = makeProject(t);
+  const composed = api.createWorkspace(root, { name: 'café', branch: 'composed' });
+  const decomposed = path.join(root, '.workspaces', 'café');
+  fs.cpSync(composed.path, decomposed, { recursive: true });
+  fs.writeFileSync(path.join(decomposed, 'keep.txt'), 'keep\n');
+  assert.strictEqual(api.removeWorkspace(root, 'café').path, composed.path);
+  assert.ok(fs.existsSync(path.join(decomposed, 'keep.txt')));
+});

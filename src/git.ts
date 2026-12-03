@@ -333,14 +333,28 @@ function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
   return entries;
 }
 
-// Linked `git worktree`s keep their HEAD and index inside this clone's .git, so deleting it breaks them.
+// Linked `git worktree`s keep their HEAD and index inside this clone's .git, so deleting it breaks them. Only one Git
+// marks prunable (its folder is gone and it is not locked, as one on an unmounted drive would be) holds nothing.
 function linkedWorktrees(repo: string): LocalDataEntry[] | undefined {
+  // Not -z, which needs Git 2.36; records end with a blank line. Before 2.31 nothing is marked prunable, which only
+  // makes this stricter.
   const listed = gitMaybeUntrimmed(repo, [...NO_FSMONITOR, 'worktree', 'list', '--porcelain']);
   if (listed === undefined) {
     return undefined;
   }
-  const paths = listed.split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length));
-  return paths.slice(1).filter((worktree) => fs.existsSync(worktree)).map((worktree) => ({ path: worktree, kind: 'worktree' as const }));
+  const records: string[][] = [[]];
+  for (const field of listed.split(/\r?\n/)) {
+    if (field === '') {
+      records.push([]);
+    } else {
+      records[records.length - 1].push(field);
+    }
+  }
+  return records
+    .filter((record) => record.length > 0)
+    .slice(1)
+    .filter((record) => !record.some((field) => field === 'prunable' || field.startsWith('prunable ')))
+    .map((record) => ({ path: (record.find((field) => field.startsWith('worktree ')) ?? 'worktree ?').slice('worktree '.length), kind: 'worktree' as const }));
 }
 
 /** A submodule's repository inside a clone's `.git/modules`, and its checked-out work tree when there is one. */

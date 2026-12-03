@@ -62,9 +62,13 @@ export function removeWorkspace(
   const info = requireProject(rootInput);
 
   return withProjectLocks(lockRootsOf(info), `remove ${name}`, () => {
-    const recorded = targetWorkspaces(info.root).find((candidate) => sameWorkspaceName(candidate.name, name) && candidate.state !== 'elsewhere');
+    // An exact name first: Linux file systems can hold both Unicode forms of one name as two folders.
+    const records = targetWorkspaces(info.root).filter((candidate) => candidate.state !== 'elsewhere');
+    const recorded = records.find((candidate) => candidate.name === name) ?? records.find((candidate) => sameWorkspaceName(candidate.name, name));
     const atTarget = (found: string) => options.target === undefined || namesRecordedPath(options.target, canonicalPath(found));
-    const named = listWorkspaces(info.root).filter((candidate) => sameWorkspaceName(candidate.name, name));
+    const listed = listWorkspaces(info.root);
+    const exact = listed.filter((candidate) => candidate.name === name);
+    const named = exact.length > 0 ? exact : listed.filter((candidate) => sameWorkspaceName(candidate.name, name));
     const workspace = named.find((candidate) => atTarget(candidate.path)) ?? (options.target === undefined ? named[0] : undefined);
     const recordAsked = recorded !== undefined && recorded.state !== 'clone' && (options.target === undefined ? workspace === undefined : atTarget(recorded.path));
     if (recorded !== undefined && recordAsked) {
