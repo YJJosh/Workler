@@ -1,0 +1,124 @@
+name: standalone binaries
+
+# Builds the standalone workler executables (Node.js single executable applications, no Node.js needed to run
+# them) on each target's own runner, runs the whole test suite against each one, runs it with no Node.js on PATH,
+# and installs it through the install script. ci.yml calls this on every change; prepare-release.yml calls it for
+# the exact commit it releases and attaches the uploaded archives to the draft.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build; empty builds the commit that started the calling workflow.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: darwin-arm64, archive: workler-darwin-arm64.tar.gz }
+          - { os: macos-15-intel, target: darwin-x64, archive: workler-darwin-x64.tar.gz }
+          - { os: ubuntu-latest, target: linux-x64, archive: workler-linux-x64.tar.gz }
+          - { os: ubuntu-24.04-arm, target: linux-arm64, archive: workler-linux-arm64.tar.gz }
+          - { os: windows-latest, target: windows-x64, archive: workler-windows-x64.zip }
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      # The binary embeds this exact Node.js, so it comes from the pin, never from a range.
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: scripts/binary-node-version
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the binary
+        run: npm run build:binary
+
+      - name: Unpack the archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release/unpacked
+          if [ "${{ runner.os }}" = Windows ]; then
+            pwsh -NoProfile -Command "Expand-Archive -Path release/${{ matrix.archive }} -DestinationPath release/unpacked"
+            echo "WORKLER_BIN=$(cygpath -w "$PWD/release/unpacked/workler.exe")" >> "$GITHUB_ENV"
+          else
+            tar -xzf "release/${{ matrix.archive }}" -C release/unpacked
+            echo "WORKLER_BIN=$PWD/release/unpacked/workler" >> "$GITHUB_ENV"
+          fi
+          echo "WORKLER_VERSION_EXPECTED=$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
+
+      # The CLI tests start the binary instead of `node dist/cli.js`; API tests still load dist/.
+      - name: Test suite against the binary
+        shell: bash
+        env:
+          WORKLER_TEST_BIN: ${{ env.WORKLER_BIN }}
+        run: node test/run.js
+
+      # Debian slim has no Node.js and no libatomic, which some Node.js builds need.
+      - name: Smoke test without Node.js (Linux container)
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm \
+            -v "$PWD/release/unpacked:/opt/workler:ro" -v "$PWD/scripts:/scripts:ro" \
+            debian:bookworm-slim sh -c '
+              set -e
+              apt-get update -qq >/dev/null
+              apt-get install -y -qq --no-install-recommends git >/dev/null
+              sh /scripts/binary-smoke.sh /opt/workler/workler "$0"
+            ' "$WORKLER_VERSION_EXPECTED"
+
+      - name: Smoke test without Node.js (macOS)
+        if: runner.os == 'macOS'
+        run: env -i HOME="$HOME" PATH=/usr/bin:/bin sh scripts/binary-smoke.sh "$WORKLER_BIN" "$WORKLER_VERSION_EXPECTED"
+
+      # Git for Windows' own folders plus System32: no hosted-tool or Program Files Node.js.
+      - name: Smoke test without Node.js (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: PATH="/mingw64/bin:/usr/bin:/c/Windows/System32:/c/Windows" sh scripts/binary-smoke.sh "$WORKLER_BIN" "$WORKLER_VERSION_EXPECTED"
+
+      # The installers download from a local server here; on a release they read the same files from GitHub.
+      - name: Install through the install script
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release/serve
+          cp "release/${{ matrix.archive }}" release/serve/
+          (cd release/serve && sha256sum "${{ matrix.archive }}" > SHA256SUMS 2>/dev/null || shasum -a 256 "${{ matrix.archive }}" > SHA256SUMS)
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} -m http.server 8765 --bind 127.0.0.1 --directory release/serve > /dev/null 2>&1 &
+          for _ in 1 2 3 4 5 6 7 8 9 10; do curl -fsS -o /dev/null http://127.0.0.1:8765/SHA256SUMS && break; sleep 1; done
+          export WORKLER_DOWNLOAD_BASE=http://127.0.0.1:8765
+          if [ "${{ runner.os }}" = Windows ]; then
+            export WORKLER_INSTALL_DIR="$(cygpath -w "$RUNNER_TEMP/workler-bin")" WORKLER_NO_MODIFY_PATH=1
+            pwsh -NoProfile -Command "Get-Content -Raw scripts/install.ps1 | Invoke-Expression"
+            installed="$("$RUNNER_TEMP/workler-bin/workler.exe" --version)"
+          else
+            export WORKLER_INSTALL_DIR="$RUNNER_TEMP/workler-bin"
+            sh scripts/install.sh
+            installed="$("$RUNNER_TEMP/workler-bin/workler" --version)"
+          fi
+          test "$installed" = "$WORKLER_VERSION_EXPECTED"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: workler-${{ matrix.target }}
+          path: release/${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 7

@@ -1,7 +1,8 @@
 name: prepare release
 
-# Merge the package version bump through a PR first. This workflow only tags
-# the verified main commit and creates a draft; it never writes to main.
+# Merge the package version bump through a PR first. This workflow verifies
+# main, builds the standalone binaries from that exact commit, then tags it and
+# creates a draft with the binaries attached; it never writes to main.
 on:
   workflow_dispatch:
     inputs:
@@ -11,15 +12,17 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: prepare-release
   cancel-in-progress: false
 
 jobs:
-  prepare:
+  verify:
     runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.verified.outputs.sha }}
 
     steps:
       - name: Checkout main
@@ -86,19 +89,68 @@ jobs:
           npm run docs:build
           npm pack --dry-run
 
-      - name: Tag the verified main commit
-        id: release_tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ inputs.version }}
+      - name: Record the verified commit
+        id: verified
         run: |
           set -euo pipefail
           # Verification must not change the tracked contents being released.
           git diff --exit-code
           git diff --cached --exit-code
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+  binaries:
+    needs: verify
+    uses: ./.github/workflows/binaries.yml
+    with:
+      ref: ${{ needs.verify.outputs.sha }}
+
+  release:
+    needs: [verify, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout the verified commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      - name: Download the binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: workler-*
+          path: assets
+          merge-multiple: true
+
+      # SHA256SUMS lists every asset the install scripts and users download.
+      - name: Collect the release assets
+        run: |
+          set -euo pipefail
+          cp scripts/install.sh scripts/install.ps1 assets/
+          cd assets
+          test "$(ls workler-* | wc -l)" = 5
+          sha256sum workler-* install.sh install.ps1 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: assets/*
+
+      - name: Tag the verified main commit
+        id: release_tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_SHA: ${{ needs.verify.outputs.sha }}
+        run: |
+          set -euo pipefail
           gh auth setup-git
-          release_sha="$(git rev-parse HEAD)"
+          release_sha="$RELEASE_SHA"
           tag="v${RELEASE_VERSION}"
           existing_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq .object.sha 2>/dev/null)" || existing_sha=""
           if [ -n "$existing_sha" ]; then
@@ -128,8 +180,9 @@ jobs:
             --title "Workler ${tag}" \
             --notes "<!-- release-sha:${RELEASE_SHA} -->" \
             --generate-notes \
-            --draft
+            --draft \
+            assets/*
 
           url="$(gh release view "$tag" --json url --jq .url)"
           echo "Draft release: ${url}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Review the generated notes without removing the hidden release-sha comment, then publish the release to start npm publishing." >> "$GITHUB_STEP_SUMMARY"
+          echo "Review the generated notes without removing the hidden release-sha comment, then publish the release to start npm publishing. The standalone binaries, SHA256SUMS and install scripts are already attached." >> "$GITHUB_STEP_SUMMARY"

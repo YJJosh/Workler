@@ -65,6 +65,10 @@ jobs:
       - name: Check package contents
         run: npm pack --dry-run
 
+  binaries:
+    name: standalone binaries
+    uses: ./.github/workflows/binaries.yml
+
   docs:
     name: docs build
     runs-on: ubuntu-latest
