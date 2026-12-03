@@ -641,3 +641,29 @@ test('git clone failures use the API SETUP_FAILED contract and leave no lock', (
   );
   assert.strictEqual(fs.existsSync(api.projectLockPath(root)), false);
 });
+
+test('rule paths with Windows aliases of .git, streams or drive-relative parts are rejected', (t) => {
+  const root = makeProject(t);
+  api.createWorkspace(root, { name: 'aliases' });
+  for (const rule of ['copy .git./config\n', 'copy ".git /config"\n', 'copy GIT~1/config\n', 'copy C:outside.txt\n',
+    'copy notes.txt:stream\n', 'copy .workspaces./x\n', 'setup --if-missing "vendor " echo hi\n']) {
+    fs.writeFileSync(path.join(root, '.workler'), rule);
+    const result = runCli(root, 'apply', 'aliases', '--force');
+    assert.strictEqual(result.status, 1, rule);
+    assert.match(result.stderr, /workler: \.workler:1:/, rule);
+  }
+});
+
+test('a setup guard reached through a linked folder is refused, not tested outside', { skip: process.platform === 'win32' }, (t) => {
+  const outside = makeTempDir(t);
+  fs.writeFileSync(path.join(outside, 'stamp'), 'x\n');
+  const root = makeProject(t, { workler: `setup --if-missing ext/stamp ${NODE} -e "require('fs').writeFileSync('ran','')"\n` });
+  fs.symlinkSync(outside, path.join(root, 'ext'));
+  git(root, 'add', 'ext');
+  git(root, 'commit', '-qm', 'link ext');
+
+  const result = runCli(root, 'add', 'guarded');
+  assert.strictEqual(result.status, 1);
+  assert.match(result.stderr, /ext\/stamp is reached through the link .*ext, and Workler only checks paths inside the workspace/);
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'guarded', 'ran')));
+});

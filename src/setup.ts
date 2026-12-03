@@ -5,7 +5,7 @@ import path from 'node:path';
 import { readSetupCommands } from './config';
 import { PACKAGE_NAME, SEED_OUTPUT_KEY, SETUP_OUTPUT_KEY, SETUP_RECORD_FILE } from './constants';
 import { WorklerError } from './errors';
-import { pathsReferToSameLocation } from './fs-utils';
+import { findSymlinkAncestor, pathsReferToSameLocation } from './fs-utils';
 import { git, gitConfigUnset, gitMaybeUntrimmed, hasIndependentGitDirectory, withoutRepositoryVariables } from './git';
 import type { SetupCommand } from './types';
 
@@ -357,8 +357,9 @@ export interface PendingGuard {
 /** Warns for each pending guard whose path is still missing now that setup has finished. */
 export function settleGuards(pending: PendingGuard[], options: SetupOptions = {}): void {
   for (const guard of pending) {
-    if (entryExists(guard.guardPath)) {
-      if (guard.setup.ifMissing !== undefined && fs.existsSync(guard.guardPath)) {
+    // A link the command left dangling is missing too: the next run would refuse it.
+    if (fs.existsSync(guard.guardPath)) {
+      if (guard.setup.ifMissing !== undefined) {
         recordSetupOutput(guard.target, guard.setup.ifMissing, guard.guardPath);
       }
       continue;
@@ -385,6 +386,17 @@ export function runSetupCommands(target: SetupTarget, options: SetupOptions = {}
   for (const [index, setup] of commands.entries()) {
     // Checked here, not by the shell, so the guard means the same everywhere.
     const guardPath = setup.ifMissing === undefined ? undefined : path.join(target.path, ...setup.ifMissing.split('/'));
+    // A link on the way (a committed `vendor -> /elsewhere`) would make the guard test a path outside the workspace.
+    const linkedParent = guardPath === undefined ? undefined : findSymlinkAncestor(target.path, guardPath);
+    if (linkedParent !== undefined) {
+      outcome.results.push({ command: setup.command, status: 'failed' });
+      throw new WorklerError(
+        'SETUP_COMMAND_FAILED',
+        `setup command not run in ${target.path}: ${setup.command}\n` +
+          `  ${setup.ifMissing} is reached through the link ${linkedParent}, and Workler only checks paths inside the workspace`,
+        { ...where, command: setup.command, index, commandCount: commands.length, results: outcome.results, ifMissing: setup.ifMissing, cause: 'linked parent' },
+      );
+    }
     if (guardPath !== undefined && fs.existsSync(guardPath)) {
       options.onSetupSkip?.(setup, index, commands.length);
       outcome.results.push({ command: setup.command, status: 'skipped', ifMissing: setup.ifMissing });

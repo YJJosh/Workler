@@ -71,7 +71,8 @@ Paths are relative to the project root and must stay inside the project. Rejecte
 | Absolute path | `absolute paths are not allowed: "..."` |
 | Contains `..` | `paths with ".." are not allowed: "..."` |
 | `.` / the project root | `managing the project/workspace root is not allowed` |
-| `.git` (including `./.git` and case variants) | `managing .git is not allowed` |
+| A part ending in a dot or a space, or holding `:` (Windows reads `.git.` as `.git`, `name:stream` as an NTFS stream, `C:x` as a path on drive C) | `path parts cannot end with a dot or a space or contain ":": "..."` |
+| `.git` (including `./.git`, case variants and the 8.3 alias `GIT~1`) | `managing .git is not allowed` |
 | `.workspaces` (including `./.workspaces`) | `managing .workspaces is not allowed` |
 | `.worktrees` (the folder of older projects) | `managing .worktrees is not allowed` |
 | Empty path | `empty path` |
