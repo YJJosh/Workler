@@ -9,7 +9,7 @@ import { ancestorReason, foreignMemberReason, groupWorkspaceExtras, inspectMembe
 import { assessHistory, describeHistory, historyAdvice, historyLabel } from '../history';
 import { withProjectLocks } from '../lock';
 import { recordedOutputs } from '../setup';
-import { forgetTargetWorkspace, listWorkspaces, namesRecordedPath, sameWorkspaceName, targetWorkspaces, validateWorkspaceName } from '../workspaces';
+import { forgetTargetWorkspace, insideWorkspaceHint, listWorkspaces, namesRecordedPath, sameWorkspaceName, targetWorkspaces, validateWorkspaceName } from '../workspaces';
 import { lockRootsOf, requireProject } from './project';
 
 export interface RemoveWorkspaceOptions {
@@ -94,7 +94,7 @@ export function removeWorkspace(
       throw new WorklerError(
         'WORKSPACE_NOT_FOUND',
         options.target === undefined || named.length === 0
-          ? `workspace not found: ${name}`
+          ? `workspace not found: ${name}${insideWorkspaceHint(info.root)}`
           : `workspace ${name} is at ${named[0].path}, not ${options.target}`,
         { name, ...(options.target === undefined ? {} : { target: options.target }) },
       );

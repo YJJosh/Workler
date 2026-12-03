@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { parseCommandArgs } from '../cli-utils';
 import { readRules } from '../config';
-import { MAIN_WORKSPACE_NAME, PACKAGE_NAME } from '../constants';
+import { CONFIG_FILE, MAIN_WORKSPACE_NAME, PACKAGE_NAME } from '../constants';
 import { inspectProject, lockRootsOf, lockRootsWithSourcesOf, mergeLockRoots, requireProject } from '../core/project';
 import type { ProjectInfo } from '../core/project';
 import { inspectMember, memberPath, notACloneReason, requireDeclaredProject, sourceBrokenReason, splitWorkspaceAddress, workspaceProjects } from '../groups';
@@ -104,7 +104,15 @@ export function applyCommand(args: string[]): void {
     maxPositionals: 1,
   });
   if (parsed.help) {
-    console.log(`usage: ${usage}`);
+    console.log(`usage: ${usage}
+
+Re-applies the ${CONFIG_FILE} copy, link and seed rules to an existing workspace
+(no setup commands; "${PACKAGE_NAME} setup" runs those). Bare "apply" inside a
+workspace refreshes it from its parent; --all does every workspace.
+  --copy-links     copy what "link" rules would symlink, and remember that
+  --no-copy-links  go back to symlinks (existing copies need --force)
+  --force          replace destinations that already exist and differ
+  --dry-run        print what would change without changing anything`);
     return;
   }
 
@@ -184,8 +192,11 @@ export function applyCommand(args: string[]): void {
 
   const info = name ? requireProject(root) : undefined;
   const address = info?.isGroup ? splitWorkspaceAddress(name) : { workspace: name, project: undefined };
-  if (!info || !address.workspace || address.workspace === MAIN_WORKSPACE_NAME) {
-    throw new Error('apply needs a workspace name when run from the main project, or use --all');
+  if (address.workspace === MAIN_WORKSPACE_NAME) {
+    throw new Error('refusing to apply rules to main workspace: rules copy from main into a workspace');
+  }
+  if (!info || !address.workspace) {
+    throw new Error(name ? `not a workspace name: ${name}` : 'apply needs a workspace name when run from the main project, or use --all');
   }
 
   runWithOptionalLock(lockRootsWithSourcesOf(info), `apply ${name}`, dryRun, () => {

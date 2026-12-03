@@ -9,7 +9,10 @@ import { hasGroupConfig } from '../groups';
 import { assertNoArgs } from '../cli-utils';
 
 export function initCommand(args: string[]): void {
-  if (assertNoArgs(args, 'init')) return;
+  if (assertNoArgs(args, 'init', `Prepares the project: writes a commented starter ${CONFIG_FILE} when there is none, creates
+the workspaces folder and ignores it (.git/info/exclude, or .gitignore outside Git).
+In a plain folder holding several repositories it writes "project" lines for them,
+making the folder a project group. Safe to run again; optional before "add".`)) return;
 
   const cwd = process.cwd();
   // A plain folder that holds or declares repositories is a group, even

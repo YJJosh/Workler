@@ -1,10 +1,12 @@
 import { assertNoArgs } from '../cli-utils';
 import { listWorkspaceInfos } from '../core/list';
 import type { WorkspaceInfo } from '../core/list';
+import { PACKAGE_NAME } from '../constants';
 import { findWorklerRoot } from '../workspaces';
 
 export function listCommand(args: string[]): void {
-  if (assertNoArgs(args, 'list')) return;
+  if (assertNoArgs(args, 'list', `Lists the main project and its workspaces: name, branch (or short commit when
+detached) and path. "${PACKAGE_NAME} status" adds upstream, file state and history.`)) return;
   const root = findWorklerRoot(process.cwd());
   const rows = listWorkspaceInfos(root)
     // Plain directories are hidden; clones git cannot read still show, with '?'.

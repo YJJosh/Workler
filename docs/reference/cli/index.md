@@ -4,7 +4,7 @@
 workler <command> [arguments] [flags]
 ```
 
-Every command also accepts `-h`/`--help`. `workler help` prints a concise command overview; the command pages below provide the full reference.
+Every command also accepts `-h`/`--help` (`workler help <command>` is the same). `workler help` prints a concise command overview; the command pages below provide the full reference.
 
 ## Workspace commands
 
@@ -34,7 +34,7 @@ These operate on the main project **and every workspace** at once:
 | Command | What it does |
 | --- | --- |
 | [`workler shell-init`](/reference/cli/shell-init) | Print the `wcd` shell function |
-| `workler help` | Print the command overview and documentation link |
+| `workler help [command]` | Print the command overview and documentation link, or one command's help |
 | `workler --version` | Print the version and exit (also `-v`, `workler version`) |
 
 `--version` prints the bare version on one line (for example `0.2.2`), the way `npm --version` does, so it can be read by a script without stripping a prefix.
@@ -48,8 +48,10 @@ These operate on the main project **and every workspace** at once:
 | `--force` | `add`, `apply` | Replace destinations that already exist and differ |
 | `--force` | `remove` | Destructively bypass local-file and commit-preservation checks; no backup |
 | `--no-setup` | `add` | Skip the `setup` commands (`workler setup <name>` runs them later) |
+| `--target <path>` | `add` | Clone to `<path>` instead of `.workspaces/<name>` |
+| `--target <path>` | `remove` | Refuse unless the workspace is at `<path>` |
 
-Flags take values as `--flag value` or `--flag=value`. Errors go to stderr and exit with a non-zero status, prefixed `workler:`.
+Flags take values as `--flag value` or `--flag=value` (an empty value is an error). After `--`, every argument is a name, not a flag: `workler remove -- -old` removes a workspace an older Workler let you name `-old`. Errors go to stderr and exit with a non-zero status, prefixed `workler:`.
 
 ## Where commands run
 

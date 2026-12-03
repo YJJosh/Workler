@@ -544,9 +544,17 @@ export function sameWorkspaceName(left: string, right: string): boolean {
 export function findWorkspace(root: string, name: string): Workspace {
   const workspace = listWorkspaces(root).find((item) => sameWorkspaceName(item.name, name));
   if (!workspace) {
-    throw new WorklerError('WORKSPACE_NOT_FOUND', `workspace not found: ${name}`, { name });
+    throw new WorklerError('WORKSPACE_NOT_FOUND', `workspace not found: ${name}${insideWorkspaceHint(root)}`, { name });
   }
   return workspace;
+}
+
+/** For a not-found message: names run inside a workspace address that workspace's own nested workspaces. */
+export function insideWorkspaceHint(root: string): string {
+  const parent = parentProject(root);
+  return parent === undefined
+    ? ''
+    : `\n(you are inside the workspace ${root}, where names mean its own nested workspaces; run workler in ${parent} to reach the others)`;
 }
 
 // Remembered so a later plain `apply` keeps the copies instead of reporting

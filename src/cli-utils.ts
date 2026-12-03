@@ -8,14 +8,12 @@ export function requireValue(args: string[], index: number, option: string): str
   return value;
 }
 
-/** Returns true when help was printed, so the caller stops before any discovery. */
-export function assertNoArgs(args: string[], command: string): boolean {
-  if (args.length === 1 && (args[0] === '-h' || args[0] === '--help')) {
-    console.log(`usage: ${PACKAGE_NAME} ${command}`);
+/** Returns true when help was printed, so the caller stops before any discovery. `details` follows the usage line. */
+export function assertNoArgs(args: string[], command: string, details?: string): boolean {
+  const usage = `${PACKAGE_NAME} ${command}`;
+  if (parseCommandArgs(args, { command, usage, minPositionals: 0, maxPositionals: 0 }).help) {
+    console.log(`usage: ${usage}${details === undefined ? '' : `\n\n${details}`}`);
     return true;
-  }
-  if (args.length > 0) {
-    throw new Error(`usage: ${PACKAGE_NAME} ${command}`);
   }
   return false;
 }
@@ -45,6 +43,12 @@ export function parseCommandArgs(args: string[], spec: CommandArgsSpec): ParsedC
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
 
+    // Everything after `--` is a name, so a workspace whose name starts with "-" can still be addressed.
+    if (arg === '--') {
+      positionals.push(...args.slice(i + 1));
+      break;
+    }
+
     if (arg === '-h' || arg === '--help') {
       return { flags, positionals, help: true };
     }
@@ -56,7 +60,11 @@ export function parseCommandArgs(args: string[], spec: CommandArgsSpec): ParsedC
 
     const valueFlag = valueFlags.find((flag) => arg === flag || arg.startsWith(`${flag}=`));
     if (valueFlag) {
-      flags[valueFlag.slice(2)] = arg === valueFlag ? requireValue(args, ++i, valueFlag) : arg.slice(valueFlag.length + 1);
+      const value = arg === valueFlag ? requireValue(args, ++i, valueFlag) : arg.slice(valueFlag.length + 1);
+      if (value === '') {
+        throw new Error(`${valueFlag} needs a value`);
+      }
+      flags[valueFlag.slice(2)] = value;
       continue;
     }
 

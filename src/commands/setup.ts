@@ -1,5 +1,5 @@
 import { parseCommandArgs } from '../cli-utils';
-import { MAIN_WORKSPACE_NAME, PACKAGE_NAME } from '../constants';
+import { CONFIG_FILE, MAIN_WORKSPACE_NAME, PACKAGE_NAME } from '../constants';
 import { inspectProject } from '../core/project';
 import { setupCommandCount, setupWorkspace } from '../core/setup';
 import { memberPath, sourceBrokenReason } from '../groups';
@@ -23,7 +23,11 @@ export function setupCommand(args: string[]): void {
     maxPositionals: 1,
   });
   if (parsed.help) {
-    console.log(`usage: ${usage}`);
+    console.log(`usage: ${usage}
+
+Runs the ${CONFIG_FILE} "setup" commands in an existing workspace again, without
+touching its files ("${PACKAGE_NAME} apply" re-applies the rules). A "setup --if-missing <path>"
+line is skipped while its path exists. Bare "setup" inside a workspace runs its own.`);
     return;
   }
 

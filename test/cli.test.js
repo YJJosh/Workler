@@ -222,3 +222,65 @@ test('status and sync run on a fresh workspace', (t) => {
   assert.strictEqual(sync.status, 0);
   assert.match(sync.stdout, /skipped \(no origin remote\)/);
 });
+
+test('argument parsing is the same for every command', (t) => {
+  const root = makeRepo(t);
+  runCli(root, 'init');
+  for (const [args, pattern] of [
+    [['path', '--bogus'], /unknown path option: --bogus/],
+    [['init', '--bogus'], /unknown init option: --bogus/],
+    [['list', '--bogus'], /unknown list option: --bogus/],
+    [['shell-init', 'bash'], /usage: workler shell-init/],
+    [['version', 'extra'], /usage: workler version/],
+    [['--version', '--bogus'], /unknown version option: --bogus/],
+    [['help', '--bogus'], /usage: workler help \[command\]/],
+    [['add', 'feat', '--branch='], /--branch needs a value/],
+    [['remove', 'feat', '--target='], /--target needs a value/],
+  ]) {
+    const result = runCli(root, ...args);
+    assert.strictEqual(result.status, 1, args.join(' '));
+    assert.match(result.stderr, pattern, args.join(' '));
+  }
+  const help = runCli(root, 'help', 'apply');
+  assert.strictEqual(help.status, 0);
+  assert.match(help.stdout, /^usage: workler apply/m);
+  assert.match(help.stdout, /--no-copy-links/);
+});
+
+test('-- ends the options, so an old workspace named like an option can be removed', { skip: process.platform === 'win32' }, (t) => {
+  const root = makeRepo(t);
+  runCli(root, 'init');
+  runCli(root, 'add', 'legacy');
+  fs.renameSync(path.join(root, '.workspaces', 'legacy'), path.join(root, '.workspaces', '-legacy'));
+  git(path.join(root, '.workspaces', '-legacy'), 'config', 'workler.name', '-legacy');
+  assert.match(runCli(root, 'list').stdout, /^-legacy /m);
+  const result = runCli(root, 'remove', '--', '-legacy');
+  assert.strictEqual(result.status, 0, result.stderr);
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', '-legacy')));
+});
+
+test('apply main and other non-names get their own errors', (t) => {
+  const root = makeRepo(t);
+  runCli(root, 'init');
+  runCli(root, 'add', 'feat');
+  assert.match(runCli(root, 'apply', 'main').stderr, /refusing to apply rules to main workspace/);
+  assert.match(runCli(path.join(root, '.workspaces', 'feat'), 'apply', 'main').stderr, /refusing to apply rules to main workspace/);
+});
+
+test('a name not found inside a workspace says where the others are', (t) => {
+  const root = makeRepo(t);
+  runCli(root, 'init');
+  runCli(root, 'add', 'one');
+  runCli(root, 'add', 'two');
+  const result = runCli(path.join(root, '.workspaces', 'one'), 'path', 'two');
+  assert.strictEqual(result.status, 1);
+  assert.match(result.stderr, /workspace not found: two\n\(you are inside the workspace .*one, where names mean its own nested workspaces; run workler in .* to reach the others\)/);
+});
+
+test('shell-init never writes an unsafe invoked name into shell code', { skip: process.platform === 'win32' }, (t) => {
+  const aliasPath = path.join(path.dirname(CLI), 'my workler$(id).js');
+  t.after(() => fs.rmSync(aliasPath, { force: true }));
+  fs.copyFileSync(CLI, aliasPath);
+  const result = spawnSync(process.execPath, [aliasPath, 'shell-init'], { encoding: 'utf8' });
+  assert.ok(result.stdout.includes('dest="$(workler path "$1")"'), result.stdout + result.stderr);
+});
