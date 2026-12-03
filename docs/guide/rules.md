@@ -82,7 +82,7 @@ copied cache (mixed: 41,233 cloned, 12 copied)
 | --- | --- |
 | macOS (APFS) | One `clonefile` call clones the whole file or folder, reached through `osascript`, so Workler stays free of dependencies. Folder times are then set back to the source's. On another volume, on HFS+ or when `osascript` fails, Workler makes an ordinary copy and names the reason. |
 | Linux (Btrfs, XFS and other file systems with reflinks) | Each file is cloned on its own. When the file system refuses (ext4, tmpfs, another file system), the rest of the rule is copied instead, and a rule that cloned some files first reports `mixed` with both counts. |
-| Windows | Always an ordinary copy; junctions in the tree stay junctions. |
+| Windows | Always an ordinary copy; a folder link with an absolute target (every junction) is copied as a junction, other links as symlinks, and a relative folder link becomes a junction where Windows refuses symlinks (no Developer Mode or elevated shell). |
 
 Workler reports `cloned` only after the file system made a clone; it never claims one it did not verify, and it never falls back to a link. Symlinks are always copied as links, with their targets as written; modes and timestamps are kept (a macOS clone drops setuid and setgid bits). A tree holding sockets, FIFOs or device files cannot be copied: the rule fails and names the entry.
 
@@ -148,7 +148,7 @@ On macOS and Linux, links are relative symlinks, so a workspace keeps working if
 
 On Windows the behavior differs by source type, and it is worth knowing before you write a `link` rule:
 
-- **A directory source** (`link node_modules`) becomes a **junction**. Junctions need no elevation, but Windows stores their target as an **absolute** path — so moving the project directory breaks them. Re-run [`workler apply`](/reference/cli/apply) after a move to repoint them.
+- **A directory source** (`link node_modules`) becomes a **junction**. Junctions need no elevation, but Windows stores their target as an **absolute** path — so moving the project directory breaks them. Run [`workler apply <name> --force`](/reference/cli/apply) (or `apply --all --force`) from the main project after a move to repoint them: a link to the old path is a conflict, and a bare `apply` inside the workspace cannot find its moved parent.
 - **A file source** (`link .env.local`) becomes a real symlink, which on Windows requires **Developer Mode or an elevated shell**. Without that privilege the rule fails with `EPERM`; Workler does not silently fall back to copying. Use `copy` instead for files if you would rather not enable Developer Mode.
 
 ## Re-applying rules

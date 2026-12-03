@@ -222,3 +222,16 @@ test('copy and seed work when the copied folder itself is read-only', (t) => {
     }
   }
 });
+
+test('a seeded folder keeps a folder link (a Windows junction) pointing where it pointed', (t) => {
+  const outside = makeTempDir(t);
+  fs.writeFileSync(path.join(outside, 'shared.txt'), 'shared\n');
+  const root = makeProject(t, { workler: 'seed deps\n' });
+  fs.mkdirSync(path.join(root, 'deps'));
+  fs.symlinkSync(outside, path.join(root, 'deps', 'ext'), process.platform === 'win32' ? 'junction' : undefined);
+
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  const link = path.join(ws.path, 'deps', 'ext');
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.strictEqual(fs.readFileSync(path.join(link, 'shared.txt'), 'utf8'), 'shared\n');
+});

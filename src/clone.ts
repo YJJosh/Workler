@@ -45,10 +45,7 @@ const CANNOT_CLONE = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'EINVAL', 'ENOSY
 export function copyTree(source: string, destination: string): TreeCopy {
   const disabled = cloningDisabled() ? `cloning disabled by ${NO_CLONE_VARIABLE}` : undefined;
   if (process.platform === 'win32') {
-    copyWithNode(source, destination);
-    // Node's lstat-based copy keeps file times but not folder times.
-    const scan = restoreFolderTimes(source, destination);
-    return { result: copiedResult(0, scan.files, disabled ?? 'no clone support on Windows'), venvs: scan.venvs };
+    return walkCopy(source, destination, disabled ?? 'no clone support on Windows');
   }
   if (disabled !== undefined) {
     return walkCopy(source, destination, disabled);
@@ -202,20 +199,6 @@ function noteEntry(scan: Scan, relative: string, entry: fs.Dirent): void {
   }
 }
 
-function copyWithNode(source: string, destination: string): void {
-  fs.cpSync(source, destination, {
-    recursive: true,
-    errorOnExist: true,
-    force: false,
-    preserveTimestamps: true,
-    // Newer Node's native copy follows Windows junctions; any filter forces the lstat-based JS path, which
-    // keeps them as links.
-    filter: () => true,
-    // Otherwise Node makes relative links (node_modules/.bin) absolute, pointing back into the source.
-    verbatimSymlinks: true,
-  });
-}
-
 interface WalkState {
   // Undefined while files are still tried as clones.
   reason?: string;
@@ -235,7 +218,7 @@ function walkCopy(source: string, destination: string, reason?: string): TreeCop
 function copyEntry(source: string, destination: string, relative: string, state: WalkState): void {
   const stat = fs.lstatSync(source);
   if (stat.isSymbolicLink()) {
-    fs.symlinkSync(fs.readlinkSync(source), destination);
+    copyLink(source, destination);
     return;
   }
   if (stat.isDirectory()) {
@@ -256,6 +239,32 @@ function copyEntry(source: string, destination: string, relative: string, state:
     state.venvs.push(path.posix.dirname(relative) === '.' ? '' : path.posix.dirname(relative));
   }
   fs.utimesSync(destination, stat.atime, stat.mtime);
+}
+
+// The link as written. On Windows a folder link with an absolute target (every junction, such as pnpm's) is made
+// a junction, and a relative one falls back to a junction where symlinks need Developer Mode or an elevated shell.
+function copyLink(source: string, destination: string): void {
+  const target = fs.readlinkSync(source);
+  if (process.platform === 'win32' && path.isAbsolute(target) && isDirectoryTarget(source)) {
+    fs.symlinkSync(target, destination, 'junction');
+    return;
+  }
+  try {
+    fs.symlinkSync(target, destination);
+  } catch (error) {
+    if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM' || !isDirectoryTarget(source)) {
+      throw error;
+    }
+    fs.symlinkSync(path.resolve(path.dirname(source), target), destination, 'junction');
+  }
+}
+
+function isDirectoryTarget(link: string): boolean {
+  try {
+    return fs.statSync(link).isDirectory();
+  } catch (_) {
+    return false;
+  }
 }
 
 function copyFile(source: string, destination: string, state: WalkState): void {
