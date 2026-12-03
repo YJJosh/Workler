@@ -74,3 +74,12 @@ The safety-first stance runs through the whole CLI:
 - [`workler sync`](/reference/cli/sync) only ever fast-forwards; dirty workspaces and diverged branches are skipped, never merged or rebased.
 - [`workler branch-sync`](/reference/cli/branch-sync) never moves a checked-out branch or one with local-only commits.
 - Untracked files created by rules never count as "dirty" for the tracked-only checks of `status` and `sync`. For `remove` it depends on the rule: a `copy` output stops blocking it only while it still matches its source (an edited copied `.env` is your data and blocks it), while a recorded `seed` output never blocks it, whatever it holds now. Any other untracked or ignored file does block `remove` — it is the one command that would delete it.
+
+## What Workler trusts
+
+Workler runs Git in the main project and in every workspace, and Git runs the programs a repository's own configuration names: hooks (`core.hooksPath`), `core.sshCommand`, credential helpers, `remote.<name>.uploadpack`. So:
+
+- Treat a workspace's `.git/config` like any repository's. A process that can write it (a coding agent sandboxed to the workspace folder, say) can make a later `workler fetch`, `sync` or `branch-sync` run a program as you. Workler turns off `core.fsmonitor` for its read-only checks (`list`, `status` and `remove`'s guard), so only commands that fetch or move branches run such programs; hooks keep working there on purpose.
+- With [shared packs](/guide/sync#shared-packs), a workspace's pack files are hardlinks of main's: one file on disk. Git never changes a pack in place, but a tool that writes into `.git/objects/pack` in a workspace changes main's copy too.
+- Setup commands in `.workler` run through a shell by design; review the file in a project you do not know, or pass `--no-setup` (see [Setup commands](/guide/setup)).
+- Workler ignores `GIT_DIR`, `GIT_WORK_TREE` and the other variables Git sets for hooks, so starting it from a hook or alias acts on the project it finds from the current folder, not on the caller's repository.

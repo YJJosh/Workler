@@ -53,8 +53,12 @@ function exists(file: string): boolean {
 // Partial clones fetch missing objects on demand and alternates borrow another store: either way a pack's
 // objects are not all there, and remove's history proof refuses both.
 function cannotShare(repo: string, objects: string): string | undefined {
-  if (exists(path.join(objects, 'info', 'alternates'))) {
+  if (exists(path.join(objects, 'info', 'alternates')) || exists(path.join(objects, 'info', 'http-alternates'))) {
     return 'uses alternates';
+  }
+  // A shallow repository's packs can hold commits whose parents it lacks, which would corrupt a full clone.
+  if (gitMaybe(repo, ['rev-parse', '--is-shallow-repository']) !== 'false') {
+    return 'is shallow';
   }
   if (gitMaybe(repo, ['config', '--get', 'extensions.partialclone'])) {
     return 'is a partial clone';

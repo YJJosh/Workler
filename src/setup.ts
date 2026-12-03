@@ -6,7 +6,7 @@ import { readSetupCommands } from './config';
 import { PACKAGE_NAME, SEED_OUTPUT_KEY, SETUP_OUTPUT_KEY, SETUP_RECORD_FILE } from './constants';
 import { WorklerError } from './errors';
 import { pathsReferToSameLocation } from './fs-utils';
-import { git, gitConfigUnset, gitMaybeUntrimmed, hasIndependentGitDirectory } from './git';
+import { git, gitConfigUnset, gitMaybeUntrimmed, hasIndependentGitDirectory, withoutRepositoryVariables } from './git';
 import type { SetupCommand } from './types';
 
 // Per stream, with `setupStdio: 'pipe'`.
@@ -114,7 +114,7 @@ export function setupEnvironment(target: SetupTarget): NodeJS.ProcessEnv {
     WORKLER_WORKSPACE_PATH: target.path,
     WORKLER_ROOT: target.root,
   };
-  for (const [name, value] of Object.entries(process.env)) {
+  for (const [name, value] of Object.entries(withoutRepositoryVariables(process.env))) {
     if (!isPackageManagerVariable(name) && !(name in env)) {
       env[name] = value;
     }

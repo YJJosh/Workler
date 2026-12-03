@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { MAIN_WORKSPACE_NAME } from './constants';
 import { canonicalPath } from './fs-utils';
-import { git, gitMaybe } from './git';
+import { git, gitMaybe, NO_FSMONITOR } from './git';
 import { groupProjects, isGroupWorkspaceDirectory, memberBrokenReason, memberPath, sourceBrokenReason, workspaceProjects } from './groups';
 import { fetchWithSharedPacks } from './packs';
 import { existingWorkspacesDirs, isAtOrBelow, listWorkspaces, targetWorkspaces } from './workspaces';
@@ -199,7 +199,7 @@ export function describeAheadBehind(counts: AheadBehind): string {
 
 /** Tracked files only: copy rules create untracked files and a fast-forward never overwrites those. Undefined when Git fails. */
 export function trackedChanges(repo: string): boolean | undefined {
-  const status = gitMaybe(repo, ['status', '--porcelain', '--untracked-files=no']);
+  const status = gitMaybe(repo, [...NO_FSMONITOR, 'status', '--porcelain', '--untracked-files=no']);
   return status === undefined ? undefined : status !== '';
 }
 

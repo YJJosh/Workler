@@ -5,12 +5,34 @@ import type { SpawnSyncReturns } from 'node:child_process';
 import { pathsReferToSameLocation } from './fs-utils';
 import { WORKSPACES_DIR_NAMES } from './constants';
 
+/** For Workler's own read-only status checks: never start a repository's file-system monitor helper, a program its config names. */
+export const NO_FSMONITOR = ['-c', 'core.fsmonitor=false'];
+
+// Set by Git for hooks and aliases, so a Workler started from one would act on the caller's repository instead of
+// the one `cwd` names.
+const REPOSITORY_VARIABLES = new Set([
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_PREFIX', 'GIT_QUARANTINE_PATH', 'GIT_IMPLICIT_WORK_TREE', 'GIT_INTERNAL_SUPER_PREFIX',
+]);
+
+/** `env` without the variables that point Git at a particular repository. */
+export function withoutRepositoryVariables(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const result: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (!REPOSITORY_VARIABLES.has(process.platform === 'win32' ? name.toUpperCase() : name)) {
+      result[name] = value;
+    }
+  }
+  return result;
+}
+
 function runGit(repo: string | null, args: string[], stdio: 'pipe' | 'quiet' | 'inherit', input?: string): SpawnSyncReturns<string> {
   const stdin = input === undefined ? 'ignore' : 'pipe';
   // cwd, not `git -C`: Git for Windows can treat an 8.3 short path and the
   // long-form cwd as different working trees.
   return spawnSync('git', args, {
     cwd: repo ?? undefined,
+    env: withoutRepositoryVariables(process.env),
     encoding: 'utf8',
     input,
     // Node's default is too small for large repositories; ENOBUFS is a failure.
@@ -163,7 +185,7 @@ export function gitInfoExcludePath(repo: string): string {
 export function isGitWorkTreeClean(repo: string): boolean {
   // For add's "uncommitted changes" warning. An untracked workspaces folder holds the lock, unexcluded before `init`;
   // --untracked-files=normal and the prefix match cover status.showUntrackedFiles=all. A Git failure is not clean.
-  const status = gitMaybe(repo, ['status', '--porcelain', '--untracked-files=normal']);
+  const status = gitMaybe(repo, [...NO_FSMONITOR, 'status', '--porcelain', '--untracked-files=normal']);
   return status !== undefined && status.split('\n').every((line) => line === '' || WORKSPACES_DIR_NAMES.some((name) => line.startsWith(`?? ${name}/`)));
 }
 
@@ -177,8 +199,6 @@ export interface LocalDataEntry {
   kind: 'uncommitted' | 'untracked' | 'ignored' | 'hidden' | 'worktree';
 }
 
-// Workler's own read-only checks never start a repository's file-system monitor helper (a program in its config).
-const NO_FSMONITOR = ['-c', 'core.fsmonitor=false'];
 
 /**
  * Remove's data-loss guard: tracked/staged changes and untracked or ignored entries (a hand-made .env counts),
@@ -268,7 +288,7 @@ function statusLocalData(repo: string, managedPaths: readonly string[], limit: n
 // `git status` skips index entries flagged skip-worktree (S) or assume-unchanged (lowercase tag), so compare those
 // files with their index blobs directly. A missing file is a sparse checkout or a deletion, which loses nothing.
 function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
-  const listed = gitMaybeUntrimmed(repo, ['ls-files', '-v', '-s', '-z']);
+  const listed = gitMaybeUntrimmed(repo, [...NO_FSMONITOR, 'ls-files', '-v', '-s', '-z']);
   if (listed === undefined) {
     return undefined;
   }
@@ -290,7 +310,7 @@ function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
       continue;
     }
     if (entry.mode === '120000') {
-      const same = stat.isSymbolicLink() && gitMaybeInput(repo, ['hash-object', '--stdin'], fs.readlinkSync(path.join(repo, ...entry.path.split('/')))) === entry.oid;
+      const same = stat.isSymbolicLink() && gitMaybeInput(repo, [...NO_FSMONITOR, 'hash-object', '--stdin'], fs.readlinkSync(path.join(repo, ...entry.path.split('/')))) === entry.oid;
       if (!same) entries.push({ path: entry.path, kind: 'hidden' });
     } else if (!stat.isFile()) {
       entries.push({ path: entry.path, kind: 'hidden' });
@@ -300,7 +320,7 @@ function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
   }
   if (files.length > 0) {
     // --stdin-paths applies the path's clean filters (line endings, LFS), as `git add` would.
-    const hashes = gitMaybeInput(repo, ['hash-object', '--stdin-paths'], files.map((file) => file.path).join('\n') + '\n');
+    const hashes = gitMaybeInput(repo, [...NO_FSMONITOR, 'hash-object', '--stdin-paths'], files.map((file) => file.path).join('\n') + '\n');
     if (hashes === undefined) {
       return undefined;
     }
@@ -314,7 +334,7 @@ function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
 
 // Linked `git worktree`s keep their HEAD and index inside this clone's .git, so deleting it breaks them.
 function linkedWorktrees(repo: string): LocalDataEntry[] | undefined {
-  const listed = gitMaybeUntrimmed(repo, ['worktree', 'list', '--porcelain']);
+  const listed = gitMaybeUntrimmed(repo, [...NO_FSMONITOR, 'worktree', 'list', '--porcelain']);
   if (listed === undefined) {
     return undefined;
   }

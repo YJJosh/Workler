@@ -541,7 +541,8 @@ function createSingleLocked(
 // No --local: with it Git fails when hardlinks are impossible (another volume, "Invalid cross-device
 // link"); a plain path still hardlinks objects where it can and copies them otherwise.
 function cloneFromPath(source: string, target: string, options: string[] = []): void {
-  git(null, ['clone', ...options, source, target]);
+  // --origin: a global clone.defaultRemoteName would otherwise name the source remote something else.
+  git(null, ['clone', '--origin', 'origin', ...options, source, target]);
   markClonePacks(source, target);
 }
 
