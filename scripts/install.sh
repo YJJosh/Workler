@@ -22,8 +22,10 @@ download() {
     curl -fsSL --proto "$protocols" --proto-redir =https -o "$2" "$1" || fail "could not download $1"
   elif command -v wget >/dev/null 2>&1; then
     # BusyBox wget downloads over TLS without checking the server's certificate.
-    case "$1$(wget --help 2>&1)" in
-      https://*BusyBox*) fail "BusyBox wget does not check TLS certificates; install curl and run this again" ;;
+    case "$1" in
+      https://*) case "$(wget --help 2>&1)" in
+          *BusyBox*) fail "BusyBox wget does not check TLS certificates; install curl and run this again" ;;
+        esac ;;
     esac
     wget -q -O "$2" "$1" || fail "could not download $1"
   else
