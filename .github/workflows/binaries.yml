@@ -87,11 +87,13 @@ jobs:
         if: runner.os == 'macOS'
         run: env -i HOME="$HOME" PATH=/usr/bin:/bin sh scripts/binary-smoke.sh "$WORKLER_BIN" "$WORKLER_VERSION_EXPECTED"
 
-      # Git for Windows' own folders plus System32: no hosted-tool or Program Files Node.js.
+      # Only git's folder, Git for Windows' tools and System32: no hosted-tool or Program Files Node.js.
       - name: Smoke test without Node.js (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        run: PATH="/mingw64/bin:/usr/bin:/c/Windows/System32:/c/Windows" sh scripts/binary-smoke.sh "$WORKLER_BIN" "$WORKLER_VERSION_EXPECTED"
+        run: |
+          git_dir="$(dirname "$(command -v git)")"
+          PATH="$git_dir:/usr/bin:/c/Windows/System32:/c/Windows" sh scripts/binary-smoke.sh "$WORKLER_BIN" "$WORKLER_VERSION_EXPECTED"
 
       # The installers download from a local server here; on a release they read the same files from GitHub.
       - name: Install through the install script
