@@ -155,3 +155,50 @@ test('remove explains commits that main has only on a remote-tracking branch', (
   assert.match(result.stderr, /merge --ff-only @\{upstream\}/);
   assert.doesNotMatch(result.stderr, /keep-/);
 });
+
+test('a clone an interrupted add left is listed as incomplete and removable without --force', (t) => {
+  const root = makeProject(t);
+  for (let i = 0; i < 5; i += 1) fs.writeFileSync(path.join(root, `file${i}.txt`), `content ${i}\n`);
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'files');
+  const workspace = api.createWorkspace(root, { name: 'cut' });
+  // What Ctrl-C during the checkout leaves: no index, some files missing, one half written.
+  git(workspace.path, 'config', 'workler.addIncomplete', 'true');
+  fs.rmSync(path.join(workspace.path, '.git', 'index'));
+  fs.rmSync(path.join(workspace.path, 'file3.txt'));
+  fs.writeFileSync(path.join(workspace.path, 'file4.txt'), 'cont');
+
+  const status = runCli(root, 'status');
+  assert.match(status.stdout, /cut\s+-\s+-\s+broken: incomplete: its add was interrupted/);
+  const again = runCli(root, 'add', 'cut');
+  assert.match(again.stderr, /an earlier add of cut was interrupted; `workler remove cut` deletes it/);
+
+  fs.writeFileSync(path.join(workspace.path, 'mine.txt'), 'mine\n');
+  assertRefused(root, 'cut', 'WORKSPACE_DIRTY', /untracked: mine\.txt/);
+  fs.rmSync(path.join(workspace.path, 'mine.txt'));
+  assert.strictEqual(api.removeWorkspace(root, 'cut').name, 'cut');
+});
+
+test('a finished add leaves no incomplete mark', (t) => {
+  const root = makeProject(t);
+  const workspace = api.createWorkspace(root, { name: 'done' });
+  assert.throws(() => git(workspace.path, 'config', '--get', 'workler.addIncomplete'));
+});
+
+test('remove points at apply --force for copies that no longer match their source', (t) => {
+  const root = makeProject(t, { workler: 'copy .env\n' });
+  api.createWorkspace(root, { name: 'stale-copy' });
+  fs.writeFileSync(path.join(root, '.env'), 'SECRET=2\n');
+  const result = runCli(root, 'remove', 'stale-copy');
+  assert.strictEqual(result.status, 1);
+  assert.match(result.stderr, /copy rule outputs that differ from their source.*workler apply stale-copy --force/);
+});
+
+test('remove names a folder in .workspaces that is not a clone instead of saying it is missing', (t) => {
+  const root = makeProject(t);
+  fs.mkdirSync(path.join(root, '.workspaces', 'plain'), { recursive: true });
+  const result = runCli(root, 'remove', 'plain', '--force');
+  assert.strictEqual(result.status, 1);
+  assert.match(result.stderr, /plain is not a Workler clone/);
+  assert.ok(fs.existsSync(path.join(root, '.workspaces', 'plain')));
+});

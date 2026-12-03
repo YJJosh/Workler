@@ -178,7 +178,12 @@ did not stop the rule, such as a copied Python virtual environment; see
 conflict detection and `force` replacement. If configuring the clone fails
 after it was created (bad config, rule conflict), the error is
 `SETUP_FAILED` and the clone is left in place for inspection — the same
-partial-failure contract the CLI documents.
+partial-failure contract the CLI documents. A clone whose checkout never finished
+(an interrupted or failed clone or checkout) keeps `workler.addIncomplete` in its
+Git config: `status` shows it as broken, and `removeWorkspace` deletes it without
+`force` as long as it holds no untracked or ignored files. A rule conflict does not
+stop the other rules; the error lists every conflict (`details.conflicts` when there
+are several).
 
 For a project group root the result also has `projects`, one
 `{ project, root, path, branch?, head?, detached, rules, setup? }` per member in

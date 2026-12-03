@@ -68,10 +68,12 @@ Rule lines use the same status words as [`workler apply`](/reference/cli/apply):
 - Branch `<name>` already exists (for the create-a-branch forms) — use `--checkout <name>` instead.
 - The `[base]` or `--checkout` ref does not exist. (`--branch` creates a branch that does not exist yet.)
 - A new branch would clash with the branch the clone starts on (`--branch main/topic` while main is on `main`): Git cannot have a branch and a folder of branches with one name.
-
-`--checkout main~1`, `main^` and other revisions are commits, not branch names: the workspace gets a detached `HEAD` there.
 - A rule destination conflicts (see [Safety](/guide/safety)) — re-run `workler apply <name> --force` after resolving.
 - A setup command exits non-zero — the workspace is kept; re-run `workler setup <name>` after fixing the cause.
+
+An `add` interrupted (Ctrl-C) or failing before its checkout finished leaves a clone marked `workler.addIncomplete`: `workler status` shows it as `broken: incomplete`, running `add` again says so, and `workler remove <name>` deletes it without `--force` while it holds no untracked or ignored files. A rule conflict leaves the finished workspace in place: resolve it and run `workler apply <name>`, or remove it with `--force`.
+
+`--checkout main~1`, `main^` and other revisions are commits, not branch names: the workspace gets a detached `HEAD` there.
 
 ## Clones at a path you choose
 

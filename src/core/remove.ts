@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIG_FILE, MAIN_WORKSPACE_NAME, WORKSPACES_DIR_NAMES } from '../constants';
+import { CONFIG_FILE, MAIN_WORKSPACE_NAME, PACKAGE_NAME, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
 import { canonicalPath, pathsReferToSameLocation, removeTree } from '../fs-utils';
-import { managedWorkspacePaths, pathBelow } from '../config';
-import { describeLocalData, displayPath, gitWorkTreeLocalData, LOCAL_DATA_SHOWN, type LocalDataEntry } from '../git';
+import { managedWorkspacePaths, pathBelow, readRules } from '../config';
+import { describeLocalData, displayPath, LOCAL_DATA_SHOWN, removableLocalData, type LocalDataEntry } from '../git';
 import { ancestorReason, foreignMemberReason, groupWorkspaceExtras, inspectMember, memberPath, sourceBrokenReason, workspaceProjects } from '../groups';
 import { assessHistory, describeHistory, historyAdvice, historyLabel } from '../history';
 import { withProjectLocks } from '../lock';
@@ -80,6 +80,16 @@ export function removeWorkspace(
         { name, path: recorded.path },
       );
     }
+    const folder = options.target === undefined && named.length === 0
+      ? WORKSPACES_DIR_NAMES.map((dir) => path.join(info.root, dir, name)).find((candidate) => isDirectory(candidate))
+      : undefined;
+    if (workspace === undefined && folder !== undefined) {
+      throw new WorklerError(
+        'WORKSPACE_NOT_FOUND',
+        `${folder} is not a Workler clone (a plain folder, or a linked git worktree: \`git worktree remove\` that one), so remove never deletes it; delete it yourself`,
+        { name, path: folder },
+      );
+    }
     if (workspace === undefined) {
       throw new WorklerError(
         'WORKSPACE_NOT_FOUND',
@@ -108,12 +118,13 @@ export function removeWorkspace(
         }
       } else {
         const managed = managedWorkspacePaths(info.root, workspace.path, recordedOutputs(workspace.path, 'clone'));
-        const entries = gitWorkTreeLocalData(workspace.path, managed, LOCAL_DATA_SHOWN + 1);
+        const entries = removableLocalData(workspace.path, managed, LOCAL_DATA_SHOWN + 1);
         if (entries === undefined || entries.length > 0) {
           throw new WorklerError(
             'WORKSPACE_DIRTY',
             `workspace has local changes: ${workspace.path}\n` +
               describeLocalData(entries).map((line) => `  ${line}`).join('\n') +
+              staleCopyHint(info.root, name, entries) +
               '\nUse --force to remove anyway.',
             { name, path: workspace.path, ...(entries === undefined ? {} : { entries }) },
           );
@@ -173,6 +184,31 @@ export function removeWorkspace(
   });
 }
 
+// A copy-rule output that stopped matching its source counts as local data: edited here, or the source changed.
+function staleCopyHint(root: string, name: string, entries: readonly LocalDataEntry[] | undefined): string {
+  let copies: string[];
+  try {
+    copies = readRules(root).filter((rule) => rule.action === 'copy').map((rule) => rule.targetPath);
+  } catch (_) {
+    return '';
+  }
+  const stale = (entries ?? []).some((entry) => {
+    const entryPath = entry.path.replace(/\/$/, '');
+    return copies.some((copy) => entryPath === copy || entryPath.startsWith(`${copy}/`) || copy.startsWith(`${entryPath}/`));
+  });
+  return stale
+    ? `\n  (copy rule outputs that differ from their source: edited here, or changed in main since; if you have no edits to keep, \`${PACKAGE_NAME} apply ${name} --force\` refreshes them)`
+    : '';
+}
+
+function isDirectory(dir: string): boolean {
+  try {
+    return fs.lstatSync(dir).isDirectory();
+  } catch (_) {
+    return false;
+  }
+}
+
 function isInside(root: string, child: string): boolean {
   const relative = path.relative(path.resolve(root), path.resolve(child));
   return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
@@ -211,7 +247,7 @@ function groupLocalData(workspacePath: string, groupRoot: string, projects: stri
       reasons.push({ reason: `${project}: ${ancestorReason(check) ?? 'not a Git clone (unknown contents)'}` });
       continue;
     }
-    const entries = gitWorkTreeLocalData(member, memberManagedPaths(groupRoot, project, member, groupManaged), LOCAL_DATA_SHOWN + 1);
+    const entries = removableLocalData(member, memberManagedPaths(groupRoot, project, member, groupManaged), LOCAL_DATA_SHOWN + 1);
     if (entries === undefined || entries.length > 0) {
       reasons.push({ reason: `${project}: uncommitted changes or untracked files`, entries });
     }

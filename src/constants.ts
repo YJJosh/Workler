@@ -15,6 +15,8 @@ export const PACKAGE_NAME = 'workler';
 export const SETUP_OUTPUT_KEY = 'workler.setupOutput';
 /** Multi-valued git config key: paths a `seed` rule filled in a clone, kept apart from setup outputs. */
 export const SEED_OUTPUT_KEY = 'workler.seedOutput';
+/** Set by `git clone -c` and unset once `add` has checked out and marked the clone: an interrupted add leaves it. */
+export const INCOMPLETE_ADD_KEY = 'workler.addIncomplete';
 /** Both records for a group workspace folder, which has no git config. */
 export const SETUP_RECORD_FILE = '.workler-setup.json';
 

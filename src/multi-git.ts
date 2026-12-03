@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { MAIN_WORKSPACE_NAME } from './constants';
 import { canonicalPath } from './fs-utils';
-import { git, gitMaybe, NO_FSMONITOR } from './git';
+import { git, gitMaybe, isIncompleteAdd, NO_FSMONITOR } from './git';
 import { groupProjects, isGroupWorkspaceDirectory, memberBrokenReason, memberPath, sourceBrokenReason, workspaceProjects } from './groups';
 import { fetchWithSharedPacks } from './packs';
 import { existingWorkspacesDirs, isAtOrBelow, listWorkspaces, targetWorkspaces } from './workspaces';
@@ -36,6 +36,8 @@ export function listSyncTargets(root: string): SyncTarget[] {
   for (const target of targets) {
     if (!target.broken && gitMaybe(target.path, ['rev-parse', '--git-dir']) === undefined) {
       target.broken = 'git cannot read this repository';
+    } else if (!target.broken && target.name !== MAIN_WORKSPACE_NAME && isIncompleteAdd(target.path)) {
+      target.broken = 'incomplete: its add was interrupted; remove it and add it again';
     }
   }
   return targets;

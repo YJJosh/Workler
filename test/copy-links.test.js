@@ -472,3 +472,24 @@ test('a folder whose name starts with two dots is still inside its parent', () =
   assert.strictEqual(isBelow('..'), false);
   assert.strictEqual(isBelow(path.join('..', 'x')), false);
 });
+
+test('apply applies every rule it can and reports all conflicts together', (t) => {
+  const root = makeProject(t, { workler: 'copy .env\ncopy b.txt\ncopy c.txt\n' });
+  fs.writeFileSync(path.join(root, 'b.txt'), 'b\n');
+  fs.writeFileSync(path.join(root, 'c.txt'), 'c\n');
+  const workspace = api.createWorkspace(root, { name: 'many' });
+  fs.writeFileSync(path.join(workspace.path, '.env'), 'mine\n');
+  fs.writeFileSync(path.join(workspace.path, 'b.txt'), 'mine too\n');
+  fs.rmSync(path.join(workspace.path, 'c.txt'));
+
+  assert.throws(
+    () => api.createWorkspace(root, { name: 'many' }),
+    (error) => error.code === 'WORKSPACE_EXISTS',
+  );
+  const result = runCli(root, 'apply', 'many');
+  assert.strictEqual(result.status, 1);
+  assert.match(result.stderr, /cannot copy \.env/);
+  assert.match(result.stderr, /cannot copy b\.txt/);
+  assert.match(result.stderr, /2 rule conflicts; the other rules were applied\nre-run with --force to replace the destinations/);
+  assert.strictEqual(fs.readFileSync(path.join(workspace.path, 'c.txt'), 'utf8'), 'c\n');
+});

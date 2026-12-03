@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig, readRules, readSetupCommands } from '../config';
-import { CONFIG_FILE, PACKAGE_NAME, ROOT_REMOTE, WORKSPACES_DIR_NAMES } from '../constants';
+import { CONFIG_FILE, INCOMPLETE_ADD_KEY, PACKAGE_NAME, ROOT_REMOTE, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
 import { addLineIfMissing, assertInside, canonicalPath } from '../fs-utils';
-import { findGitTopLevel, git, isGitTopLevel, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, localBranchExists } from '../git';
+import { findGitTopLevel, git, gitConfigUnset, isGitTopLevel, isIncompleteAdd, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, localBranchExists } from '../git';
 import { forProject, memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
 import { validateBranchName, validateNewWorkspaceName, validateStartRef, validateWorkspaceRefName } from '../names';
@@ -275,7 +275,10 @@ function assertNameFree(root: string, name: string): void {
     targetWorkspaces(root).find((workspace) => fold(workspace.name) === fold(name) && workspace.state !== 'missing');
   if (taken !== undefined) {
     const differs = taken.name === name ? '' : `; ${taken.name} differs only in case or Unicode form, which macOS and Windows treat as the same name`;
-    throw new WorklerError('WORKSPACE_EXISTS', `workspace already exists: ${taken.name} (${taken.path})${differs}`, { name, path: taken.path });
+    const interrupted = entryExists(path.join(taken.path, '.git')) && isIncompleteAdd(taken.path)
+      ? `\nan earlier add of ${taken.name} was interrupted; \`${PACKAGE_NAME} remove ${taken.name}\` deletes it`
+      : '';
+    throw new WorklerError('WORKSPACE_EXISTS', `workspace already exists: ${taken.name} (${taken.path})${differs}${interrupted}`, { name, path: taken.path });
   }
 }
 
@@ -500,7 +503,7 @@ function createSingleLocked(
       forgetTargetWorkspace(root, options.name);
     }
     const partial = left
-      ? '\nthe partial clone was left in place so you can inspect or remove it manually'
+      ? `\nthe partial clone was left in place; \`${PACKAGE_NAME} remove ${options.name}\` deletes it`
       : '';
     throw new WorklerError(
       'SETUP_FAILED',
@@ -513,6 +516,7 @@ function createSingleLocked(
   try {
     executeCheckout(plan.target, plan.checkout as CheckoutPlan, progress);
     configureWorkspace(root, plan.target, options.name);
+    gitConfigUnset(plan.target, INCOMPLETE_ADD_KEY);
     if (options.copyLinks === true) {
       setWorkspaceCopiesLinks(plan.target, true);
     }
@@ -525,8 +529,7 @@ function createSingleLocked(
   } catch (error) {
     throw new WorklerError(
       'SETUP_FAILED',
-      `setup failed for ${plan.target}: ${(error as Error).message}\n` +
-        'the clone was left in place so you can inspect or remove it manually',
+      unfinishedMessage(error, plan.target, options.name),
       { name: options.name, path: plan.target, cause: (error as Error).message },
     );
   }
@@ -544,9 +547,19 @@ function createSingleLocked(
 
 // No --local: with it Git fails when hardlinks are impossible (another volume, "Invalid cross-device
 // link"); a plain path still hardlinks objects where it can and copies them otherwise.
+// A rule conflict leaves a finished clone the user can repair; anything earlier leaves one marked incomplete.
+function unfinishedMessage(error: unknown, target: string, name: string): string {
+  const message = (error as Error).message;
+  if (error instanceof WorklerError && error.code === 'RULE_CONFLICT') {
+    return `could not apply the rules in ${target}: ${message}\n` +
+      `the workspace was kept; resolve the conflict and run \`${PACKAGE_NAME} apply ${name}\`, or \`${PACKAGE_NAME} remove ${name} --force\``;
+  }
+  return `could not finish ${target}: ${message}\nthe partial clone was left in place; \`${PACKAGE_NAME} remove ${name}\` deletes it`;
+}
+
 function cloneFromPath(source: string, target: string, options: string[] = []): void {
   // --origin: a global clone.defaultRemoteName would otherwise name the source remote something else.
-  git(null, ['clone', '--origin', 'origin', ...options, source, target]);
+  git(null, ['clone', '--origin', 'origin', '-c', `${INCOMPLETE_ADD_KEY}=true`, ...options, source, target]);
   markClonePacks(source, target);
 }
 
@@ -633,7 +646,7 @@ function createMember(
   options: CreateWorkspaceOptions,
   progress: (message: string) => void,
 ): MemberCreateResult {
-  const leftInPlace = `the partial workspace was left in place so you can inspect it, or run \`${PACKAGE_NAME} remove ${options.name} --force\``;
+  const leftInPlace = `the partial workspace was left in place; \`${PACKAGE_NAME} remove ${options.name}\` deletes it`;
   fs.mkdirSync(path.dirname(member.target), { recursive: true });
 
   progress(`project ${member.project}`);
@@ -655,6 +668,7 @@ function createMember(
     configureWorkspace(member.root, member.target, options.name);
     git(member.target, ['config', '--local', 'workler.group', canonicalPath(group)]);
     git(member.target, ['config', '--local', 'workler.groupProject', member.project]);
+    gitConfigUnset(member.target, INCOMPLETE_ADD_KEY);
     if (options.copyLinks === true) {
       setWorkspaceCopiesLinks(member.target, true);
       // The group folder has no git config, so each member remembers its mode.
@@ -669,7 +683,7 @@ function createMember(
   } catch (error) {
     throw new WorklerError(
       'SETUP_FAILED',
-      `${member.project}: setup failed for ${member.target}: ${(error as Error).message}\n${leftInPlace}`,
+      `${member.project}: ${unfinishedMessage(error, member.target, options.name)}`,
       { name: options.name, path: member.target, project: member.project, cause: (error as Error).message },
     );
   }

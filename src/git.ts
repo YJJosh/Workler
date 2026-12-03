@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { pathsReferToSameLocation } from './fs-utils';
-import { WORKSPACES_DIR_NAMES } from './constants';
+import { INCOMPLETE_ADD_KEY, WORKSPACES_DIR_NAMES } from './constants';
 
 /** For Workler's own read-only status checks: never start a repository's file-system monitor helper, a program its config names. */
 export const NO_FSMONITOR = ['-c', 'core.fsmonitor=false'];
@@ -400,6 +400,33 @@ function submoduleWorkTrees(repo: string): { path: string; workTree: string }[] 
   return submoduleRepositories(repo)?.flatMap((module) =>
     module.path !== undefined && module.workTree !== undefined ? [{ path: module.path, workTree: module.workTree }] : [],
   );
+}
+
+/** An `add` that never finished checking out and marking this clone (Ctrl-C during the clone, say). */
+export function isIncompleteAdd(repo: string): boolean {
+  return gitMaybe(repo, ['config', '--local', '--get', INCOMPLETE_ADD_KEY]) === 'true';
+}
+
+/**
+ * gitWorkTreeLocalData for `remove`. A clone whose `add` was interrupted before Git wrote its index (Git writes it when
+ * the checkout ends) holds only what that checkout wrote, possibly one file half-written: its tracked paths do not
+ * count, files the checkout never makes (untracked, ignored) still do.
+ */
+export function removableLocalData(repo: string, managedPaths: readonly string[], limit: number): LocalDataEntry[] | undefined {
+  const index = path.join(repo, '.git', 'index');
+  if (!isIncompleteAdd(repo) || fs.existsSync(index)) {
+    return gitWorkTreeLocalData(repo, managedPaths, limit);
+  }
+  // Without an index every file reads as a staged deletion plus an untracked copy; read HEAD's tree for this check,
+  // then drop it again so the clone stays as the interrupted add left it.
+  if (gitMaybe(repo, ['read-tree', 'HEAD']) === undefined) {
+    return gitWorkTreeLocalData(repo, managedPaths, limit);
+  }
+  try {
+    return gitWorkTreeLocalData(repo, managedPaths)?.filter((entry) => entry.kind !== 'uncommitted').slice(0, limit);
+  } finally {
+    fs.rmSync(index, { force: true });
+  }
 }
 
 export function isGitWorkTreeFreeOfLocalData(repo: string, managedPaths: readonly string[] = []): boolean {
