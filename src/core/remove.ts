@@ -290,5 +290,5 @@ function configCopyReason(workspacePath: string): string {
   } catch (_) {
     // Unreadable: the generic wording below still holds.
   }
-  return `${CONFIG_FILE}: differs from the group's ${CONFIG_FILE} (edited here, or the group's file changed after this workspace was created)`;
+  return `${CONFIG_FILE}: differs from the group's ${CONFIG_FILE} and from the copy add made (edited here)`;
 }

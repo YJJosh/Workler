@@ -5,7 +5,7 @@ import { CONFIG_FILE, INCOMPLETE_ADD_KEY, PACKAGE_NAME, ROOT_REMOTE, WORKSPACES_
 import { WorklerError } from '../errors';
 import { addLineIfMissing, assertInside, canonicalPath } from '../fs-utils';
 import { findGitTopLevel, git, gitConfigUnset, isGitTopLevel, isIncompleteAdd, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, localBranchExists } from '../git';
-import { forProject, memberPath, sourceBrokenReason } from '../groups';
+import { CONFIG_COPY_HASH_KEY, configCopyHash, forProject, memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
 import { validateBranchName, validateNewWorkspaceName, validateStartRef, validateWorkspaceRefName } from '../names';
 import { markClonePacks } from '../packs';
@@ -601,9 +601,10 @@ function createGroupLocked(
   fs.mkdirSync(plan.target, { recursive: true });
   fs.copyFileSync(path.join(root, CONFIG_FILE), path.join(plan.target, CONFIG_FILE));
 
+  const configHash = configCopyHash(fs.readFileSync(path.join(plan.target, CONFIG_FILE)));
   const results: MemberCreateResult[] = [];
   for (const member of plan.projects ?? []) {
-    results.push(createMember(root, member, options, progress));
+    results.push(createMember(root, member, options, progress, configHash));
   }
 
   let rules: ApplyRulesOutcome;
@@ -645,6 +646,7 @@ function createMember(
   member: MemberPlan,
   options: CreateWorkspaceOptions,
   progress: (message: string) => void,
+  configHash: string,
 ): MemberCreateResult {
   const leftInPlace = `the partial workspace was left in place; \`${PACKAGE_NAME} remove ${options.name}\` deletes it`;
   fs.mkdirSync(path.dirname(member.target), { recursive: true });
@@ -668,6 +670,7 @@ function createMember(
     configureWorkspace(member.root, member.target, options.name);
     git(member.target, ['config', '--local', 'workler.group', canonicalPath(group)]);
     git(member.target, ['config', '--local', 'workler.groupProject', member.project]);
+    git(member.target, ['config', '--local', CONFIG_COPY_HASH_KEY, configHash]);
     gitConfigUnset(member.target, INCOMPLETE_ADD_KEY);
     if (options.copyLinks === true) {
       setWorkspaceCopiesLinks(member.target, true);
