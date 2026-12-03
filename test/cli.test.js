@@ -5,7 +5,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { CLI, git, makeRepo, makeTempDir, runCli } = require('./helpers');
+const { BIN, CLI, git, makeRepo, makeTempDir, runCli, spawnCli } = require('./helpers');
 
 test('init/add/list/path/remove round-trip via the CLI', (t) => {
   const root = makeRepo(t, { workler: 'copy .env\n' });
@@ -176,17 +176,23 @@ test('every documented command accepts -h/--help without requiring a project', (
 
 test('shell-init preserves the invoked executable name', (t) => {
   const aliasName = 'devworkler-test';
-  const aliasPath = path.join(path.dirname(CLI), `${aliasName}.js`);
-  t.after(() => fs.rmSync(aliasPath, { force: true }));
-  fs.copyFileSync(CLI, aliasPath);
-
-  const result = spawnSync(process.execPath, [aliasPath, 'shell-init'], { encoding: 'utf8' });
+  let result;
+  if (BIN) {
+    const aliasPath = path.join(makeTempDir(t), aliasName + path.extname(BIN));
+    fs.copyFileSync(BIN, aliasPath);
+    result = spawnSync(aliasPath, ['shell-init'], { encoding: 'utf8' });
+  } else {
+    const aliasPath = path.join(path.dirname(CLI), `${aliasName}.js`);
+    t.after(() => fs.rmSync(aliasPath, { force: true }));
+    fs.copyFileSync(CLI, aliasPath);
+    result = spawnSync(process.execPath, [aliasPath, 'shell-init'], { encoding: 'utf8' });
+  }
   assert.strictEqual(result.status, 0, result.stderr);
   assert.ok(result.stdout.includes(`dest="$(${aliasName} path "$1")"`));
 });
 
 test('shell-init accepts the executable name supplied by a platform shim', () => {
-  const result = spawnSync(process.execPath, [CLI, 'shell-init'], {
+  const result = spawnCli(['shell-init'], {
     encoding: 'utf8',
     env: { ...process.env, WORKLER_INVOKED_AS: 'devworkler' },
   });

@@ -5,7 +5,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { api, CLI, makeTempDir, makeProject, otherVolume, runCli } = require('./helpers');
+const { api, makeTempDir, makeProject, otherVolume, runCli, spawnCli } = require('./helpers');
 
 const { formatRuleResult } = require('../dist/rules.js');
 
@@ -185,7 +185,7 @@ test('a copy that is partly cloned reports the counts', () => {
 
 test('the CLI prints how each copy was made', (t) => {
   const root = makeProject(t, { workler: 'copy .env\n' });
-  const add = spawnSync(process.execPath, [CLI, 'add', 'feat'], {
+  const add = spawnCli(['add', 'feat'], {
     cwd: root,
     encoding: 'utf8',
     env: { ...process.env, [NO_CLONE]: '1' },

@@ -1,6 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
-
 export const CONFIG_FILE = '.workler';
 /** Where a new project keeps its workspaces. */
 export const WORKSPACES_DIR = '.workspaces';
@@ -29,7 +26,5 @@ export const WORKSPACE_REFS = 'refs/workler';
 /** Own namespace, so a repository and a group workspace with the same name never prune each other's refs. */
 export const GROUP_WORKSPACE_REFS = 'refs/workler-group';
 
-// dist/constants.js sits one level below the package root in dev and published layouts.
-export const VERSION: string = JSON.parse(
-  fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'),
-).version;
+// A static require: Node resolves it beside dist/ at run time, and the standalone build's bundler embeds it.
+export const VERSION: string = (require('../package.json') as { version: string }).version;
