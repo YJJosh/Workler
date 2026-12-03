@@ -127,6 +127,33 @@ jobs:
           ls -a "$RUNNER_TEMP/workler-bin"
           test "$(ls -A "$RUNNER_TEMP/workler-bin" | wc -l)" -eq 1
 
+      # The one install that writes the user Path, as a stock `irm | iex` does; the runner is thrown away afterwards.
+      - name: Install with a user PATH change (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WORKLER_DOWNLOAD_BASE: http://127.0.0.1:8765
+        run: |
+          $server = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', 'release/serve' -PassThru -WindowStyle Hidden
+          try {
+            foreach ($try in 1..10) {
+              try { Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/SHA256SUMS | Out-Null; break } catch { Start-Sleep 1 }
+            }
+            $env:WORKLER_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'workler-path-bin'
+            powershell -NoProfile -Command "Get-Content -Raw scripts/install.ps1 | Invoke-Expression"
+            if ($LASTEXITCODE -ne 0) { throw 'install.ps1 failed' }
+            $key = Get-Item 'HKCU:\Environment'
+            $raw = $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            if ($key.GetValueKind('Path') -ne 'ExpandString') { throw "user Path is $($key.GetValueKind('Path')), not ExpandString" }
+            if (-not $raw.StartsWith("$env:WORKLER_INSTALL_DIR;")) { throw "user Path does not start with the install folder: $raw" }
+            # A second run must not add the folder again.
+            powershell -NoProfile -Command "Get-Content -Raw scripts/install.ps1 | Invoke-Expression"
+            $again = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            if ($again -ne $raw) { throw "the second install changed the user Path: $again" }
+          } finally {
+            Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+          }
+
       - name: Upload the archive
         uses: actions/upload-artifact@v7
         with:
