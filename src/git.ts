@@ -546,7 +546,9 @@ function incompleteCloneLocalData(repo: string, managedPaths: readonly string[])
       const entry = path.join(repo, ...file.split('/'));
       const content = fs.lstatSync(entry).isSymbolicLink() ? Buffer.from(fs.readlinkSync(entry)) : fs.readFileSync(entry);
       if (!sameAsBlob(repo, content, head.oid)) entries.push({ path: file, kind: 'uncommitted' });
-    } else if (fileModes && (head.mode === '100755') !== ((fs.statSync(path.join(repo, ...file.split('/'))).mode & 0o100) !== 0)) {
+    } else if (!fs.lstatSync(path.join(repo, ...file.split('/'))).isFile() ||
+        (fileModes && (head.mode === '100755') !== ((fs.lstatSync(path.join(repo, ...file.split('/'))).mode & 0o100) !== 0))) {
+      // A link or folder where HEAD has a file was not written by the checkout.
       entries.push({ path: file, kind: 'uncommitted' });
     } else {
       toHash.push({ path: file, oid: head.oid, mode: head.mode });
