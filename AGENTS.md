@@ -24,6 +24,12 @@ user documentation lives in [`docs/`](docs/).
   `package.json`, its `bin` entry or `scripts/link-dev.cjs`.
 
 - One test file: `npm run build && node --test test/names.test.js`.
+- `npm run build:binary` builds the standalone executable for this machine into
+  `release/` (`scripts/build-binary.cjs`). It needs the exact Node version in
+  `scripts/binary-node-version`, because the binary is that `node` with the
+  bundled CLI injected. `WORKLER_TEST_BIN=<path> node test/run.js` runs the
+  CLI tests against it, and `scripts/binary-smoke.sh` runs it with no Node.js
+  on `PATH`; CI (`.github/workflows/binaries.yml`) does both on every target.
 - `npm run dev -- <args>` builds and runs the CLI. `npm run dev:link`
   installs the build as `devworkler`, leaving an installed `workler` alone.
 
@@ -31,6 +37,9 @@ user documentation lives in [`docs/`](docs/).
 
 - Tests are plain JavaScript in `test/` and run against the built `dist/`,
   which is what package users get, so build before running one directly.
+- Start the CLI through `runCli` or `spawnCli` from `test/helpers.js`, never
+  `node dist/cli.js` directly, so the same test also covers the standalone
+  binary.
 - CI runs on Ubuntu, macOS and Windows with Node 18, 20, 22 and 24. Code must
   only use Node 18 APIs, and paths must work on Windows.
 - Use `makeTempDir` and `makeRepo` from `test/helpers.js`. They keep the
@@ -119,6 +128,11 @@ A change to a command, flag, rule or API also updates:
   maintainer can also run **deploy docs** by hand. The skill installs from
   `main`.
 - A maintainer runs the GitHub Actions in order: **1. Prepare version PR**
-  opens the version bump, then after it is merged **prepare release** tags
-  `main` and drafts the notes, and publishing that draft runs **npm publish**
-  and **deploy docs**. Feature PRs don't change the version in `package.json`.
+  opens the version bump, then after it is merged **prepare release** builds
+  the standalone binaries from `main`, tags that commit and drafts the notes
+  with the binaries, `SHA256SUMS` and install scripts attached, and publishing
+  that draft runs **npm publish** and **deploy docs**. Feature PRs don't
+  change the version in `package.json`.
+- The binaries carry their own Node.js. Raise `scripts/binary-node-version`
+  for a Node.js security release that affects them; the version must be an
+  LTS line in the CI test matrix.

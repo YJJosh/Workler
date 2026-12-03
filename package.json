@@ -22,6 +22,7 @@
   ],
   "scripts": {
     "build": "tsc",
+    "build:binary": "npm run build --silent && node ./scripts/build-binary.cjs",
     "check": "tsc --noEmit",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "dev": "npm run build --silent && node ./dist/cli.js",
@@ -39,12 +40,14 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "esbuild": "0.25.12",
+    "postject": "1.0.0-alpha.6",
     "typescript": "^5.8.0",
     "vitepress": "^1.6.4"
   },
   "overrides": {
     "vite": "^6.4.5",
-    "esbuild": "^0.25.0"
+    "esbuild": "$esbuild"
   },
   "engines": {
     "node": ">=18"

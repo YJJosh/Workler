@@ -74,8 +74,15 @@ function remotes(repo) {
   return result;
 }
 
+// WORKLER_TEST_BIN runs the CLI tests against a standalone executable instead of `node dist/cli.js`.
+const BIN = process.env.WORKLER_TEST_BIN ? path.resolve(process.env.WORKLER_TEST_BIN) : undefined;
+
+function spawnCli(args, options) {
+  return BIN ? spawnSync(BIN, args, options) : spawnSync(process.execPath, [CLI, ...args], options);
+}
+
 function runCli(cwd, ...args) {
-  const result = spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8' });
+  const result = spawnCli(args, { cwd, encoding: 'utf8' });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -104,4 +111,4 @@ function deadPid() {
   return result.pid;
 }
 
-module.exports = { addOrigin, api, CLI, git, makeTempDir, makeRepo, makeProject, otherVolume, recordedPaths, remotes, runCli, deadPid };
+module.exports = { addOrigin, api, BIN, CLI, git, makeTempDir, makeRepo, makeProject, otherVolume, recordedPaths, remotes, runCli, spawnCli, deadPid };

@@ -8,7 +8,7 @@ function invokedExecutableName(): string {
     return shimName;
   }
 
-  const scriptName = path.basename(process.argv[1] || '').replace(/\.js$/, '');
+  const scriptName = path.basename(process.argv[1] || '').replace(/\.(js|exe)$/i, '');
   return scriptName && scriptName !== 'cli' ? scriptName : PACKAGE_NAME;
 }
 
