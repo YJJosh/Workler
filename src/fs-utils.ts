@@ -62,12 +62,34 @@ export function renameWithRetry(from: string, to: string): void {
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (code === 'EACCES' && process.platform === 'darwin' && renameReadOnlyFolder(from, to)) {
+        return;
+      }
       if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code) || Date.now() >= deadline) {
         throw error;
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
     }
   }
+}
+
+// macOS 15 (seen on Intel) refuses to rename a folder its owner cannot write (EACCES), even within one parent;
+// macOS 26 allows it.
+// False when `from` is not such a folder. The folder keeps its mode either way.
+function renameReadOnlyFolder(from: string, to: string): boolean {
+  const stat = fs.lstatSync(from);
+  if (!stat.isDirectory() || (stat.mode & 0o200) !== 0) {
+    return false;
+  }
+  fs.chmodSync(from, stat.mode | 0o200);
+  let moved = false;
+  try {
+    fs.renameSync(from, to);
+    moved = true;
+  } finally {
+    fs.chmodSync(moved ? to : from, stat.mode & 0o7777);
+  }
+  return true;
 }
 
 /**
