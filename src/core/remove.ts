@@ -119,6 +119,20 @@ export function removeWorkspace(
           );
         }
       }
+      // A clone made with --target from inside this workspace lives outside it and would lose its source.
+      const clones = info.isGroup
+        ? projects.filter((project) => inspectMember(workspace.path, project).state === 'clone').map((project) => memberPath(workspace.path, project))
+        : [workspace.path];
+      const nested = clones.flatMap((clone) => targetWorkspaces(clone).filter((target) => target.state === 'clone'));
+      if (nested.length > 0) {
+        throw new WorklerError(
+          'WORKSPACE_DIRTY',
+          `workspace has nested workspaces made with --target: ${workspace.path}\n` +
+            nested.map((target) => `  ${displayPath(target.name)}: ${displayPath(target.path)}`).join('\n') +
+            '\nRemove them first (workler remove <name> from inside this workspace), or use --force to remove anyway.',
+          { name, path: workspace.path, nested: nested.map((target) => target.path) },
+        );
+      }
       // Preflight ALL group members before deleting anything. Never count a
       // mirror in the source (branch-sync prunes those after removal).
       const repositories = info.isGroup

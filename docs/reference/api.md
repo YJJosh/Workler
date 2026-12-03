@@ -313,6 +313,8 @@ interface HistoryAssessment {
   unpreservedCount?: number; // exact count when unsafe
   commits?: string[];        // at most five full commit IDs when unsafe
   reason?: string;           // diagnostic when unknown
+  submodule?: string;        // when unsafe: the submodule whose commits are on none of its remote-tracking branches
+  onSourceRemotes?: boolean; // when unsafe: every listed commit is on a remote-tracking branch of the source
 }
 ```
 
@@ -360,7 +362,7 @@ match their source, which `apply` regenerates, nor the recorded `seed` paths
 and `setup --if-missing` paths its rules and commands created) unless
 `force` is set — that failure is `WORKSPACE_DIRTY`. Its `details.entries`
 lists what was found in a plain workspace (`{ path, kind }`, `kind` one of
-`uncommitted`, `untracked`, `ignored`, at most eleven, `path` exactly as Git
+`uncommitted`, `untracked`, `ignored`, `hidden` (a change skip-worktree or assume-unchanged hides from `git status`) or `worktree` (a linked `git worktree`), at most eleven, `path` exactly as Git
 reported it; absent when `git status` failed); for a project group,
 `details.reasons` holds one line per reason, with unusual names quoted as in
 the message.

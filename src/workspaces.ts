@@ -356,7 +356,8 @@ export function listWorkspaces(root: string): Workspace[] {
         continue;
       }
 
-      found.push({ name: workspaceName(workspacePath), path: workspacePath });
+      // The folder names a default workspace; a workler.name that differs (edited, or a copied clone) does not.
+      found.push({ name: entry.name, path: workspacePath });
     }
   }
   found.push(...targets.map(({ name, path: targetPath }) => ({ name, path: targetPath })));
@@ -529,9 +530,10 @@ export function identifyWorkspace(dir: string): WorkspaceIdentity | undefined {
   return { root: source, name: identity.name, path: clone, target, ...(memberOf ? { group: memberOf.group } : {}) };
 }
 
-/** The name `add` recorded, or the directory name for an unmarked clone. */
+/** The name `add` recorded for a clone made at a target path, otherwise the directory name. */
 export function workspaceName(workspacePath: string): string {
-  return gitMaybe(workspacePath, ['config', '--local', '--get', 'workler.name']) || path.basename(workspacePath);
+  const identity = recordedIdentity(workspacePath);
+  return identity?.target !== undefined ? identity.name : path.basename(workspacePath);
 }
 
 export function findWorkspace(root: string, name: string): Workspace {

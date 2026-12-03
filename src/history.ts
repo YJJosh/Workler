@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathsReferToSameLocation } from './fs-utils';
-import { displayPath } from './git';
+import { displayPath, submoduleRepositories } from './git';
 import { memberPath, sourceBrokenReason } from './groups';
 import { TARGET_MISSING } from './multi-git';
 import type { SyncTarget } from './multi-git';
@@ -15,6 +15,10 @@ export interface HistoryAssessment {
   /** At most five full commit IDs, as examples. */
   commits?: string[];
   reason?: string;
+  /** Set when the commits are in a submodule (its path, or its name under .git/modules) and on none of its remote-tracking branches. */
+  submodule?: string;
+  /** True when every unpreserved commit is on a remote-tracking branch of the source, so fast-forwarding it preserves them. */
+  onSourceRemotes?: boolean;
 }
 
 const OUTPUT_LIMIT = 32 * 1024 * 1024;
@@ -162,12 +166,37 @@ export function assessHistory(source: string, workspace: string): HistoryAssessm
     const candidates = ids(inspect(workspace, ['rev-list', '--all', '--reflog']));
     inspect(workspace, ['rev-list', '--objects', '--quiet', '--all', '--reflog']);
     const missing = candidates.filter((commit) => !preserved.has(commit));
-    return missing.length === 0 ? { state: 'safe' } : { state: 'unsafe', unpreservedCount: missing.length, commits: missing.slice(0, 5) };
+    if (missing.length > 0) {
+      const remotes = sourceRefs.filter((ref) => !ref.trim().includes(' ') && ref.startsWith('refs/remotes/')).map((ref) => ref.trim());
+      const onRemotes = remotes.length > 0 && new Set(walk(source, remotes));
+      return {
+        state: 'unsafe', unpreservedCount: missing.length, commits: missing.slice(0, 5),
+        ...(onRemotes && missing.every((commit) => onRemotes.has(commit)) ? { onSourceRemotes: true } : {}),
+      };
+    }
+    return assessSubmodules(workspace);
   } catch (error) {
     // Never include raw stderr, config, ref names or paths in this diagnostic.
     const reason = error instanceof Error && !('code' in error) ? error.message : 'repository files could not be inspected';
     return { state: 'unknown', reason };
   }
+}
+
+// Submodule commits come from and go back to the submodule's own remote, not the source, so a commit counts as
+// preserved when one of its remote-tracking branches has it. Covers repositories `git submodule deinit` left behind.
+function assessSubmodules(workspace: string): HistoryAssessment {
+  const modules = submoduleRepositories(workspace);
+  if (modules === undefined) {
+    throw new Error('submodule repositories could not be listed');
+  }
+  for (const module of modules) {
+    const label = module.path ?? path.relative(path.join(workspace, '.git', 'modules'), module.gitDir).split(path.sep).join('/');
+    const commits = ids(inspect(module.gitDir, [`--git-dir=${module.gitDir}`, 'rev-list', '--reflog', '--all', '--not', '--remotes']));
+    if (commits.length > 0) {
+      return { state: 'unsafe', unpreservedCount: commits.length, commits: commits.slice(0, 5), submodule: label };
+    }
+  }
+  return { state: 'safe' };
 }
 
 export function targetHistory(root: string, target: SyncTarget): HistoryAssessment | undefined {
@@ -187,6 +216,9 @@ export function targetHistory(root: string, target: SyncTarget): HistoryAssessme
 export function describeHistory(history: HistoryAssessment): string {
   if (history.state === 'safe') return 'preserved in source';
   if (history.state === 'unknown') return `unknown: ${history.reason}`;
+  if (history.submodule !== undefined) {
+    return `${history.unpreservedCount} commit(s) in submodule ${historyLabel(history.submodule)} on none of its remote-tracking branches`;
+  }
   return `${history.unpreservedCount} commit(s) not preserved in source`;
 }
 
@@ -206,6 +238,15 @@ function bashWord(value: string): string {
 export function historyAdvice(source: string, workspace: string, history: HistoryAssessment): string[] {
   const commit = history.commits?.[0];
   if (!commit) return ['Inspect/repair the repositories and rerun workler status; history preservation is unknown.'];
+  if (history.submodule !== undefined) {
+    return ['Push those commits from the submodule to its remote (or keep them on a branch there), then rerun workler status.'];
+  }
+  if (history.onSourceRemotes) {
+    return [
+      'These commits are on a remote-tracking branch in the source, but not on its local branches (the source branch is behind its upstream).',
+      `Fast-forward the source, for example: git -C ${bashWord(source)} merge --ff-only @{upstream}, or workler sync while main is clean.`,
+    ];
+  }
   if (source.length + workspace.length > 4000) return ['Import the listed commits into durable source branches (see workler remove documentation), then rerun status.'];
   return [
     `Example: preserve ${commit} in an unused source branch (choose another branch name if needed). Bash / Git Bash:`,

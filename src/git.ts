@@ -5,15 +5,17 @@ import type { SpawnSyncReturns } from 'node:child_process';
 import { pathsReferToSameLocation } from './fs-utils';
 import { WORKSPACES_DIR_NAMES } from './constants';
 
-function runGit(repo: string | null, args: string[], stdio: 'pipe' | 'quiet' | 'inherit'): SpawnSyncReturns<string> {
+function runGit(repo: string | null, args: string[], stdio: 'pipe' | 'quiet' | 'inherit', input?: string): SpawnSyncReturns<string> {
+  const stdin = input === undefined ? 'ignore' : 'pipe';
   // cwd, not `git -C`: Git for Windows can treat an 8.3 short path and the
   // long-form cwd as different working trees.
   return spawnSync('git', args, {
     cwd: repo ?? undefined,
     encoding: 'utf8',
+    input,
     // Node's default is too small for large repositories; ENOBUFS is a failure.
     maxBuffer: 64 * 1024 * 1024,
-    stdio: stdio === 'pipe' ? ['ignore', 'pipe', 'pipe'] : stdio === 'quiet' ? ['ignore', 'pipe', 'ignore'] : 'inherit',
+    stdio: stdio === 'pipe' ? [stdin, 'pipe', 'pipe'] : stdio === 'quiet' ? [stdin, 'pipe', 'ignore'] : 'inherit',
   });
 }
 
@@ -59,6 +61,15 @@ export function gitMaybeUntrimmed(repo: string | null, args: string[]): string |
     return undefined;
   }
   return result.stdout ?? '';
+}
+
+/** Like gitMaybe, with `input` on stdin. */
+export function gitMaybeInput(repo: string | null, args: string[], input: string): string | undefined {
+  const result = runGit(repo, args, 'quiet', input);
+  if (result.status !== 0) {
+    return undefined;
+  }
+  return result.stdout?.trim() ?? '';
 }
 
 // `git config --unset-all` exits 5 when the key is already absent. Any other
@@ -156,20 +167,68 @@ export function isGitWorkTreeClean(repo: string): boolean {
   return status !== undefined && status.split('\n').every((line) => line === '' || WORKSPACES_DIR_NAMES.some((name) => line.startsWith(`?? ${name}/`)));
 }
 
-/** An entry deletion would destroy, in Git's spelling (a folder ends in `/`). */
+/**
+ * An entry deletion would destroy, in Git's spelling (a folder ends in `/`). `hidden`: a tracked file whose content
+ * differs from the index while skip-worktree or assume-unchanged hides it from `git status`. `worktree`: a linked
+ * `git worktree` whose metadata lives in this clone.
+ */
 export interface LocalDataEntry {
   path: string;
-  kind: 'uncommitted' | 'untracked' | 'ignored';
+  kind: 'uncommitted' | 'untracked' | 'ignored' | 'hidden' | 'worktree';
 }
+
+// Workler's own read-only checks never start a repository's file-system monitor helper (a program in its config).
+const NO_FSMONITOR = ['-c', 'core.fsmonitor=false'];
 
 /**
  * Remove's data-loss guard: tracked/staged changes and untracked or ignored entries (a hand-made .env counts),
- * except `managedPaths` (forward-slash, relative to `repo`) and an empty workspaces folder left by the lock.
+ * changes hidden by skip-worktree or assume-unchanged, linked worktrees, and the same inside every initialized
+ * submodule, except `managedPaths` (forward-slash, relative to `repo`) and an empty workspaces folder left by the lock.
  * Stops after `limit` entries. Undefined when Git fails, which must never read as clean.
  */
 export function gitWorkTreeLocalData(repo: string, managedPaths: readonly string[] = [], limit = Infinity): LocalDataEntry[] | undefined {
-  // -z: one NUL-terminated record per path, never quoted, whatever the name.
-  const result = runGit(repo, ['status', '--porcelain', '-z', '--ignored=matching'], 'quiet');
+  const entries: LocalDataEntry[] = [];
+  const add = (found: LocalDataEntry[] | undefined, prefix = ''): boolean => {
+    if (found === undefined) {
+      return false;
+    }
+    for (const entry of found) {
+      if (entries.length >= limit) break;
+      entries.push(prefix === '' ? entry : { ...entry, path: `${prefix}/${entry.path}` });
+    }
+    return true;
+  };
+  if (!add(statusLocalData(repo, managedPaths, limit)) || entries.length >= limit) {
+    return entries.length >= limit ? entries : undefined;
+  }
+  if (!add(hiddenChanges(repo)) || !add(linkedWorktrees(repo))) {
+    return undefined;
+  }
+  const modules = submoduleWorkTrees(repo);
+  if (modules === undefined) {
+    return undefined;
+  }
+  for (const module of modules) {
+    if (entries.length >= limit) break;
+    const managed = managedPaths.flatMap((managed) => {
+      const below = managed.startsWith(`${module.path}/`) ? managed.slice(module.path.length + 1) : undefined;
+      return below === undefined ? [] : [below];
+    });
+    if (!add(statusLocalData(module.workTree, managed, limit), module.path) || !add(hiddenChanges(module.workTree), module.path)) {
+      return undefined;
+    }
+  }
+  return entries;
+}
+
+function statusLocalData(repo: string, managedPaths: readonly string[], limit: number): LocalDataEntry[] | undefined {
+  // -z: one NUL-terminated record per path, never quoted, whatever the name. The explicit untracked and submodule
+  // modes override status.showUntrackedFiles=no (which Git rejects with --ignored) and a .gitmodules `ignore = all`.
+  const result = runGit(
+    repo,
+    [...NO_FSMONITOR, 'status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=normal', '--ignore-submodules=none'],
+    'quiet',
+  );
   if (result.status !== 0 || gitProcessFailure(result) !== undefined) {
     return undefined;
   }
@@ -193,8 +252,8 @@ export function gitWorkTreeLocalData(repo: string, managedPaths: readonly string
     const isDirectory = record.endsWith('/');
     const entryPath = isDirectory ? record.slice(3, -1) : record.slice(3);
     if (WORKSPACES_DIR_NAMES.includes(entryPath)) {
-      // Git lists an excluded directory without looking inside.
-      if (!isEmptyDirectory(path.join(repo, entryPath))) {
+      // Git lists an excluded directory without looking inside. A link there is the user's, not the lock's folder.
+      if (!isDirectory || !isEmptyRealDirectory(path.join(repo, entryPath))) {
         entries.push({ path: record.slice(3), kind });
       }
       continue;
@@ -206,6 +265,123 @@ export function gitWorkTreeLocalData(repo: string, managedPaths: readonly string
   return entries;
 }
 
+// `git status` skips index entries flagged skip-worktree (S) or assume-unchanged (lowercase tag), so compare those
+// files with their index blobs directly. A missing file is a sparse checkout or a deletion, which loses nothing.
+function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
+  const listed = gitMaybeUntrimmed(repo, ['ls-files', '-v', '-s', '-z']);
+  if (listed === undefined) {
+    return undefined;
+  }
+  const flagged: { path: string; mode: string; oid: string }[] = [];
+  for (const record of listed.split('\0')) {
+    const match = /^(\S) (\d+) ([0-9a-f]+) \d\t([\s\S]+)$/.exec(record);
+    if (match === null || !(match[1] === 'S' || /[a-z]/.test(match[1])) || match[2] === '160000') {
+      continue;
+    }
+    flagged.push({ path: match[4], mode: match[2], oid: match[3] });
+  }
+  const entries: LocalDataEntry[] = [];
+  const files: typeof flagged = [];
+  for (const entry of flagged) {
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(path.join(repo, ...entry.path.split('/')));
+    } catch (_) {
+      continue;
+    }
+    if (entry.mode === '120000') {
+      const same = stat.isSymbolicLink() && gitMaybeInput(repo, ['hash-object', '--stdin'], fs.readlinkSync(path.join(repo, ...entry.path.split('/')))) === entry.oid;
+      if (!same) entries.push({ path: entry.path, kind: 'hidden' });
+    } else if (!stat.isFile()) {
+      entries.push({ path: entry.path, kind: 'hidden' });
+    } else {
+      files.push(entry);
+    }
+  }
+  if (files.length > 0) {
+    // --stdin-paths applies the path's clean filters (line endings, LFS), as `git add` would.
+    const hashes = gitMaybeInput(repo, ['hash-object', '--stdin-paths'], files.map((file) => file.path).join('\n') + '\n');
+    if (hashes === undefined) {
+      return undefined;
+    }
+    const lines = hashes.split('\n');
+    files.forEach((file, index) => {
+      if (lines[index] !== file.oid) entries.push({ path: file.path, kind: 'hidden' });
+    });
+  }
+  return entries;
+}
+
+// Linked `git worktree`s keep their HEAD and index inside this clone's .git, so deleting it breaks them.
+function linkedWorktrees(repo: string): LocalDataEntry[] | undefined {
+  const listed = gitMaybeUntrimmed(repo, ['worktree', 'list', '--porcelain']);
+  if (listed === undefined) {
+    return undefined;
+  }
+  const paths = listed.split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length));
+  return paths.slice(1).filter((worktree) => fs.existsSync(worktree)).map((worktree) => ({ path: worktree, kind: 'worktree' as const }));
+}
+
+/** A submodule's repository inside a clone's `.git/modules`, and its checked-out work tree when there is one. */
+export interface SubmoduleRepository {
+  gitDir: string;
+  /** Forward-slash path of the work tree relative to the clone, when it is checked out there. */
+  path?: string;
+  workTree?: string;
+}
+
+/**
+ * Every submodule repository under `repo`'s `.git/modules`, nested ones included, also those `git submodule deinit`
+ * left without a work tree. Undefined when the folder cannot be read.
+ */
+export function submoduleRepositories(repo: string): SubmoduleRepository[] | undefined {
+  const gitDir = gitMaybe(repo, ['rev-parse', '--absolute-git-dir']);
+  if (gitDir === undefined) {
+    return undefined;
+  }
+  const found: SubmoduleRepository[] = [];
+  const visit = (dir: string): boolean => {
+    let names: fs.Dirent[];
+    try {
+      names = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT';
+    }
+    for (const entry of names) {
+      if (!entry.isDirectory()) continue;
+      const candidate = path.join(dir, entry.name);
+      // A submodule name may hold slashes, so a folder without HEAD is a level of its name.
+      if (!fs.existsSync(path.join(candidate, 'HEAD'))) {
+        if (!visit(candidate)) return false;
+        continue;
+      }
+      found.push({ gitDir: candidate, ...submoduleWorkTree(repo, candidate) });
+      if (!visit(path.join(candidate, 'modules'))) return false;
+    }
+    return true;
+  };
+  return visit(path.join(gitDir, 'modules')) ? found : undefined;
+}
+
+function submoduleWorkTree(repo: string, gitDir: string): { path?: string; workTree?: string } {
+  const configured = gitMaybe(null, ['config', '--file', path.join(gitDir, 'config'), '--get', 'core.worktree']);
+  if (!configured) {
+    return {};
+  }
+  const workTree = path.resolve(gitDir, configured);
+  const relative = path.relative(repo, workTree);
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative) || !fs.existsSync(path.join(workTree, '.git'))) {
+    return {};
+  }
+  return { path: relative.split(path.sep).join('/'), workTree };
+}
+
+function submoduleWorkTrees(repo: string): { path: string; workTree: string }[] | undefined {
+  return submoduleRepositories(repo)?.flatMap((module) =>
+    module.path !== undefined && module.workTree !== undefined ? [{ path: module.path, workTree: module.workTree }] : [],
+  );
+}
+
 export function isGitWorkTreeFreeOfLocalData(repo: string, managedPaths: readonly string[] = []): boolean {
   const entries = gitWorkTreeLocalData(repo, managedPaths, 1);
   return entries !== undefined && entries.length === 0;
@@ -214,11 +390,19 @@ export function isGitWorkTreeFreeOfLocalData(repo: string, managedPaths: readonl
 /** Entries a refusal lists. Fetch one more to know whether there are more. */
 export const LOCAL_DATA_SHOWN = 10;
 
+const LOCAL_DATA_LABELS: Record<LocalDataEntry['kind'], string> = {
+  uncommitted: 'uncommitted',
+  untracked: 'untracked',
+  ignored: 'ignored',
+  hidden: 'uncommitted (hidden by skip-worktree or assume-unchanged)',
+  worktree: 'linked git worktree',
+};
+
 export function describeLocalData(entries: readonly LocalDataEntry[] | undefined): string[] {
   if (entries === undefined) {
     return ['(git status failed, so Workler cannot tell what is there)'];
   }
-  const lines = entries.slice(0, LOCAL_DATA_SHOWN).map((entry) => `${entry.kind}: ${displayPath(entry.path)}`);
+  const lines = entries.slice(0, LOCAL_DATA_SHOWN).map((entry) => `${LOCAL_DATA_LABELS[entry.kind]}: ${displayPath(entry.path)}`);
   if (entries.length > LOCAL_DATA_SHOWN) {
     lines.push('... and more (git status --ignored lists everything)');
   }
@@ -289,9 +473,9 @@ function holdsOnlyManagedPaths(dir: string, relative: string, managedPaths: read
   });
 }
 
-function isEmptyDirectory(dir: string): boolean {
+function isEmptyRealDirectory(dir: string): boolean {
   try {
-    return fs.readdirSync(dir).length === 0;
+    return fs.lstatSync(dir).isDirectory() && fs.readdirSync(dir).length === 0;
   } catch (_) {
     return false;
   }
