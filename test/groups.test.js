@@ -337,13 +337,14 @@ test('init skips a repository whose name cannot be written to .workler, and says
   makeRepoAt(path.join(root, slashed));
   makeRepoAt(path.join(root, 'has space'));
   makeRepoAt(path.join(root, 'api:old'));
+  makeRepoAt(path.join(root, 'GIT~1'));
 
   // Quoting covers a space or one kind of quote; both kinds cannot be spelled.
   // Neither can a backslash: the parser would read `back\slash` as `back/slash`.
   const result = api.initProject(root);
   assert.deepStrictEqual(result.projects, ['has space', 'projects/api']);
   assert.deepStrictEqual(result.discoveredProjects, ['has space', 'projects/api']);
-  assert.deepStrictEqual(result.unwritableProjects, ['api:old', slashed, odd]);
+  assert.deepStrictEqual(result.unwritableProjects, ['GIT~1', 'api:old', slashed, odd]);
   assert.ok(fs.readFileSync(result.configPath, 'utf8').includes('\nproject "has space"\n'));
   const info = api.inspectProject(root);
   assert.strictEqual(info.configError, undefined);

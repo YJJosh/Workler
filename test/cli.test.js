@@ -284,3 +284,12 @@ test('shell-init never writes an unsafe invoked name into shell code', { skip: p
   const result = spawnSync(process.execPath, [aliasPath, 'shell-init'], { encoding: 'utf8' });
   assert.ok(result.stdout.includes('dest="$(workler path -- "$1")"'), result.stdout + result.stderr);
 });
+
+test('init in a linked git worktree leaves the main checkout marked as it was', (t) => {
+  const root = makeRepo(t);
+  runCli(root, 'init');
+  const linked = path.join(makeTempDir(t), 'linked');
+  git(root, 'worktree', 'add', '-q', '--detach', linked);
+  runCli(linked, 'init');
+  assert.strictEqual(git(root, 'config', '--get', 'workler.root'), git(root, 'rev-parse', '--show-toplevel'));
+});

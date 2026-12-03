@@ -429,7 +429,7 @@ function validateRulePath(targetPath: string, lineNumber: number, column: number
 /** False when the parser, which has no escapes, cannot read the path back: line breaks, backslashes, both quote kinds. */
 export function canWriteConfigPath(value: string): boolean {
   return !/[\r\n\\]/.test(value) && !(value.includes('"') && value.includes("'")) &&
-    !value.split('/').some((part) => /[. ]$/.test(part) || part.includes(':'));
+    !value.split('/').some((part) => /[. ]$/.test(part) || part.includes(':')) && !/^git~\d+$/i.test(value.split('/')[0]);
 }
 
 /** Quotes with whichever quote the path lacks, when it needs quoting. */

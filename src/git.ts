@@ -241,16 +241,17 @@ export function gitWorkTreeLocalData(repo: string, managedPaths: readonly string
   }
   for (const module of modules) {
     if (entries.length >= limit) break;
+    if (!add(linkedWorktrees(module.gitDir, module.gitDir))) {
+      return undefined;
+    }
     if (module.path === undefined || module.workTree === undefined) {
-      if (!add(linkedWorktrees(module.gitDir, module.gitDir))) return undefined;
       continue;
     }
     const prefix = module.path;
     const managed = managedPaths.flatMap((managed) => (managed.startsWith(`${prefix}/`) ? [managed.slice(prefix.length + 1)] : []));
     if (
       !add(statusLocalData(module.workTree, managed, limit), prefix) ||
-      !add(hiddenChanges(module.workTree), prefix) ||
-      !add(linkedWorktrees(module.workTree))
+      !add(hiddenChanges(module.workTree), prefix)
     ) {
       return undefined;
     }
@@ -387,10 +388,11 @@ function linkedWorktrees(cwd: string, gitDir?: string): LocalDataEntry[] | undef
       records[records.length - 1].push(field);
     }
   }
+  // Line mode cannot tell a field from a path holding a line break, so there nothing is taken as prunable.
   return records
     .filter((record) => record.length > 0)
     .slice(1)
-    .filter((record) => !record.some((field) => field === 'prunable' || field.startsWith('prunable ')))
+    .filter((record) => nul === undefined || !record.some((field) => field === 'prunable' || field.startsWith('prunable ')))
     .map((record) => ({ path: (record.find((field) => field.startsWith('worktree ')) ?? 'worktree ?').slice('worktree '.length), kind: 'worktree' as const }));
 }
 
@@ -487,7 +489,9 @@ function submoduleWorkTree(repo: string, gitDir: string): { path?: string; workT
   }
   const workTree = canonicalPath(path.resolve(gitDir, configured));
   const relative = path.relative(repo, workTree);
-  if (relative === '' || !isBelow(relative) || !fs.existsSync(path.join(workTree, '.git'))) {
+  // The checkout there must be this repository's, not another one that took its place.
+  if (relative === '' || !isBelow(relative) || !fs.existsSync(path.join(workTree, '.git')) ||
+      !pathsReferToSameLocation(gitMaybe(workTree, ['rev-parse', '--absolute-git-dir']) ?? '', gitDir)) {
     return {};
   }
   return { path: relative.split(path.sep).join('/'), workTree };
@@ -526,7 +530,8 @@ function incompleteCloneLocalData(repo: string, managedPaths: readonly string[])
     if (match !== null) tracked.set(match[3], { mode: match[1], oid: match[2] });
   }
   const entries: LocalDataEntry[] = [];
-  const toHash: { path: string; oid: string }[] = [];
+  const toHash: { path: string; oid: string; mode: string }[] = [];
+  const fileModes = process.platform !== 'win32' && gitMaybe(repo, ['config', '--bool', 'core.fileMode']) !== 'false';
   for (const file of others.split('\0').filter(Boolean)) {
     if (isUnderManagedPath(file, managedPaths)) continue;
     const head = tracked.get(file);
@@ -537,8 +542,10 @@ function incompleteCloneLocalData(repo: string, managedPaths: readonly string[])
       const entry = path.join(repo, ...file.split('/'));
       const content = fs.lstatSync(entry).isSymbolicLink() ? Buffer.from(fs.readlinkSync(entry)) : fs.readFileSync(entry);
       if (!sameAsBlob(repo, content, head.oid)) entries.push({ path: file, kind: 'uncommitted' });
+    } else if (fileModes && (head.mode === '100755') !== ((fs.statSync(path.join(repo, ...file.split('/'))).mode & 0o100) !== 0)) {
+      entries.push({ path: file, kind: 'uncommitted' });
     } else {
-      toHash.push({ path: file, oid: head.oid });
+      toHash.push({ path: file, oid: head.oid, mode: head.mode });
     }
   }
   const batch = toHash.filter((file) => !unsafeForStdinPaths(file.path));
@@ -547,7 +554,14 @@ function incompleteCloneLocalData(repo: string, managedPaths: readonly string[])
     return undefined;
   }
   const lines = hashes.split('\n');
-  const differing = [...batch.filter((file, index) => lines[index] !== file.oid), ...toHash.filter((file) => unsafeForStdinPaths(file.path))];
+  const differing = batch.filter((file, index) => lines[index] !== file.oid);
+  for (const file of toHash.filter((candidate) => unsafeForStdinPaths(candidate.path))) {
+    const hash = gitMaybe(repo, [...NO_FSMONITOR, 'hash-object', '--', file.path]);
+    if (hash === undefined) {
+      return undefined;
+    }
+    if (hash !== file.oid) differing.push(file);
+  }
   for (const file of differing) {
     let content: Buffer;
     try {

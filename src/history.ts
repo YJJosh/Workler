@@ -169,7 +169,9 @@ export function assessHistory(source: string, workspace: string): HistoryAssessm
     if (missing.length > 0) {
       // Only the upstream of the source's current branch: fast-forwarding is what preserves those.
       const upstream = symbolic ? inspect(source, ['rev-parse', '--verify', '--quiet', '@{upstream}'], undefined, [0, 1]) : '';
-      const onUpstream = OID.test(upstream) && new Set(walk(source, [upstream]));
+      // And the source branch must be behind it, not diverged, for `merge --ff-only` to work.
+      const behind = OID.test(upstream) && inspect(source, ['rev-list', '--count', `${upstream}..HEAD`]) === '0';
+      const onUpstream = behind && new Set(walk(source, [upstream]));
       return {
         state: 'unsafe', unpreservedCount: missing.length, commits: missing.slice(0, 5),
         ...(onUpstream && missing.every((commit) => onUpstream.has(commit)) ? { onSourceRemotes: true } : {}),
@@ -203,22 +205,39 @@ function assessSubmodules(source: string, workspace: string): HistoryAssessment 
   return { state: 'safe' };
 }
 
-// What the source's checkout of the same submodule reaches from its refs and HEAD; empty when it has none.
+// What the source's own copy of the same submodule reaches from its refs and HEAD, with every object present. Empty
+// when it has none, or when that copy is not an independent repository outside the workspace.
 function sourceSubmoduleCommits(source: string, workspace: string, module: SubmoduleRepository): Set<string> {
-  const workspaceGitDir = path.join(canonicalPath(workspace), '.git');
-  const relative = path.relative(workspaceGitDir, module.gitDir);
+  const workspaceRoot = canonicalPath(workspace);
+  const relative = path.relative(path.join(workspaceRoot, '.git'), module.gitDir);
   const candidates = [
     ...(relative.startsWith('modules') ? [path.join(source, '.git', relative)] : []),
-    ...(module.path !== undefined ? [path.join(source, ...module.path.split('/'), '.git')] : []),
+    // A checkout's .git may be a folder or a file naming one in the source's modules folder.
+    ...(module.path !== undefined && fs.existsSync(path.join(source, ...module.path.split('/'), '.git'))
+      ? [inspect(path.join(source, ...module.path.split('/')), ['rev-parse', '--absolute-git-dir'])]
+      : []),
   ];
-  const gitDir = candidates.find((candidate) => {
+  const sourceGitDir = canonicalPath(path.join(source, '.git'));
+  const gitDir = candidates.map((candidate) => canonicalPath(candidate)).find((candidate) => {
     try {
-      return fs.lstatSync(candidate).isDirectory() && fs.existsSync(path.join(candidate, 'HEAD'));
+      const inWorkspace = path.relative(workspaceRoot, candidate);
+      return candidate !== sourceGitDir && !isBelowPath(inWorkspace) && realDirectory(candidate) && fs.existsSync(path.join(candidate, 'HEAD')) &&
+        !fs.existsSync(path.join(candidate, 'objects', 'info', 'alternates')) && !fs.existsSync(path.join(candidate, 'objects', 'info', 'http-alternates'));
     } catch (_) {
       return false;
     }
   });
-  return gitDir === undefined ? new Set() : new Set(ids(inspect(gitDir, [...gitDirOnly(gitDir), 'rev-list', 'HEAD', '--all'])));
+  if (gitDir === undefined) {
+    return new Set();
+  }
+  const reached = ids(inspect(gitDir, [...gitDirOnly(gitDir), 'rev-list', 'HEAD', '--all']));
+  // Missing trees or blobs fail this, which throws and makes the assessment unknown.
+  inspect(gitDir, [...gitDirOnly(gitDir), 'rev-list', '--objects', '--quiet', 'HEAD', '--all']);
+  return new Set(reached);
+}
+
+function isBelowPath(relative: string): boolean {
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 export function targetHistory(root: string, target: SyncTarget): HistoryAssessment | undefined {

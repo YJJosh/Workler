@@ -269,6 +269,10 @@ function serializeSetupRecord(setup: string[], seed: string[]): string {
 }
 
 function recordSetupOutput(target: SetupTarget, ifMissing: string, guardPath: string): void {
+  // Reached through a link a command made, the entry is outside the workspace and never Workler's output.
+  if (findSymlinkAncestor(target.path, guardPath) !== undefined) {
+    return;
+  }
   const id = entryIdentity(guardPath);
   if (id !== undefined) {
     recordOutput(target.path, recordKind(target), 'setup', ifMissing, id);
@@ -357,11 +361,7 @@ export interface PendingGuard {
 /** Warns for each pending guard whose path is still missing now that setup has finished. */
 export function settleGuards(pending: PendingGuard[], options: SetupOptions = {}): void {
   for (const guard of pending) {
-    // A link the command left dangling is missing too: the next run would refuse it. One reached through a link the
-    // commands made on the way is outside the workspace and never recorded.
-    if (findSymlinkAncestor(guard.target.path, guard.guardPath) !== undefined) {
-      continue;
-    }
+    // A link the command left dangling is missing too: the next run would refuse it.
     if (fs.existsSync(guard.guardPath)) {
       if (guard.setup.ifMissing !== undefined) {
         recordSetupOutput(guard.target, guard.setup.ifMissing, guard.guardPath);

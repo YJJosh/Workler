@@ -345,3 +345,30 @@ test('a workspace that removed a submodule with git rm can still be removed', (t
   git(root, 'fetch', '-q', workspace.path, 'HEAD:refs/heads/dropped-lib');
   assert.strictEqual(api.removeWorkspace(root, 'dropped').name, 'dropped');
 });
+
+test('an exact record name wins over a workspace in another Unicode form', (t) => {
+  const root = makeProject(t);
+  const decomposed = api.createWorkspace(root, { name: 'café', branch: 'decomposed' });
+  git(root, 'config', '--local', 'workler-workspace.café.path', path.join(makeTempDir(t), 'gone'));
+  const result = api.removeWorkspace(root, 'café');
+  assert.strictEqual(result.missing, true);
+  assert.ok(fs.existsSync(decomposed.path), 'the other spelling must survive');
+});
+
+test('no fast-forward advice when main has diverged from its upstream', (t) => {
+  const root = makeProject(t);
+  const remote = addOrigin(t, root);
+  const other = path.join(makeTempDir(t), 'other');
+  git(path.dirname(other), 'clone', '-q', remote, other);
+  identify(other);
+  git(other, 'commit', '-q', '--allow-empty', '-m', 'theirs');
+  git(other, 'push', '-q');
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'ours');
+  git(root, 'fetch', '-q');
+  api.createWorkspace(root, { name: 'diverged' });
+  const workspace = path.join(root, '.workspaces', 'diverged');
+  git(workspace, 'fetch', '-q', remote, 'main:refs/remotes/origin/main');
+  const result = runCli(root, 'remove', 'diverged');
+  assert.strictEqual(result.status, 1);
+  assert.doesNotMatch(result.stderr, /merge --ff-only/);
+});
