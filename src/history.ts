@@ -168,7 +168,9 @@ export function assessHistory(source: string, workspace: string): HistoryAssessm
     const missing = candidates.filter((commit) => !preserved.has(commit));
     if (missing.length > 0) {
       // Only the upstream of the source's current branch: fast-forwarding is what preserves those.
-      const upstream = symbolic ? inspect(source, ['rev-parse', '--verify', '--quiet', '@{upstream}'], undefined, [0, 1]) : '';
+      // for-each-ref, not `@{upstream}`, which older Git reports on stderr when there is none.
+      const upstreamRef = symbolic ? inspect(source, ['for-each-ref', '--format=%(upstream)', symbolic]) : '';
+      const upstream = upstreamRef ? inspect(source, ['rev-parse', '--verify', '--quiet', upstreamRef], undefined, [0, 1]) : '';
       // And the source branch must be behind it, not diverged, for `merge --ff-only` to work.
       const behind = OID.test(upstream) && inspect(source, ['rev-list', '--count', `${upstream}..HEAD`]) === '0';
       const onUpstream = behind && new Set(walk(source, [upstream]));
@@ -194,7 +196,11 @@ function assessSubmodules(source: string, workspace: string): HistoryAssessment 
     throw new Error('submodule repositories could not be listed');
   }
   for (const module of modules) {
-    const label = module.path ?? path.basename(module.gitDir);
+    // A Git folder outside the workspace (`clone --separate-git-dir`) survives its deletion.
+    if (!isBelowPath(path.relative(canonicalPath(workspace), module.gitDir))) {
+      continue;
+    }
+    const label = module.path ?? path.relative(path.join(canonicalPath(workspace), '.git', 'modules'), module.gitDir).split(path.sep).join('/');
     const candidates = ids(inspect(module.gitDir, [...gitDirOnly(module.gitDir), 'rev-list', '--reflog', '--all', '--not', '--remotes']));
     const inSource = candidates.length === 0 ? new Set<string>() : sourceSubmoduleCommits(source, workspace, module);
     const commits = candidates.filter((commit) => !inSource.has(commit));
@@ -230,10 +236,26 @@ function sourceSubmoduleCommits(source: string, workspace: string, module: Submo
   if (gitDir === undefined) {
     return new Set();
   }
-  const reached = ids(inspect(gitDir, [...gitDirOnly(gitDir), 'rev-list', 'HEAD', '--all']));
+  // The same limits as the top-level proof: no shared stores, grafts or linked metadata, and only durable refs.
+  if (['commondir', 'info/grafts', 'objects/info/alternates', 'objects/info/http-alternates'].some((entry) => entryPresent(path.join(gitDir, entry)))) {
+    return new Set();
+  }
+  unlinkedMetadata(gitDir);
+  const durable = [...gitDirOnly(gitDir), 'rev-list', 'HEAD', '--branches', '--tags'];
+  const reached = ids(inspect(gitDir, durable));
   // Missing trees or blobs fail this, which throws and makes the assessment unknown.
-  inspect(gitDir, [...gitDirOnly(gitDir), 'rev-list', '--objects', '--quiet', 'HEAD', '--all']);
+  inspect(gitDir, [...gitDirOnly(gitDir), 'rev-list', '--objects', '--quiet', 'HEAD', '--branches', '--tags']);
   return new Set(reached);
+}
+
+function entryPresent(file: string): boolean {
+  try {
+    fs.lstatSync(file);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 function isBelowPath(relative: string): boolean {
@@ -285,7 +307,7 @@ export function historyAdvice(source: string, workspace: string, history: Histor
   }
   if (history.onSourceRemotes) {
     return [
-      "These commits are on the upstream of the source's current branch, which is behind it.",
+      "These commits are on the upstream of the source's current branch, which that branch is behind.",
       `Fast-forward the source, for example: git -C ${bashWord(source)} merge --ff-only @{upstream}, or workler sync while main is clean.`,
     ];
   }

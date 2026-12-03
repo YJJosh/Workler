@@ -449,7 +449,6 @@ function sameSpelling(left: string, right: string): boolean {
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
-
 function recordedIdentity(repo: string): { root: string; name: string; target?: string } | undefined {
   const listed = gitMaybeUntrimmed(repo, ['config', '--local', '--null', '--get-regexp', '^workler\\.(root|name|path)$']);
   const values = new Map<string, string>();

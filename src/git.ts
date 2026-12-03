@@ -463,14 +463,18 @@ export function submoduleRepositories(repoInput: string): SubmoduleRepository[] 
       const match = /^160000 [0-9a-f]+ \d\t([\s\S]+)$/.exec(entry);
       if (match === null) continue;
       const moduleTree = path.join(workTree, ...match[1].split('/'));
-      const moduleGitDir = path.join(moduleTree, '.git');
-      let isDirectory = false;
+      let dotGit: fs.Stats;
       try {
-        isDirectory = fs.lstatSync(moduleGitDir).isDirectory();
+        dotGit = fs.lstatSync(path.join(moduleTree, '.git'));
       } catch (_) {
-        // Not checked out, or a .git file pointing into a modules folder.
+        continue;
       }
-      if (!isDirectory) continue;
+      // A .git file names the Git folder: usually one in a modules folder (already seen), or one elsewhere
+      // (`clone --separate-git-dir`), whose work tree still holds files the workspace deletes.
+      const moduleGitDir = dotGit.isDirectory() ? path.join(moduleTree, '.git') : gitMaybe(moduleTree, ['rev-parse', '--absolute-git-dir']);
+      if (moduleGitDir === undefined) {
+        return false;
+      }
       const relative = path.relative(repo, moduleTree);
       const module = { gitDir: moduleGitDir, path: relative.split(path.sep).join('/'), workTree: moduleTree };
       if (record(module) && !visitRepository(moduleTree, moduleGitDir)) return false;
@@ -562,15 +566,24 @@ function incompleteCloneLocalData(repo: string, managedPaths: readonly string[])
     }
     if (hash !== file.oid) differing.push(file);
   }
+  // Git writes one file at a time, so only one can be half-written: the newest. Any other short file was edited.
+  const partial: { path: string; mtime: number }[] = [];
   for (const file of differing) {
+    const entry = path.join(repo, ...file.path.split('/'));
     let content: Buffer;
     try {
-      content = fs.readFileSync(path.join(repo, ...file.path.split('/')));
+      content = fs.readFileSync(entry);
     } catch (_) {
       return undefined;
     }
-    if (!sameAsBlob(repo, content, file.oid, true)) entries.push({ path: file.path, kind: 'uncommitted' });
+    if (!sameAsBlob(repo, content, file.oid, true)) {
+      entries.push({ path: file.path, kind: 'uncommitted' });
+    } else if (!sameAsBlob(repo, content, file.oid)) {
+      partial.push({ path: file.path, mtime: fs.statSync(entry).mtimeMs });
+    }
   }
+  partial.sort((left, right) => right.mtime - left.mtime);
+  entries.push(...partial.slice(1).map((file) => ({ path: file.path, kind: 'uncommitted' as const })));
   return entries;
 }
 

@@ -372,3 +372,31 @@ test('no fast-forward advice when main has diverged from its upstream', (t) => {
   assert.strictEqual(result.status, 1);
   assert.doesNotMatch(result.stderr, /merge --ff-only/);
 });
+
+test('an interrupted add accepts one half-written file, not several short ones', (t) => {
+  const root = makeProject(t);
+  for (let i = 0; i < 3; i += 1) fs.writeFileSync(path.join(root, `file${i}.txt`), `line one\nline two ${i}\n`);
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'files');
+  const workspace = api.createWorkspace(root, { name: 'short' });
+  git(workspace.path, 'config', 'workler.addIncomplete', 'true');
+  fs.rmSync(path.join(workspace.path, '.git', 'index'));
+  fs.writeFileSync(path.join(workspace.path, 'file0.txt'), 'line one\n');
+  fs.writeFileSync(path.join(workspace.path, 'file1.txt'), '');
+  assertRefused(root, 'short', 'WORKSPACE_DIRTY', /uncommitted: file[01]\.txt/);
+  fs.writeFileSync(path.join(workspace.path, 'file1.txt'), 'line one\nline two 1\n');
+  assert.strictEqual(api.removeWorkspace(root, 'short').name, 'short');
+});
+
+test('remove checks a submodule whose .git file names a Git folder elsewhere', (t) => {
+  const sub = makeRepo(t, { includeWorkler: false });
+  const root = makeProject(t);
+  git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'lib');
+  git(root, 'commit', '-qm', 'add submodule');
+  fs.writeFileSync(path.join(root, '.gitignore'), '*.log\n');
+  const workspace = api.createWorkspace(root, { name: 'separate' });
+  fs.rmSync(path.join(workspace.path, 'lib'), { recursive: true, force: true });
+  git(path.dirname(workspace.path), 'clone', '-q', '--separate-git-dir', path.join(makeTempDir(t), 'lib.git'), sub, path.join(workspace.path, 'lib'));
+  fs.writeFileSync(path.join(workspace.path, 'lib', 'results.log'), 'results\n');
+  assertRefused(root, 'separate', 'WORKSPACE_DIRTY', /lib\/results\.log/);
+});
