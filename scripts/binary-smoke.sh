@@ -3,7 +3,11 @@
 # Usage: binary-smoke.sh <path-to-workler> <expected-version>. Needs git and a POSIX shell (Git Bash on Windows).
 set -eu
 
-bin=$1
+# Absolute, because the script changes folders.
+case $1 in
+  /* | [A-Za-z]:*) bin=$1 ;;
+  *) bin=$PWD/$1 ;;
+esac
 expected=$2
 
 fail() {
@@ -23,6 +27,7 @@ export GIT_COMMITTER_NAME=smoke GIT_COMMITTER_EMAIL=smoke@example.invalid
 version=$("$bin" --version)
 [ "$version" = "$expected" ] || fail "--version printed '$version', expected '$expected'"
 "$bin" -v >/dev/null
+[ "$(NODE_OPTIONS='--require /no-such-workler-preload.cjs' "$bin" --version)" = "$expected" ] || fail "the executable reads NODE_OPTIONS"
 "$bin" help | grep -q "^workler $expected" || fail "help does not name version $expected"
 "$bin" add --help | grep -q '^usage: workler add' || fail "add --help printed no usage"
 # shellcheck disable=SC2016 # the literal text shell-init prints

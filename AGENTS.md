@@ -135,4 +135,6 @@ A change to a command, flag, rule or API also updates:
   change the version in `package.json`.
 - The binaries carry their own Node.js. Raise `scripts/binary-node-version`
   for a Node.js security release that affects them; the version must be an
-  LTS line in the CI test matrix.
+  LTS line in the CI test matrix. Then run
+  `sh scripts/update-binary-node-sha256.sh`: the build refuses any `node`
+  whose sha256 is not in `scripts/binary-node-sha256`.

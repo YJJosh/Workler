@@ -22,6 +22,32 @@ function fail(message) {
   process.exit(1);
 }
 
+// The sha256 scripts/binary-node-sha256 records for `target`; the file is `<sha256>  <target>` lines.
+function recordedNodeSha256(target, text) {
+  const found = text
+    .split(/\r?\n/)
+    .map((line) => line.split('  '))
+    .filter((fields) => fields.length === 2 && fields[1] === target)
+    .map((fields) => fields[0]);
+  if (found.length !== 1 || !/^[0-9a-f]{64}$/.test(found[0])) {
+    throw new Error(`scripts/binary-node-sha256 needs exactly one sha256 for ${target}`);
+  }
+  return found[0];
+}
+
+// The embedded Node.js must be the official build byte for byte: a look-alike with the same version string, from a
+// mirror, a runner's tool cache or a restored cache, would ship inside every release.
+function checkOfficialNode(file, target, text) {
+  const expected = recordedNodeSha256(target, text);
+  const actual = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  if (actual !== expected) {
+    throw new Error(
+      `this node is not the official Node.js ${NODE_VERSION} for ${target}: sha256 ${actual}, expected ${expected} ` +
+        '(scripts/binary-node-sha256); install it from nodejs.org',
+    );
+  }
+}
+
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { stdio: 'inherit', ...options });
   if (result.error || result.status !== 0) {
@@ -102,20 +128,29 @@ async function main() {
   fs.writeFileSync(
     seaConfig,
     JSON.stringify({
-      main: bundle,
-      output: blob,
+      // Relative to `work`: Node embeds the path of `main` as written, and the build folder is not the user's business.
+      main: path.basename(bundle),
+      output: path.basename(blob),
       disableExperimentalSEAWarning: true,
       useSnapshot: false,
       useCodeCache: false,
       // NODE_OPTIONS set for the user's own projects must not change or break Workler.
       execArgvExtension: 'none',
+      // Node opens its debugger on SIGUSR1, on a local port any user of the machine can connect to.
+      execArgv: ['--disable-sigusr1'],
     }),
   );
-  run(process.execPath, ['--experimental-sea-config', seaConfig]);
+  run(process.execPath, ['--experimental-sea-config', seaConfig], { cwd: work });
 
   const exe = path.join(stage, process.platform === 'win32' ? 'workler.exe' : 'workler');
   fs.copyFileSync(process.execPath, exe);
   fs.chmodSync(exe, 0o755);
+  // The copy, not process.execPath, so the checked bytes are the ones that ship.
+  try {
+    checkOfficialNode(exe, target, fs.readFileSync(path.join(__dirname, 'binary-node-sha256'), 'utf8'));
+  } catch (error) {
+    fail(error.message);
+  }
   if (process.platform === 'darwin') {
     run('codesign', ['--remove-signature', exe]);
   } else if (process.platform === 'win32') {
@@ -131,10 +166,15 @@ async function main() {
     run('codesign', ['--verify', '--strict', exe]);
   }
 
-  const { NODE_OPTIONS, ...env } = process.env;
+  // Node ignores a misspelled SEA config key, so the options above are checked on the result: an executable that
+  // reads NODE_OPTIONS fails to start here.
+  const env = { ...process.env, NODE_OPTIONS: `--require ${path.join(work, 'no-such-preload.cjs')}` };
   const check = spawnSync(exe, ['--version'], { encoding: 'utf8', env });
   if (check.error || check.status !== 0 || check.stdout.trim() !== version || check.stderr !== '') {
     fail(`the built executable printed ${JSON.stringify(check.stdout)} / ${JSON.stringify(check.stderr)}, expected ${version}`);
+  }
+  if (fs.readFileSync(exe).includes(fs.realpathSync(ROOT))) {
+    fail(`the built executable contains the path of this checkout, ${fs.realpathSync(ROOT)}`);
   }
 
   fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(stage, 'LICENSE'));
@@ -159,4 +199,8 @@ async function main() {
   console.log(`  sha256     ${sha256}`);
 }
 
-main().catch((error) => fail(error.stack || String(error)));
+if (require.main === module) {
+  main().catch((error) => fail(error.stack || String(error)));
+} else {
+  module.exports = { checkOfficialNode, recordedNodeSha256 };
+}
