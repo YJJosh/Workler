@@ -24,6 +24,7 @@
   }
 
   $version = "$env:WORKLER_VERSION" -replace '^v', ''
+  if ($env:WORKLER_VERSION -and -not $version) { throw "workler install: WORKLER_VERSION=$env:WORKLER_VERSION is not a version such as 0.6.0" }
   if ($env:WORKLER_DOWNLOAD_BASE) {
     $base = $env:WORKLER_DOWNLOAD_BASE.TrimEnd('/')
   } elseif ($version) {
@@ -59,7 +60,7 @@
     $target = Join-Path $dir 'workler.exe'
     # Staged beside the target and run before the swap, so a build that cannot start here leaves the old one in place.
     $staged = Join-Path $dir ".workler.install.$PID.exe"
-    Copy-Item (Join-Path $tmp 'x\workler.exe') $staged
+    Copy-Item -LiteralPath (Join-Path $tmp 'x\workler.exe') -Destination $staged
     $installed = $null
     try {
       $installed = & $staged --version
@@ -72,17 +73,17 @@
     }
     # Windows locks a running exe against overwrite but allows a rename, so an old copy moves aside first. Old copies
     # still running from earlier updates cannot be deleted yet; a later update removes them.
-    Get-ChildItem -Path $dir -Filter 'workler.exe.*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $dir -Filter 'workler.exe.*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
     $old = "$target.$PID.old"
-    if (Test-Path $target) { Move-Item $target $old }
+    if (Test-Path -LiteralPath $target) { Move-Item -LiteralPath $target -Destination $old }
     try {
-      Move-Item $staged $target
+      Move-Item -LiteralPath $staged -Destination $target
       $staged = $null
     } catch {
-      if (Test-Path $old) { Move-Item $old $target }
+      if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination $target }
       throw
     }
-    Remove-Item -Force $old -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
     Write-Host "installed workler $installed to $target"
 
     # The registry value as stored: the .NET getter expands entries such as %USERPROFILE% and the setter would
@@ -110,7 +111,7 @@
         if (-not $folder) { continue }
         $found = $null
         try {
-          $found = @('workler.exe', 'workler.cmd', 'workler.ps1', 'workler.bat') | ForEach-Object { Join-Path $folder $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          $found = @('workler.exe', 'workler.cmd', 'workler.ps1', 'workler.bat') | ForEach-Object { Join-Path $folder $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
         } catch {
           # An entry on a missing drive or with characters a path cannot hold.
         }
@@ -127,7 +128,7 @@
       Write-Host 'note: workler needs git, which is not on your PATH'
     }
   } finally {
-    if ($staged) { Remove-Item -Force $staged -ErrorAction SilentlyContinue }
-    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    if ($staged) { Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
   }
 }

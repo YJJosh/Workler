@@ -103,8 +103,12 @@ main() {
   if [ -L "$dir/workler" ]; then
     fail "$dir/workler is a link (an npm install?); remove it or choose another folder with WORKLER_INSTALL_DIR"
   fi
+  if [ -d "$dir/workler" ]; then
+    fail "$dir/workler is a folder; remove it or choose another folder with WORKLER_INSTALL_DIR"
+  fi
   mkdir -p "$dir"
-  dir=$(cd "$dir" && pwd)
+  # An inherited CDPATH would make cd print the folder too.
+  dir=$(CDPATH='' cd -- "$dir" && pwd)
   # Staged beside the target and run before the rename: a build that cannot start here leaves the old one in place,
   # and a running workler keeps its old file.
   staged="$dir/.workler.install.$$"
@@ -117,27 +121,36 @@ main() {
   staged=
   say "installed workler $installed to $dir/workler"
 
-  case ":$PATH:" in
-    *":$dir:"*) ;;
-    *)
-      # shellcheck disable=SC2088 # shown to the user, not expanded
-      case "${SHELL:-}" in
-        */zsh) profile='~/.zshrc' ;;
-        # Terminal on macOS starts login shells, which read ~/.bash_profile, not ~/.bashrc.
-        */bash) if [ "$os" = darwin ]; then profile='~/.bash_profile'; else profile='~/.bashrc'; fi ;;
-        */fish) profile='' ;;
-        *) profile='~/.profile' ;;
-      esac
-      if [ -n "$profile" ]; then
-        say "add $dir to your PATH: add this line to $profile and open a new terminal:"
-        say "  export PATH=\"$dir:\$PATH\""
-      else
-        say "add $dir to your PATH: fish_add_path $dir"
-      fi
-      ;;
-  esac
+  # By file identity, so /tmp vs /private/tmp, a trailing / or a relative entry still match.
+  on_path=
+  set -f
+  old_ifs=$IFS
+  IFS=:
+  for entry in $PATH; do
+    if [ -n "$entry" ] && [ "$entry" -ef "$dir" ]; then
+      on_path=1
+    fi
+  done
+  IFS=$old_ifs
+  set +f
+  if [ -z "$on_path" ]; then
+    # shellcheck disable=SC2088 # shown to the user, not expanded
+    case "${SHELL:-}" in
+      */zsh) profile='~/.zshrc' ;;
+      # Terminal on macOS starts login shells, which read ~/.bash_profile, not ~/.bashrc.
+      */bash) if [ "$os" = darwin ]; then profile='~/.bash_profile'; else profile='~/.bashrc'; fi ;;
+      */fish) profile='' ;;
+      *) profile='~/.profile' ;;
+    esac
+    if [ -n "$profile" ]; then
+      say "add $dir to your PATH: add this line to $profile and open a new terminal:"
+      say "  export PATH=\"$dir:\$PATH\""
+    else
+      say "add $dir to your PATH: fish_add_path '$dir'"
+    fi
+  fi
   first=$(command -v workler 2>/dev/null || true)
-  if [ -n "$first" ] && [ "$first" != "$dir/workler" ]; then
+  if [ -n "$first" ] && ! [ "$first" -ef "$dir/workler" ]; then
     say "note: $first comes first on your PATH (an npm install?), so \`workler\` runs that one"
   fi
   command -v git >/dev/null 2>&1 || say "note: workler needs git, which is not on your PATH"

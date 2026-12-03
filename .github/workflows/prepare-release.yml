@@ -75,7 +75,7 @@ jobs:
 
           tag="v${RELEASE_VERSION}"
           if gh release view "$tag" >/dev/null 2>&1; then
-            echo "::error::a GitHub Release for ${tag} already exists; review/publish its draft or delete it before retrying"
+            echo "::error::a GitHub Release for ${tag} already exists; review/publish its draft, or delete it if the run that made it failed, before retrying"
             exit 1
           fi
           # Fails before the binaries are built and attested, not after.
@@ -182,7 +182,8 @@ jobs:
         run: |
           set -euo pipefail
           tag="v${RELEASE_VERSION}"
-          # gh keeps a draft whose upload failed; a draft missing assets must not stay around to be published.
+          # gh keeps a draft whose upload failed. It is left for a person to delete: the next run refuses to start
+          # while it exists, and deleting it here could remove a complete draft from an earlier attempt.
           if ! gh release create "$tag" \
             --verify-tag \
             --title "Workler ${tag}" \
@@ -190,10 +191,7 @@ jobs:
             --generate-notes \
             --draft \
             assets/*; then
-            # Only a draft: a re-run after the release was published fails here too, and must leave it alone.
-            if [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
-              gh release delete "$tag" --yes || echo "::error::delete the incomplete draft for ${tag} before retrying"
-            fi
+            echo "::error::creating the draft for ${tag} failed; if a draft for ${tag} exists, it may lack assets: delete it, then run prepare release again"
             exit 1
           fi
 
