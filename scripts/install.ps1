@@ -54,27 +54,47 @@
     Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath (Join-Path $tmp 'x')
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $target = Join-Path $dir 'workler.exe'
-    # Windows locks a running exe against overwrite but allows a rename, so an old copy moves aside first.
-    if (Test-Path $target) {
-      $old = "$target.old"
-      Remove-Item -Force $old -ErrorAction SilentlyContinue
-      Move-Item -Force $target $old
+    # Staged beside the target and run before the swap, so a build that cannot start here leaves the old one in place.
+    $staged = Join-Path $dir ".workler.install.$PID.exe"
+    Copy-Item (Join-Path $tmp 'x\workler.exe') $staged
+    $installed = $null
+    try {
+      $installed = & $staged --version
+      if ($LASTEXITCODE -ne 0) { $installed = $null }
+    } catch {
+      # Windows could not start it at all.
     }
-    Copy-Item (Join-Path $tmp 'x\workler.exe') $target
-    Remove-Item -Force "$target.old" -ErrorAction SilentlyContinue
-
-    $installed = & $target --version
-    if ($LASTEXITCODE -ne 0) { throw "workler install: the installed $target does not run" }
+    if (-not $installed) {
+      Remove-Item -Force $staged
+      throw 'workler install: the downloaded workler does not run on this system; the existing installation, if any, is unchanged'
+    }
+    # Windows locks a running exe against overwrite but allows a rename, so an old copy moves aside first.
+    $old = "$target.old"
+    Remove-Item -Force $old -ErrorAction SilentlyContinue
+    if (Test-Path $target) { Move-Item -Force $target $old }
+    try {
+      Move-Item $staged $target
+    } catch {
+      if (Test-Path $old) { Move-Item -Force $old $target }
+      throw
+    }
+    Remove-Item -Force $old -ErrorAction SilentlyContinue
     Write-Host "installed workler $installed to $target"
 
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $onPath = @("$userPath".Split(';') | Where-Object { $_.TrimEnd('\') -ieq $dir.TrimEnd('\') }).Count -gt 0
+    # The registry value as stored: the .NET getter expands entries such as %USERPROFILE% and the setter would
+    # write them back expanded, for good.
+    $key = Get-Item -Path 'HKCU:\Environment'
+    $userPath = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+    $onPath = @($userPath.Split(';') | Where-Object { $_.TrimEnd('\') -ieq $dir.TrimEnd('\') }).Count -gt 0
     if (-not $onPath) {
       if ($env:WORKLER_NO_MODIFY_PATH -eq '1') {
         Write-Host "add $dir to your PATH to run workler by name"
       } else {
         $newPath = if ($userPath) { "$dir;$userPath" } else { $dir }
-        [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+        Set-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value $newPath -Type ExpandString
+        # Setting any user variable through .NET broadcasts WM_SETTINGCHANGE, so new terminals see the new Path.
+        [Environment]::SetEnvironmentVariable('WORKLER_INSTALL_REFRESH', '1', 'User')
+        [Environment]::SetEnvironmentVariable('WORKLER_INSTALL_REFRESH', $null, 'User')
         $env:Path = "$dir;$env:Path"
         Write-Host "added $dir to your user PATH; open a new terminal to use it there"
       }

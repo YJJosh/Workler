@@ -21,7 +21,11 @@ download() {
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL --proto "$protocols" -o "$2" "$1" || fail "could not download $1"
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$2" "$1" || fail "could not download $1"
+    if [ "$protocols" = '=https' ]; then
+      wget -q --https-only -O "$2" "$1" || fail "could not download $1"
+    else
+      wget -q -O "$2" "$1" || fail "could not download $1"
+    fi
   else
     fail "curl or wget is needed to download workler"
   fi
@@ -53,7 +57,8 @@ detect_target() {
   if [ "$os" = darwin ] && [ "$arch" = x64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then
     arch=arm64
   fi
-  if [ "$os" = linux ] && { ls /lib/ld-musl-* >/dev/null 2>&1 || ldd --version 2>&1 | grep -qi musl; }; then
+  # The libc in use, not one merely installed: a glibc system can carry musl for cross-builds.
+  if [ "$os" = linux ] && ldd --version 2>&1 | grep -qi musl; then
     fail "the standalone build needs glibc and this system uses musl (Alpine?); install with npm instead: apk add nodejs npm && npm install -g workler"
   fi
 }
@@ -94,18 +99,41 @@ main() {
 
   mkdir -p "$tmp/x"
   tar -xzf "$tmp/$archive" -C "$tmp/x" workler
+  if [ -L "$dir/workler" ]; then
+    fail "$dir/workler is a link (an npm install?); remove it or choose another folder with WORKLER_INSTALL_DIR"
+  fi
   mkdir -p "$dir"
-  # Copy beside the target, then rename: a running workler keeps its old file and the swap is atomic.
-  cp "$tmp/x/workler" "$dir/.workler.install.$$"
-  chmod 755 "$dir/.workler.install.$$"
-  mv -f "$dir/.workler.install.$$" "$dir/workler"
-
-  installed=$("$dir/workler" --version) || fail "the installed $dir/workler does not run"
+  dir=$(cd "$dir" && pwd)
+  # Staged beside the target and run before the rename: a build that cannot start here leaves the old one in place,
+  # and a running workler keeps its old file.
+  staged="$dir/.workler.install.$$"
+  cp "$tmp/x/workler" "$staged"
+  chmod 755 "$staged"
+  if ! installed=$("$staged" --version); then
+    rm -f "$staged"
+    fail "the downloaded workler does not run on this system; the existing installation, if any, is unchanged"
+  fi
+  mv -f "$staged" "$dir/workler"
   say "installed workler $installed to $dir/workler"
 
   case ":$PATH:" in
     *":$dir:"*) ;;
-    *) say "add $dir to your PATH, for example in ~/.profile:  export PATH=\"$dir:\$PATH\"" ;;
+    *)
+      # shellcheck disable=SC2088 # shown to the user, not expanded
+      case "${SHELL:-}" in
+        */zsh) profile='~/.zshrc' ;;
+        # Terminal on macOS starts login shells, which read ~/.bash_profile, not ~/.bashrc.
+        */bash) if [ "$os" = darwin ]; then profile='~/.bash_profile'; else profile='~/.bashrc'; fi ;;
+        */fish) profile='' ;;
+        *) profile='~/.profile' ;;
+      esac
+      if [ -n "$profile" ]; then
+        say "add $dir to your PATH: add this line to $profile and open a new terminal:"
+        say "  export PATH=\"$dir:\$PATH\""
+      else
+        say "add $dir to your PATH: fish_add_path $dir"
+      fi
+      ;;
   esac
   first=$(command -v workler 2>/dev/null || true)
   if [ -n "$first" ] && [ "$first" != "$dir/workler" ]; then
