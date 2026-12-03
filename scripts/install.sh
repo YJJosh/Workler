@@ -21,6 +21,10 @@ download() {
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL --proto "$protocols" -o "$2" "$1" || fail "could not download $1"
   elif command -v wget >/dev/null 2>&1; then
+    # BusyBox wget downloads over TLS without checking the server's certificate.
+    case "$1$(wget --help 2>&1)" in
+      https://*BusyBox*) fail "BusyBox wget does not check TLS certificates; install curl and run this again" ;;
+    esac
     wget -q -O "$2" "$1" || fail "could not download $1"
   else
     fail "curl or wget is needed to download workler"
@@ -66,12 +70,16 @@ main() {
   if [ -n "${WORKLER_VERSION:-}" ] && [ -z "$version" ]; then
     fail "WORKLER_VERSION=$WORKLER_VERSION is not a version such as 0.6.0"
   fi
-  # With curl, GitHub downloads, redirects included, stay on HTTPS. WORKLER_DOWNLOAD_BASE (a mirror, or a local test server)
-  # may use plain HTTP; the checksum file then comes from the same place.
+  # With curl, downloads, redirects included, stay on HTTPS. The checksum file comes from the same place as the
+  # archive, so plain HTTP is only for a test server on this machine.
   protocols='=https'
   if [ -n "${WORKLER_DOWNLOAD_BASE:-}" ]; then
     base=${WORKLER_DOWNLOAD_BASE%/}
-    protocols='=https,http'
+    case "$base" in
+      https://*) ;;
+      http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]*) protocols='=https,http' ;;
+      *) fail "WORKLER_DOWNLOAD_BASE=$base must be an https:// URL" ;;
+    esac
   elif [ -n "$version" ]; then
     case "$version" in
       *[!0-9A-Za-z.-]*) fail "WORKLER_VERSION=$version is not a version such as 0.6.0" ;;
@@ -80,13 +88,19 @@ main() {
   else
     base="https://github.com/$REPO/releases/latest/download"
   fi
+  # sudo on macOS keeps the caller's HOME: root would own ~/.local there and run a file from a folder the user controls.
+  # shellcheck disable=SC3067 # -O is not in POSIX; dash, bash, ksh and BusyBox ash have it
+  if [ -z "${WORKLER_INSTALL_DIR:-}" ] && [ "$(id -u)" = 0 ] && [ -d "$HOME" ] && ! [ -O "$HOME" ]; then
+    fail "running as root, but $HOME belongs to another user; run this without sudo, or set WORKLER_INSTALL_DIR to a folder such as /usr/local/bin"
+  fi
   dir=${WORKLER_INSTALL_DIR:-$HOME/.local/bin}
   archive="workler-$os-$arch.tar.gz"
 
   tmp=$(mktemp -d)
-  staged=
-  trap 'rm -rf "$tmp" ${staged:+"$staged"}' EXIT
-  trap 'exit 130' INT TERM
+  stage_dir=
+  trap 'rm -rf "$tmp" ${stage_dir:+"$stage_dir"}' EXIT
+  # dash runs the EXIT trap only for signals that are trapped.
+  trap 'exit 130' HUP INT PIPE TERM
   say "downloading $base/$archive"
   download "$base/$archive" "$tmp/$archive"
   download "$base/SHA256SUMS" "$tmp/SHA256SUMS"
@@ -106,19 +120,22 @@ main() {
   if [ -d "$dir/workler" ]; then
     fail "$dir/workler is a folder; remove it or choose another folder with WORKLER_INSTALL_DIR"
   fi
-  mkdir -p "$dir"
+  mkdir -p -- "$dir"
   # An inherited CDPATH would make cd print the folder too.
   dir=$(CDPATH='' cd -- "$dir" && pwd)
   # Staged beside the target and run before the rename: a build that cannot start here leaves the old one in place,
-  # and a running workler keeps its old file.
-  staged="$dir/.workler.install.$$"
+  # and a running workler keeps its old file. In a new private folder, so cp cannot follow a link planted under a
+  # guessable name.
+  stage_dir=$(mktemp -d "$dir/.workler.install.XXXXXX")
+  staged="$stage_dir/workler"
   cp "$tmp/x/workler" "$staged"
   chmod 755 "$staged"
   if ! installed=$("$staged" --version); then
     fail "the downloaded workler does not run on this system; the existing installation, if any, is unchanged"
   fi
   mv -f "$staged" "$dir/workler"
-  staged=
+  rmdir "$stage_dir"
+  stage_dir=
   say "installed workler $installed to $dir/workler"
 
   # By file identity, so /tmp vs /private/tmp, a trailing / or a relative entry still match.
@@ -142,11 +159,13 @@ main() {
       */fish) profile='' ;;
       *) profile='~/.profile' ;;
     esac
+    # Single-quoted for the shell the line is pasted into, so a folder name holding $( ) or ` stays text.
+    quoted=$(printf '%s' "$dir" | sed "s/'/'\\\\''/g")
     if [ -n "$profile" ]; then
       say "add $dir to your PATH: add this line to $profile and open a new terminal:"
-      say "  export PATH=\"$dir:\$PATH\""
+      say "  export PATH='$quoted':\"\$PATH\""
     else
-      say "add $dir to your PATH: fish_add_path '$dir'"
+      say "add $dir to your PATH: fish_add_path '$quoted'"
     fi
   fi
   first=$(command -v workler 2>/dev/null || true)
