@@ -127,7 +127,7 @@ test('a workspace keeps its own commits and stash after main gc and after main i
   assert.strictEqual(git(ws.path, 'rev-parse', `${commit}^{commit}`), commit);
   assert.strictEqual(git(ws.path, 'rev-parse', 'stash@{0}'), stash);
   git(ws.path, 'stash', 'apply', '-q');
-  assert.strictEqual(fs.readFileSync(path.join(ws.path, 'stashed.txt'), 'utf8'), 'stashed\n');
+  assert.strictEqual(fs.readFileSync(path.join(ws.path, 'stashed.txt'), 'utf8').replace(/\r\n/g, '\n'), 'stashed\n');
   git(ws.path, 'cat-file', '-e', 'origin/main:batch2/file0.txt');
 });
 
