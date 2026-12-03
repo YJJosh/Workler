@@ -66,6 +66,43 @@ function isStale(lockPath: string, holder: LockHolder | undefined): boolean {
   }
 }
 
+const RECLAIM_GUARD_STALE_MS = 10_000;
+
+// Two processes can both judge one dead lock stale; deleting by path after that would let the slower one delete the
+// lock the faster one just took. A second `wx` file serializes reclaiming, and the holder is re-read inside it.
+function removeIfStillStale(lockPath: string, seen: LockHolder | undefined): boolean {
+  const guard = `${lockPath}.reclaim`;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.writeFileSync(guard, `${process.pid}\n`, { flag: 'wx' });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || attempt > 0) {
+        return false;
+      }
+      // Held for a few file operations; an old one was left by a process that died while holding it.
+      try {
+        if (Date.now() - fs.statSync(guard).mtimeMs < RECLAIM_GUARD_STALE_MS) {
+          return false;
+        }
+        fs.rmSync(guard, { force: true });
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+  try {
+    const current = readLockHolder(lockPath);
+    if (current?.token !== seen?.token || !isStale(lockPath, current)) {
+      return !fs.existsSync(lockPath);
+    }
+    fs.rmSync(lockPath, { force: true });
+    return true;
+  } finally {
+    fs.rmSync(guard, { force: true });
+  }
+}
+
 export function acquireProjectLock(root: string, operation: string): ProjectLock {
   let lock: ProjectLock | undefined = acquireLockFile(root, operation);
   try {
@@ -83,10 +120,9 @@ export function acquireProjectLock(root: string, operation: string): ProjectLock
         continue;
       }
       const holder = readLockHolder(other);
-      if (!isStale(other, holder)) {
-        throw new LockError(other, holder);
+      if (!isStale(other, holder) || !removeIfStillStale(other, holder)) {
+        throw new LockError(other, readLockHolder(other) ?? holder);
       }
-      fs.rmSync(other, { force: true });
     }
     return lock;
   } catch (error) {
@@ -136,8 +172,7 @@ function acquireLockFile(root: string, operation: string): ProjectLock {
         throw error;
       }
       const existing = readLockHolder(lockPath);
-      if (attempt === 0 && isStale(lockPath, existing)) {
-        fs.rmSync(lockPath, { force: true });
+      if (attempt === 0 && isStale(lockPath, existing) && removeIfStillStale(lockPath, existing)) {
         continue;
       }
       throw new LockError(lockPath, existing);
