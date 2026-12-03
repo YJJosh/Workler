@@ -1,6 +1,7 @@
 // Checks run before anything is cloned, so a name git rejects never leaves a
 // half-made workspace behind.
 
+import { MAIN_WORKSPACE_NAME } from './constants';
 import { WorklerError } from './errors';
 import { gitMaybe } from './git';
 import { validateWorkspaceName } from './workspaces';
@@ -45,6 +46,10 @@ export function validateNewWorkspaceName(name: string): void {
   if (name.length > 255 || Buffer.byteLength(name, 'utf8') > 255) {
     throw new WorklerError('INVALID_NAME', 'workspace name is too long for a portable filesystem component', { name });
   }
+  // `MAIN` is `main` on a case-insensitive file system.
+  if (name.toLowerCase() === MAIN_WORKSPACE_NAME) {
+    throw new WorklerError('INVALID_NAME', `workspace name "${name}" is reserved (it reads as "${MAIN_WORKSPACE_NAME}" on macOS and Windows)`, { name });
+  }
   if (WINDOWS_RESERVED_NAME.test(name)) {
     throw new WorklerError('INVALID_NAME', `workspace name "${name}" is a reserved device name on Windows`, { name });
   }
@@ -56,7 +61,7 @@ export function validateWorkspaceRefName(name: string): void {
   if (!isValidRefName(`refs/workler/${name}/placeholder`)) {
     throw new WorklerError(
       'INVALID_NAME',
-      `workspace name cannot be represented safely in git refs: ${name}`,
+      `workspace name cannot be used in git refs (no spaces, "..", "~^:?*[\\", leading dot or trailing ".lock"): ${name}`,
       { name },
     );
   }
@@ -76,7 +81,8 @@ export function validateBranchName(branch: string, label: string): void {
   if (branch === 'HEAD' || branch === '@') {
     throw new WorklerError('INVALID_NAME', `${label} cannot be "${branch}"`, { branch });
   }
-  if (branch.split('/').some((component) => component.length > 255 || Buffer.byteLength(component, 'utf8') > 255)) {
+  // 250: Git writes `<name>.lock` next to a loose ref while it updates it.
+  if (branch.split('/').some((component) => Buffer.byteLength(component, 'utf8') > 250)) {
     throw new WorklerError('INVALID_NAME', `${label} contains a path component too long for a portable filesystem: ${branch}`, { branch });
   }
   if (!isValidRefName(`refs/heads/${branch}`)) {

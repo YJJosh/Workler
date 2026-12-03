@@ -9,7 +9,7 @@ import { ancestorReason, foreignMemberReason, groupWorkspaceExtras, inspectMembe
 import { assessHistory, describeHistory, historyAdvice, historyLabel } from '../history';
 import { withProjectLocks } from '../lock';
 import { recordedOutputs } from '../setup';
-import { forgetTargetWorkspace, listWorkspaces, namesRecordedPath, targetWorkspaces, validateWorkspaceName } from '../workspaces';
+import { forgetTargetWorkspace, listWorkspaces, namesRecordedPath, sameWorkspaceName, targetWorkspaces, validateWorkspaceName } from '../workspaces';
 import { lockRootsOf, requireProject } from './project';
 
 export interface RemoveWorkspaceOptions {
@@ -62,14 +62,14 @@ export function removeWorkspace(
   const info = requireProject(rootInput);
 
   return withProjectLocks(lockRootsOf(info), `remove ${name}`, () => {
-    const recorded = targetWorkspaces(info.root).find((candidate) => candidate.name === name && candidate.state !== 'elsewhere');
+    const recorded = targetWorkspaces(info.root).find((candidate) => sameWorkspaceName(candidate.name, name) && candidate.state !== 'elsewhere');
     const atTarget = (found: string) => options.target === undefined || namesRecordedPath(options.target, canonicalPath(found));
-    const named = listWorkspaces(info.root).filter((candidate) => candidate.name === name);
+    const named = listWorkspaces(info.root).filter((candidate) => sameWorkspaceName(candidate.name, name));
     const workspace = named.find((candidate) => atTarget(candidate.path)) ?? (options.target === undefined ? named[0] : undefined);
     const recordAsked = recorded !== undefined && recorded.state !== 'clone' && (options.target === undefined ? workspace === undefined : atTarget(recorded.path));
     if (recorded !== undefined && recordAsked) {
       if (recorded.state === 'missing') {
-        forgetTargetWorkspace(info.root, name);
+        forgetTargetWorkspace(info.root, recorded.name);
         return { name, path: recorded.path, missing: true };
       }
       // Never deleted, even with --force: the recorded path holds something Workler did not make.
@@ -167,7 +167,7 @@ export function removeWorkspace(
     removeTree(workspace.path);
     // Only the record of the path just removed; one for another path keeps protecting it.
     if (targeted) {
-      forgetTargetWorkspace(info.root, name);
+      forgetTargetWorkspace(info.root, recorded.name);
     }
     return { name, path: workspace.path };
   });

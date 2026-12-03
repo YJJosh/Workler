@@ -181,6 +181,8 @@ function validateOptions(options: CreateWorkspaceOptions): void {
   // Names and refs are validated before the clone exists, so a name git
   // rejects never leaves a clone on disk.
   validateNewWorkspaceName(options.name);
+  // Before the branch check, whose message would suggest --branch for a name that cannot work either way.
+  validateWorkspaceRefName(options.name);
   if (options.branch !== undefined) {
     validateBranchName(options.branch, '--branch');
   }
@@ -193,7 +195,6 @@ function validateOptions(options: CreateWorkspaceOptions): void {
   if (!options.branch && !options.checkout) {
     validateBranchName(options.name, 'workspace name (used as the branch name)');
   }
-  validateWorkspaceRefName(options.name);
 }
 
 // Checked for group members too, so a group never accepts a repository that
@@ -251,13 +252,13 @@ function assertTargetAllowed(info: ProjectInfo, options: CreateWorkspaceOptions)
 }
 
 function workspaceTarget(root: string, name: string): string {
+  assertNameFree(root, name);
   for (const dir of WORKSPACES_DIR_NAMES) {
     const existing = path.join(root, dir, name);
     if (entryExists(existing)) {
       throw new WorklerError('WORKSPACE_EXISTS', `workspace already exists: ${existing}`, { name, path: existing });
     }
   }
-  assertNameFree(root, name);
   const workspacesDir = path.join(root, workspacesDirName(root));
   const target = path.join(workspacesDir, name);
   assertInside(workspacesDir, target, `workspace path escaped ${path.basename(workspacesDir)}`);
@@ -265,13 +266,16 @@ function workspaceTarget(root: string, name: string): string {
 }
 
 // One name per source: branch-sync mirrors a workspace under refs/workler/<name>/. A recorded
-// target whose folder is gone frees its name; `add` drops that record.
+// target whose folder is gone frees its name; `add` drops that record. Compared ignoring case and Unicode
+// form, since macOS and Windows file systems (folders and loose refs alike) treat such names as one.
 function assertNameFree(root: string, name: string): void {
+  const fold = (value: string) => value.normalize('NFC').toLowerCase();
   const taken =
-    listWorkspaces(root).find((workspace) => workspace.name === name) ??
-    targetWorkspaces(root).find((workspace) => workspace.name === name && workspace.state !== 'missing');
+    listWorkspaces(root).find((workspace) => fold(workspace.name) === fold(name)) ??
+    targetWorkspaces(root).find((workspace) => fold(workspace.name) === fold(name) && workspace.state !== 'missing');
   if (taken !== undefined) {
-    throw new WorklerError('WORKSPACE_EXISTS', `workspace already exists: ${name} (${taken.path})`, { name, path: taken.path });
+    const differs = taken.name === name ? '' : `; ${taken.name} differs only in case or Unicode form, which macOS and Windows treat as the same name`;
+    throw new WorklerError('WORKSPACE_EXISTS', `workspace already exists: ${taken.name} (${taken.path})${differs}`, { name, path: taken.path });
   }
 }
 
@@ -674,6 +678,32 @@ function createMember(
 }
 
 function planCheckout(root: string, options: CreateWorkspaceOptions): CheckoutPlan {
+  const plan = planCheckoutKind(root, options);
+  if (plan.kind === 'create-branch') {
+    assertNoBranchPathClash(root, plan.branch);
+  }
+  return plan;
+}
+
+// The clone keeps the source's current branch; Git stores branches as files and folders, so `main/topic` cannot
+// sit next to `main`, and checkout would fail only after the clone exists.
+function assertNoBranchPathClash(root: string, branch: string): void {
+  const current = gitMaybe(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  if (current !== undefined && current !== branch && (branch.startsWith(`${current}/`) || current.startsWith(`${branch}/`))) {
+    throw new WorklerError(
+      'BRANCH_EXISTS',
+      `branch "${branch}" cannot be created next to the branch "${current}" the clone starts on; Git cannot have both a branch and a folder of branches with one name`,
+      { branch },
+    );
+  }
+}
+
+// `main~1` or `main^0` resolve under refs/heads/ too, but name a commit, not a branch.
+function isBranchRef(ref: string): boolean {
+  return gitMaybe(null, ['check-ref-format', ref]) !== undefined;
+}
+
+function planCheckoutKind(root: string, options: CreateWorkspaceOptions): CheckoutPlan {
   // --checkout never creates a branch.
   if (options.checkout) {
     const existing = planExistingBranch(root, options.checkout);
@@ -727,7 +757,7 @@ function branchExistsError(branch: string): WorklerError {
 
 function planNewBranchFromBase(root: string, branch: string, base: string): CheckoutPlan {
   // Only origin/* bases track: other remotes are not carried into the clone.
-  const remoteSha = revParseCommit(root, `refs/remotes/${base}`);
+  const remoteSha = isBranchRef(`refs/remotes/${base}`) ? revParseCommit(root, `refs/remotes/${base}`) : undefined;
   if (remoteSha !== undefined) {
     const upstream = base.startsWith('origin/') ? base : undefined;
     return { kind: 'create-branch', branch, startPoint: remoteSha, startPointLabel: base, upstream };
@@ -746,7 +776,7 @@ function planNewBranchFromBase(root: string, branch: string, base: string): Chec
 // Local in the main project, or on its origin (then a tracking branch is created).
 function planExistingBranch(root: string, branch: string): CheckoutPlan | undefined {
   // origin/HEAD usually exists, but --checkout HEAD or @ must detach.
-  if (branch === 'HEAD' || branch === '@') {
+  if (branch === 'HEAD' || branch === '@' || !isBranchRef(`refs/heads/${branch}`)) {
     return undefined;
   }
   const localSha = revParseCommit(root, `refs/heads/${branch}`);

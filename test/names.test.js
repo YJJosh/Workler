@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { api, git, makeProject, runCli } = require('./helpers');
+const { api, git, makeProject, makeTempDir, runCli } = require('./helpers');
 
 function worktreeEntries(root) {
   const dir = path.join(root, '.workspaces');
@@ -114,7 +114,7 @@ test('the CLI reports an invalid name on stderr with exit code 1 and no clone', 
 
   const result = runCli(root, 'add', 'foo.lock');
   assert.strictEqual(result.status, 1);
-  assert.match(result.stderr, /^workler: workspace name \(used as the branch name\) is not a valid git branch name: foo\.lock/m);
+  assert.match(result.stderr, /^workler: workspace name cannot be used in git refs \(.*trailing "\.lock"\): foo\.lock/m);
   assert.deepStrictEqual(worktreeEntries(root), []);
 
   const reserved = runCli(root, 'add', 'con');
@@ -159,3 +159,43 @@ for (const name of ['feat/web', 'feat\\web']) {
     assert.deepStrictEqual(worktreeEntries(root), ['feat'], 'nothing may be removed');
   });
 }
+
+test('names that differ only in case or Unicode form, and MAIN, are refused', (t) => {
+  const root = makeProject(t);
+  api.createWorkspace(root, { name: 'Feat' });
+  const target = path.join(makeTempDir(t), 'feat');
+  assert.throws(() => api.createWorkspace(root, { name: 'feat', target }), (error) => error.code === 'WORKSPACE_EXISTS' && /differs only in case/.test(error.message));
+  assert.throws(() => api.createWorkspace(root, { name: 'MAIN', branch: 'other' }), (error) => error.code === 'INVALID_NAME' && /reserved/.test(error.message));
+
+  const decomposed = 'café';
+  api.createWorkspace(root, { name: decomposed, branch: 'cafe-branch' });
+  assert.throws(() => api.createWorkspace(root, { name: 'café', branch: 'other-cafe' }), (error) => error.code === 'WORKSPACE_EXISTS');
+  assert.strictEqual(api.resolveWorkspacePath(root, 'café'), path.join(root, '.workspaces', decomposed));
+  assert.strictEqual(api.removeWorkspace(root, 'café').name, 'café');
+});
+
+test('a branch plus a revision suffix is checked out as a commit, not taken as a branch name', (t) => {
+  const root = makeProject(t);
+  fs.writeFileSync(path.join(root, 'second.txt'), 'second\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'second');
+  for (const [name, ref] of [['tilde', 'main~1'], ['caret', 'main^'], ['peeled', 'main^0']]) {
+    const workspace = api.createWorkspace(root, { name, checkout: ref });
+    assert.strictEqual(workspace.detached, true, ref);
+    assert.strictEqual(git(workspace.path, 'rev-parse', 'HEAD'), git(root, 'rev-parse', ref));
+  }
+});
+
+test('a new branch that would clash with the branch the clone starts on fails before cloning', (t) => {
+  const root = makeProject(t);
+  assert.throws(() => api.createWorkspace(root, { name: 'topic', branch: 'main/topic' }), (error) => error.code === 'BRANCH_EXISTS');
+  assert.deepStrictEqual(worktreeEntries(root), []);
+});
+
+test('init inside a workspace keeps the parent and name its add recorded', (t) => {
+  const root = makeProject(t);
+  const workspace = api.createWorkspace(root, { name: 'kept' });
+  api.initProject(workspace.path);
+  assert.strictEqual(git(workspace.path, 'config', 'workler.name'), 'kept');
+  assert.strictEqual(api.resolveWorkspacePath(root, 'kept'), workspace.path);
+});

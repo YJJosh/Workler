@@ -313,8 +313,11 @@ export function initProject(rootInput: string): InitResult {
     let excludePath: string | undefined;
     let gitignorePath: string | undefined;
     if (gitRepo) {
-      git(root, ['config', '--local', 'workler.root', canonicalPath(root)]);
-      git(root, ['config', '--local', 'workler.name', MAIN_WORKSPACE_NAME]);
+      // A workspace keeps the parent and name its add recorded; init only marks a project nothing has claimed.
+      if (gitMaybe(root, ['config', '--local', '--get', 'workler.root']) === undefined) {
+        git(root, ['config', '--local', 'workler.root', canonicalPath(root)]);
+        git(root, ['config', '--local', 'workler.name', MAIN_WORKSPACE_NAME]);
+      }
       excludePath = gitInfoExcludePath(root);
       addLineIfMissing(excludePath, `${workspacesDir}/`);
     } else {

@@ -536,8 +536,13 @@ export function workspaceName(workspacePath: string): string {
   return identity?.target !== undefined ? identity.name : path.basename(workspacePath);
 }
 
+/** Names typed or pasted in another Unicode form (macOS keeps NFD from Finder) still match. */
+export function sameWorkspaceName(left: string, right: string): boolean {
+  return left === right || left.normalize('NFC') === right.normalize('NFC');
+}
+
 export function findWorkspace(root: string, name: string): Workspace {
-  const workspace = listWorkspaces(root).find((item) => item.name === name);
+  const workspace = listWorkspaces(root).find((item) => sameWorkspaceName(item.name, name));
   if (!workspace) {
     throw new WorklerError('WORKSPACE_NOT_FOUND', `workspace not found: ${name}`, { name });
   }
