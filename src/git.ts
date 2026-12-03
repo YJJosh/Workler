@@ -372,7 +372,7 @@ function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
 // Linked `git worktree`s keep their HEAD and index inside the repository's Git folder, so deleting it breaks them. Only
 // one Git marks prunable (its folder is gone and it is not locked, as one on an unmounted drive would be) holds nothing.
 function linkedWorktrees(cwd: string, gitDir?: string): LocalDataEntry[] | undefined {
-  const base = [...NO_FSMONITOR, ...(gitDir === undefined ? [] : [`--git-dir=${gitDir}`]), 'worktree', 'list', '--porcelain'];
+  const base = [...NO_FSMONITOR, ...(gitDir === undefined ? [] : gitDirOnly(gitDir)), 'worktree', 'list', '--porcelain'];
   // -z (Git 2.36) keeps a path with a line break whole; older Git only has lines.
   const nul = gitMaybeUntrimmed(cwd, [...base, '-z']);
   const listed = nul ?? gitMaybeUntrimmed(cwd, base);
@@ -392,6 +392,14 @@ function linkedWorktrees(cwd: string, gitDir?: string): LocalDataEntry[] | undef
     .slice(1)
     .filter((record) => !record.some((field) => field === 'prunable' || field.startsWith('prunable ')))
     .map((record) => ({ path: (record.find((field) => field.startsWith('worktree ')) ?? 'worktree ?').slice('worktree '.length), kind: 'worktree' as const }));
+}
+
+/**
+ * Global options for a command on a submodule's Git folder alone. --work-tree overrides the folder's core.worktree,
+ * which still names the old place after `git rm` of the submodule; Git refuses to start when it cannot chdir there.
+ */
+export function gitDirOnly(gitDir: string): string[] {
+  return [`--git-dir=${gitDir}`, `--work-tree=${gitDir}`];
 }
 
 /** A submodule's repository inside a clone, and its checked-out work tree when there is one. */
@@ -499,7 +507,9 @@ export function removableLocalData(repo: string, managedPaths: readonly string[]
   if (!isIncompleteAdd(repo) || fs.existsSync(path.join(repo, '.git', 'index'))) {
     return gitWorkTreeLocalData(repo, managedPaths, limit);
   }
-  return incompleteCloneLocalData(repo, managedPaths)?.slice(0, limit);
+  const entries = incompleteCloneLocalData(repo, managedPaths);
+  const worktrees = linkedWorktrees(repo);
+  return entries === undefined || worktrees === undefined ? undefined : [...entries, ...worktrees].slice(0, limit);
 }
 
 function incompleteCloneLocalData(repo: string, managedPaths: readonly string[]): LocalDataEntry[] | undefined {
@@ -523,7 +533,10 @@ function incompleteCloneLocalData(repo: string, managedPaths: readonly string[])
     if (head === undefined) {
       entries.push({ path: file, kind: 'untracked' });
     } else if (head.mode === '120000') {
-      if (!sameAsBlob(repo, Buffer.from(fs.readlinkSync(path.join(repo, ...file.split('/')))), head.oid)) entries.push({ path: file, kind: 'uncommitted' });
+      // A regular file where HEAD has a link is data too (or Windows with core.symlinks off, where both read the same).
+      const entry = path.join(repo, ...file.split('/'));
+      const content = fs.lstatSync(entry).isSymbolicLink() ? Buffer.from(fs.readlinkSync(entry)) : fs.readFileSync(entry);
+      if (!sameAsBlob(repo, content, head.oid)) entries.push({ path: file, kind: 'uncommitted' });
     } else {
       toHash.push({ path: file, oid: head.oid });
     }

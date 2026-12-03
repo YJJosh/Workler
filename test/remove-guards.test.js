@@ -335,3 +335,13 @@ test('submodule checks hold when the project is reached through a symlinked path
   fs.symlinkSync(root, alias);
   assert.throws(() => api.removeWorkspace(alias, 'aliased'), (error) => error.code === 'WORKSPACE_DIRTY' && /lib\/notes\.txt/.test(error.message));
 });
+
+test('a workspace that removed a submodule with git rm can still be removed', (t) => {
+  const root = projectWithSubmodule(t);
+  const workspace = api.createWorkspace(root, { name: 'dropped' });
+  initSubmodules(workspace.path);
+  git(workspace.path, 'rm', '-q', 'lib');
+  git(workspace.path, 'commit', '-qm', 'drop lib');
+  git(root, 'fetch', '-q', workspace.path, 'HEAD:refs/heads/dropped-lib');
+  assert.strictEqual(api.removeWorkspace(root, 'dropped').name, 'dropped');
+});

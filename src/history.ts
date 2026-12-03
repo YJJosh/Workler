@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { canonicalPath, pathsReferToSameLocation } from './fs-utils';
-import { displayPath, submoduleRepositories, type SubmoduleRepository } from './git';
+import { displayPath, gitDirOnly, submoduleRepositories, type SubmoduleRepository } from './git';
 import { memberPath, sourceBrokenReason } from './groups';
 import { INCOMPLETE_ADD, TARGET_MISSING } from './multi-git';
 import type { SyncTarget } from './multi-git';
@@ -193,7 +193,7 @@ function assessSubmodules(source: string, workspace: string): HistoryAssessment 
   }
   for (const module of modules) {
     const label = module.path ?? path.basename(module.gitDir);
-    const candidates = ids(inspect(module.gitDir, [`--git-dir=${module.gitDir}`, 'rev-list', '--reflog', '--all', '--not', '--remotes']));
+    const candidates = ids(inspect(module.gitDir, [...gitDirOnly(module.gitDir), 'rev-list', '--reflog', '--all', '--not', '--remotes']));
     const inSource = candidates.length === 0 ? new Set<string>() : sourceSubmoduleCommits(source, workspace, module);
     const commits = candidates.filter((commit) => !inSource.has(commit));
     if (commits.length > 0) {
@@ -218,7 +218,7 @@ function sourceSubmoduleCommits(source: string, workspace: string, module: Submo
       return false;
     }
   });
-  return gitDir === undefined ? new Set() : new Set(ids(inspect(gitDir, [`--git-dir=${gitDir}`, 'rev-list', 'HEAD', '--all'])));
+  return gitDir === undefined ? new Set() : new Set(ids(inspect(gitDir, [...gitDirOnly(gitDir), 'rev-list', 'HEAD', '--all'])));
 }
 
 export function targetHistory(root: string, target: SyncTarget): HistoryAssessment | undefined {

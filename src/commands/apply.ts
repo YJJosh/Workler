@@ -108,14 +108,17 @@ function continueAfterConflict(apply: () => void): number {
     if (!(error instanceof WorklerError) || error.code !== 'RULE_CONFLICT') {
       throw error;
     }
-    console.error(`${PACKAGE_NAME}: ${error.message}`);
+    // A group's own summary follows the conflicts it already printed.
+    if (error.details?.summary !== true) {
+      console.error(`${PACKAGE_NAME}: ${error.message}`);
+    }
     return 1;
   }
 }
 
 function throwConflicts(count: number): void {
   if (count > 0) {
-    throw new WorklerError('RULE_CONFLICT', `rule conflicts in ${count} place${count === 1 ? '' : 's'}; the other rules were applied (see above)`);
+    throw new WorklerError('RULE_CONFLICT', `rule conflicts in ${count} place${count === 1 ? '' : 's'}; the other rules were applied (see above)`, { summary: true });
   }
 }
 
