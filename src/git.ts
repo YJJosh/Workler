@@ -159,7 +159,8 @@ export function ensureGitRepo(dir: string, command: string): void {
 }
 
 export function findGitTopLevel(start: string): string | undefined {
-  const topLevel = gitMaybe(start, ['rev-parse', '--show-toplevel']);
+  // Only the line break is Git's: a folder name may end in a space.
+  const topLevel = gitMaybeUntrimmed(start, ['rev-parse', '--show-toplevel'])?.replace(/\r?\n$/, '');
   return topLevel ? path.resolve(topLevel) : undefined;
 }
 

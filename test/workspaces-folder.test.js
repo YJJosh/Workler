@@ -543,3 +543,15 @@ test('a target cannot be the workspaces folder of a project group itself', (t) =
     );
   }
 });
+
+test('a project whose folder name ends in a space works end to end', { skip: process.platform === 'win32' }, (t) => {
+  const root = path.join(makeTempDir(t), 'proj ');
+  fs.mkdirSync(root);
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, '-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init');
+  const real = fs.realpathSync.native(root);
+  const workspace = api.createWorkspace(real, { name: 'spaced' });
+  assert.ok(workspace.path.startsWith(real));
+  assert.strictEqual(runCli(real, 'status').status, 0);
+  assert.strictEqual(api.removeWorkspace(real, 'spaced').name, 'spaced');
+});

@@ -26,7 +26,7 @@ const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 // Independent of Git environment overrides, with no network, replacements or
 // optional writes. A timeout/output limit is an inspection failure, not proof.
-function inspect(repo: string, args: string[], input?: string, allowed = [0]): string {
+function inspect(repo: string, args: string[], input?: string, allowed = [0], keepSpaces = false): string {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (key.toUpperCase().startsWith('GIT_')) delete env[key];
@@ -42,7 +42,7 @@ function inspect(repo: string, args: string[], input?: string, allowed = [0]): s
   if (result.error || result.signal || result.stderr.trim() || result.status === null || !allowed.includes(result.status)) {
     throw new Error('Git inspection failed (or exceeded the 30s / 32 MiB per-command limit)');
   }
-  return result.stdout.trim();
+  return keepSpaces ? result.stdout.replace(/\r?\n$/, '') : result.stdout.trim();
 }
 
 function realDirectory(dir: string): boolean {
@@ -92,7 +92,7 @@ function unlinkedMetadata(dotGit: string): void {
 function inspectRepository(repo: string): string[] {
   const dotGit = path.join(repo, '.git');
   if (!realDirectory(repo) || !realDirectory(dotGit) || !realDirectory(path.join(dotGit, 'objects')) ||
-      !pathsReferToSameLocation(inspect(repo, ['rev-parse', '--show-toplevel']), repo)) {
+      !pathsReferToSameLocation(inspect(repo, ['rev-parse', '--show-toplevel'], undefined, [0], true), repo)) {
     throw new Error('source and workspace must be independent repository directories, not linked checkouts');
   }
   for (const entry of ['commondir', 'shallow', 'info/grafts', 'objects/info/alternates', 'objects/info/http-alternates']) {
