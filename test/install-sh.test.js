@@ -230,7 +230,7 @@ test('install.sh runs the same under dash and bash', { skip }, (t) => {
   }
 });
 
-test('install.sh allows plain HTTP only for an http:// download base', { skip }, (t) => {
+test('install.sh allows plain HTTP only for a download base on this machine', { skip }, (t) => {
   const release = makeRelease(t);
   assert.strictEqual(install(release, { WORKLER_DOWNLOAD_BASE: 'https://mirror.example/workler/' }).status, 0);
   assert.strictEqual(install(release, { WORKLER_DOWNLOAD_BASE: 'http://127.0.0.1:8765' }).status, 0);
@@ -297,18 +297,24 @@ test('install.sh does not write through a link planted under the name of its sta
   );
 });
 
-test('install.sh as root does not install into the home folder of another user', { skip: skip || (process.getuid() === 0 && 'needs a folder root does not own') }, (t) => {
+test('install.sh under sudo does not install into the home folder of another user', { skip: skip || (process.getuid() === 0 && 'needs a folder root does not own') }, (t) => {
   const release = makeRelease(t);
   fs.writeFileSync(path.join(release.stubs, 'id'), '#!/bin/sh\necho 0\n', { mode: 0o755 });
-  // To the stubbed root, the home folder made by this test's user belongs to someone else: HOME=/ is owned by root.
-  const result = install(release, { HOME: '/' });
-  assert.strictEqual(result.status, 1);
-  assert.match(result.stderr, /running as root, but \/ belongs to another user; run this without sudo/);
+  // To the stubbed root, HOME=/ (owned by root) stands for a home folder that is not its own, as with sudo keeping HOME.
+  for (const env of [{ HOME: '/', SUDO_USER: 'alice' }, { HOME: '/', DOAS_USER: 'alice' }]) {
+    const result = install(release, env);
+    assert.strictEqual(result.status, 1);
+    assert.match(result.stderr, /running as root, but .* belongs to another user; run this without sudo/);
+  }
   assert.deepStrictEqual(curlCalls(release), []);
 
   const chosen = path.join(release.root, 'system-bin');
-  assert.strictEqual(install(release, { HOME: '/', WORKLER_INSTALL_DIR: chosen }).status, 0);
+  assert.strictEqual(install(release, { HOME: '/', SUDO_USER: 'alice', WORKLER_INSTALL_DIR: chosen }).status, 0);
   assert.deepStrictEqual(fs.readdirSync(chosen), ['workler']);
+  // Root without sudo, as in a CI container whose HOME another user made, is not refused (here it then cannot write /).
+  const container = install(release, { HOME: '/' });
+  assert.doesNotMatch(container.stderr, /running as root/);
+  assert.strictEqual(curlCalls(release).length, 4);
 });
 
 test('install.sh installs into a relative folder whose name starts with a dash', { skip }, (t) => {

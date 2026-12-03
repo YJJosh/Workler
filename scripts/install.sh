@@ -103,8 +103,9 @@ main() {
     base="https://github.com/$REPO/releases/latest/download"
   fi
   # sudo on macOS keeps the caller's HOME: root would own ~/.local there and run a file from a folder the user controls.
+  # Only under sudo or doas: root in a CI container often has a HOME made by another user, on purpose.
   # shellcheck disable=SC3067 # -O is not in POSIX; dash, bash, ksh and BusyBox ash have it
-  if [ -z "${WORKLER_INSTALL_DIR:-}" ] && [ "$(id -u)" = 0 ] && [ -d "$HOME" ] && ! [ -O "$HOME" ]; then
+  if [ -z "${WORKLER_INSTALL_DIR:-}" ] && [ -n "${SUDO_USER:-}${DOAS_USER:-}" ] && [ "$(id -u)" = 0 ] && [ -d "$HOME" ] && ! [ -O "$HOME" ]; then
     fail "running as root, but $HOME belongs to another user; run this without sudo, or set WORKLER_INSTALL_DIR to a folder such as /usr/local/bin"
   fi
   dir=${WORKLER_INSTALL_DIR:-$HOME/.local/bin}
