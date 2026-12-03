@@ -175,8 +175,8 @@ async function main() {
   }
   // The blob, not the executable: Node itself holds short strings such as /app that a checkout path can equal.
   const embedded = fs.readFileSync(blob);
-  if ([work, fs.realpathSync(work)].some((folder) => embedded.includes(folder))) {
-    fail(`the SEA blob contains the path of the build folder, ${work}`);
+  if ([ROOT, fs.realpathSync(ROOT)].some((folder) => embedded.includes(folder + path.sep))) {
+    fail(`the SEA blob contains the path of this checkout, ${ROOT}`);
   }
 
   fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(stage, 'LICENSE'));
