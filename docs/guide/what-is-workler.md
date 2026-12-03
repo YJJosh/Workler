@@ -55,8 +55,8 @@ The trade-off is that clones drift apart — so Workler ships [multi-workspace c
 
 ## Requirements
 
-- Node.js `>= 18`
 - `git` on your `PATH`
+- Node.js `>= 18` only for the npm package; the [standalone binary](/guide/install) needs no Node.js
 
 ## Next steps
 

@@ -5,12 +5,12 @@ Workler needs `git` on your `PATH`. Install it in one of two ways:
 | | Standalone binary | npm package |
 |---|---|---|
 | Needs Node.js | no | Node.js 18 or newer |
-| Platforms | macOS (Apple silicon, Intel), Linux with glibc (x64, arm64), Windows x64 | anywhere Node.js runs |
-| Download | about 40 MB | about 90 KB |
+| Platforms | macOS 13.5+ (Apple silicon, Intel), Linux with glibc 2.28+ (x64, arm64), Windows 10+ x64 | anywhere Node.js runs |
+| Size | about 40 MB to download, 90 to 125 MB installed | about 100 KB |
 | Library API (`import "workler"`) | no | yes |
 | Update | run the install command again | `npm install -g workler` |
 
-Both run the same code and behave the same way.
+Both run the same code and behave the same way. The binary always uses the Node.js 24 built into it and ignores `NODE_OPTIONS`; the npm package runs on your Node.js.
 
 ## Standalone binary
 
@@ -30,7 +30,7 @@ The script downloads the build for your system, checks it against the release's 
 
 | | Installs to | `PATH` |
 |---|---|---|
-| macOS, Linux | `~/.local/bin/workler` | prints the line to add when the folder is missing |
+| macOS, Linux | `~/.local/bin/workler` | prints the line to add to your shell's profile when the folder is missing |
 | Windows | `%LOCALAPPDATA%\Programs\workler\workler.exe` | adds the folder to your user `PATH` |
 
 Both scripts read these environment variables:
@@ -53,11 +53,11 @@ Each release has these files:
 
 | File | For |
 |---|---|
-| `workler-darwin-arm64.tar.gz` | macOS on Apple silicon |
-| `workler-darwin-x64.tar.gz` | macOS on Intel |
+| `workler-darwin-arm64.tar.gz` | macOS 13.5 or newer on Apple silicon |
+| `workler-darwin-x64.tar.gz` | macOS 13.5 or newer on Intel |
 | `workler-linux-x64.tar.gz` | Linux x64 (glibc 2.28 or newer) |
 | `workler-linux-arm64.tar.gz` | Linux arm64 (glibc 2.28 or newer) |
-| `workler-windows-x64.zip` | Windows x64 (Windows on Arm runs it through emulation) |
+| `workler-windows-x64.zip` | Windows 10 or newer, x64 (Windows on Arm runs it through emulation) |
 | `SHA256SUMS` | the checksum of every file |
 
 Check the archive, unpack it and put `workler` (or `workler.exe`) on your `PATH`:
@@ -100,7 +100,7 @@ The package also includes the [programmatic API](/reference/api).
 
 ## Both at once
 
-The binary and the npm package can be installed together. Your shell runs whichever `workler` comes first on `PATH`; both scripts warn when another one is found first. `which -a workler` (or `where.exe workler` on Windows) lists them in order.
+The binary and the npm package can be installed together. Your shell runs whichever `workler` comes first on `PATH`; both scripts warn when another one is found first. If the install folder already holds npm's `workler` link (npm's prefix is `~/.local`), `install.sh` stops rather than replace it; pick another folder with `WORKLER_INSTALL_DIR`. `which -a workler` (or `where.exe workler` on Windows) lists them in order.
 
 ## Check the install
 

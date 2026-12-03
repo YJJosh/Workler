@@ -131,7 +131,8 @@ A change to a command, flag, rule or API also updates:
   opens the version bump, then after it is merged **prepare release** builds
   the standalone binaries from `main`, tags that commit and drafts the notes
   with the binaries, `SHA256SUMS` and install scripts attached, and publishing
-  that draft runs **npm publish** and **deploy docs**.
+  that draft runs **npm publish** and **deploy docs**. Feature PRs don't
+  change the version in `package.json`.
 - The binaries carry their own Node.js. Raise `scripts/binary-node-version`
   for a Node.js security release that affects them; the version must be an
-  LTS line in the CI test matrix. Feature PRs don't change the version in `package.json`.
+  LTS line in the CI test matrix.
