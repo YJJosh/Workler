@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readSetupCommands } from './config';
-import { PACKAGE_NAME, SETUP_OUTPUT_KEY, SETUP_RECORD_FILE } from './constants';
+import { PACKAGE_NAME, SEED_OUTPUT_KEY, SETUP_OUTPUT_KEY, SETUP_RECORD_FILE } from './constants';
 import { WorklerError } from './errors';
 import { pathsReferToSameLocation } from './fs-utils';
 import { git, gitConfigUnset, gitMaybeUntrimmed, hasIndependentGitDirectory } from './git';
@@ -134,8 +135,8 @@ export function setupEnvironment(target: SetupTarget): NodeJS.ProcessEnv {
 }
 
 /**
- * A guard cannot tell the command's output from a user's folder, so only paths a successful command left are
- * recorded and exempt from remove's local-data check. 'clone': git config; 'folder': a file in a group folder.
+ * Only paths a successful guarded command left, or a seed filled, are recorded and exempt from remove's local-data
+ * check: a guard cannot tell output from a user's folder. 'clone': git config; 'folder': a file in a group folder.
  */
 export type SetupRecordKind = 'clone' | 'folder';
 
@@ -181,19 +182,47 @@ function entryIdentity(p: string): string | undefined {
   }
 }
 
-/** Recorded guard paths whose entry is still the one the command made; unreadable, foreign or replaced ones count as local data. */
+/**
+ * The identity a seed record keeps for `p`. Undefined where the file system reports no creation time: a reused
+ * inode would then pass as the seed, and a seed holds more than a guard's regenerable output.
+ */
+export function seedIdentity(p: string): string | undefined {
+  const id = entryIdentity(p);
+  return id === undefined || id.endsWith(':0') ? undefined : id;
+}
+
+/** Which record: `setup --if-missing` outputs, or paths a `seed` filled. Kept apart so one never vouches for the other. */
+type RecordSource = 'setup' | 'seed';
+
+const RECORD_KEYS: Record<RecordSource, string> = { setup: SETUP_OUTPUT_KEY, seed: SEED_OUTPUT_KEY };
+
+/** Recorded paths whose entry is still the one Workler made; unreadable, foreign or replaced ones count as local data. */
+export interface RecordedOutputs {
+  setup: string[];
+  seeds: string[];
+}
+
+export function recordedOutputs(dir: string, kind: SetupRecordKind): RecordedOutputs {
+  return { setup: currentEntries(dir, kind, 'setup'), seeds: currentEntries(dir, kind, 'seed') };
+}
+
+/** Recorded guard paths whose entry is still the one the command made. */
 export function recordedSetupOutputs(dir: string, kind: SetupRecordKind): string[] {
-  return readSetupRecord(dir, kind)
+  return currentEntries(dir, kind, 'setup');
+}
+
+function currentEntries(dir: string, kind: SetupRecordKind, source: RecordSource): string[] {
+  return readRecord(dir, kind, source)
     .filter((entry) => entryIdentity(path.join(dir, ...entry.path.split('/'))) === entry.id)
     .map((entry) => entry.path);
 }
 
-function readSetupRecord(dir: string, kind: SetupRecordKind): SetupRecordEntry[] {
+function readRecord(dir: string, kind: SetupRecordKind, source: RecordSource): SetupRecordEntry[] {
   if (kind === 'clone') {
     if (!hasIndependentGitDirectory(dir)) {
       return [];
     }
-    const listed = gitMaybeUntrimmed(dir, ['config', '--local', '-z', '--get-all', SETUP_OUTPUT_KEY]);
+    const listed = gitMaybeUntrimmed(dir, ['config', '--local', '-z', '--get-all', RECORD_KEYS[source]]);
     if (listed === undefined) {
       return [];
     }
@@ -203,85 +232,114 @@ function readSetupRecord(dir: string, kind: SetupRecordKind): SetupRecordEntry[]
       .filter((value) => value !== '')
       .flatMap((value) => parseRecordValues([value]) ?? []);
   }
-  return readSetupRecordFile(dir) ?? [];
+  return readSetupRecordFile(dir)?.[source] ?? [];
+}
+
+export interface SetupRecordFile {
+  setup: SetupRecordEntry[];
+  seed: SetupRecordEntry[];
 }
 
 /** Undefined unless a regular file with exactly the text Workler writes; anything else there is the user's local data. */
-export function readSetupRecordFile(dir: string): SetupRecordEntry[] | undefined {
+export function readSetupRecordFile(dir: string): SetupRecordFile | undefined {
   try {
     const file = path.join(dir, SETUP_RECORD_FILE);
     if (!fs.lstatSync(file).isFile()) {
       return undefined;
     }
     const text = fs.readFileSync(file, 'utf8');
-    const parsed: unknown = JSON.parse(text);
-    const values = (parsed as { setupOutput?: unknown } | null)?.setupOutput;
-    if (!Array.isArray(values) || !values.every((value) => typeof value === 'string')) {
+    const parsed = JSON.parse(text) as { setupOutput?: unknown; seedOutput?: unknown } | null;
+    const strings = (values: unknown): values is string[] => Array.isArray(values) && values.every((value) => typeof value === 'string');
+    const setup = parsed?.setupOutput;
+    const seed = parsed?.seedOutput ?? [];
+    if (!strings(setup) || !strings(seed) || text !== serializeSetupRecord(setup, seed)) {
       return undefined;
     }
-    if (text !== serializeSetupRecord(values)) {
-      return undefined;
-    }
-    return parseRecordValues(values);
+    const setupEntries = parseRecordValues(setup);
+    const seedEntries = parseRecordValues(seed);
+    return setupEntries === undefined || seedEntries === undefined ? undefined : { setup: setupEntries, seed: seedEntries };
   } catch (_) {
     return undefined;
   }
 }
 
-function serializeSetupRecord(values: string[]): string {
-  return `${JSON.stringify({ setupOutput: values }, null, 2)}\n`;
+// Without seeds the file has only `setupOutput`, the format every Workler version reads.
+function serializeSetupRecord(setup: string[], seed: string[]): string {
+  return `${JSON.stringify(seed.length === 0 ? { setupOutput: setup } : { setupOutput: setup, seedOutput: seed }, null, 2)}\n`;
 }
 
 function recordSetupOutput(target: SetupTarget, ifMissing: string, guardPath: string): void {
   const id = entryIdentity(guardPath);
-  if (id === undefined) {
-    return;
+  if (id !== undefined) {
+    recordOutput(target.path, recordKind(target), 'setup', ifMissing, id);
   }
-  const kind = recordKind(target);
+}
+
+/**
+ * Records that the seed filled `relativePath` in `dir` with the entry whose identity is `id` (from seedIdentity),
+ * so `remove` and `list` treat it as Workler's while that entry stays. A clone keeps it in Git config, a group folder in its record file.
+ */
+export function recordSeededPath(dir: string, relativePath: string, id: string): void {
+  recordOutput(dir, hasIndependentGitDirectory(dir) ? 'clone' : 'folder', 'seed', relativePath, id);
+}
+
+export function isSeededPath(dir: string, relativePath: string): boolean {
+  return currentEntries(dir, hasIndependentGitDirectory(dir) ? 'clone' : 'folder', 'seed').includes(relativePath);
+}
+
+function recordOutput(dir: string, kind: SetupRecordKind, source: RecordSource, relativePath: string, id: string): void {
   // A .git file would reach some other repository's config.
-  if (kind === 'clone' && !hasIndependentGitDirectory(target.path)) {
+  if (kind === 'clone' && !hasIndependentGitDirectory(dir)) {
     return;
   }
-  if (kind === 'folder' && entryExists(path.join(target.path, SETUP_RECORD_FILE)) && readSetupRecordFile(target.path) === undefined) {
+  if (kind === 'folder' && entryExists(path.join(dir, SETUP_RECORD_FILE)) && readSetupRecordFile(dir) === undefined) {
     // The user's file (or dangling link) stays; the path goes unrecorded.
     return;
   }
-  const recorded = readSetupRecord(target.path, kind);
-  if (recorded.some((entry) => entry.path === ifMissing && entry.id === id)) {
+  const recorded = readRecord(dir, kind, source);
+  if (recorded.some((entry) => entry.path === relativePath && entry.id === id)) {
     return;
   }
-  writeRecord(target, kind, [...recorded.filter((entry) => entry.path !== ifMissing), { id, path: ifMissing }]);
+  writeRecord(dir, kind, source, [...recorded.filter((entry) => entry.path !== relativePath), { id, path: relativePath }]);
 }
 
 // Called before a guarded command re-runs, so a run that fails half-way
 // leaves no record for `remove` to trust. Success records the path again.
 function forgetSetupOutput(target: SetupTarget, ifMissing: string): void {
   const kind = recordKind(target);
-  const recorded = readSetupRecord(target.path, kind);
+  const recorded = readRecord(target.path, kind, 'setup');
   if (!recorded.some((entry) => entry.path === ifMissing)) {
     return;
   }
-  writeRecord(target, kind, recorded.filter((entry) => entry.path !== ifMissing));
+  writeRecord(target.path, kind, 'setup', recorded.filter((entry) => entry.path !== ifMissing));
 }
 
-function writeRecord(target: SetupTarget, kind: SetupRecordKind, entries: SetupRecordEntry[]): void {
+function writeRecord(dir: string, kind: SetupRecordKind, source: RecordSource, entries: SetupRecordEntry[]): void {
   if (kind === 'clone') {
     // Clear the key and write the rest back (`--fixed-value` needs git 2.30).
-    gitConfigUnset(target.path, SETUP_OUTPUT_KEY);
+    gitConfigUnset(dir, RECORD_KEYS[source]);
     for (const entry of entries) {
-      git(target.path, ['config', '--local', '--add', SETUP_OUTPUT_KEY, formatRecordValue(entry)]);
+      git(dir, ['config', '--local', '--add', RECORD_KEYS[source], formatRecordValue(entry)]);
     }
     return;
   }
-  writeSetupRecord(target.path, entries.map(formatRecordValue));
+  const current = readSetupRecordFile(dir) ?? { setup: [], seed: [] };
+  const next = { ...current, [source]: entries };
+  writeSetupRecord(dir, next.setup.map(formatRecordValue), next.seed.map(formatRecordValue));
 }
 
-// Staged and renamed, so an interrupted write never leaves half a record.
-function writeSetupRecord(dir: string, values: string[]): void {
+// Staged under a fresh name and renamed, so an interrupted write never leaves half a record and an existing file
+// or link at the staging name is never written through.
+function writeSetupRecord(dir: string, setup: string[], seed: string[]): void {
   const file = path.join(dir, SETUP_RECORD_FILE);
-  const staging = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(staging, serializeSetupRecord(values));
-  fs.renameSync(staging, file);
+  const staging = `${file}.${randomUUID()}.tmp`;
+  fs.writeFileSync(staging, serializeSetupRecord(setup, seed), { flag: 'wx' });
+  try {
+    fs.renameSync(staging, file);
+  } catch (error) {
+    fs.rmSync(staging, { force: true });
+    throw error;
+  }
 }
 
 /** A guarded command that exited 0; its path is judged once every setup line ran, since a later or group line may change it. */

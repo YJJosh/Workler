@@ -36,6 +36,11 @@ user documentation lives in [`docs/`](docs/).
 - Use `makeTempDir` and `makeRepo` from `test/helpers.js`. They keep the
   OS spelling of temp paths on Windows, where `realpath` can turn a path into
   its 8.3 short form and break path comparisons.
+- `WORKLER_TEST_NO_CLONE=1` makes the copy engine (`src/clone.ts`) skip cloning,
+  so a test reaches the plain-copy path on any file system.
+  `WORKLER_TEST_OTHER_VOLUME` names a writable folder on another file system
+  (a mounted disk image on macOS) for the cross-volume tests; Linux uses
+  `/dev/shm` when it is a separate file system, and the tests skip otherwise.
 - `test/run.js` lists the test files itself, because a `test/*.test.js` glob
   doesn't expand on Windows or on Node 18. New test files only need to end in
   `.test.js`.
@@ -46,9 +51,11 @@ user documentation lives in [`docs/`](docs/).
   help text in `help.ts`.
 - `src/index.ts`: the public library API. `src/core/`: the operations it
   exports (create, remove, setup, list, project discovery).
-- `src/rules.ts`: `.workler` copy and link rules. `src/setup.ts`: setup
+- `src/rules.ts`: `.workler` copy, link and seed rules. `src/clone.ts`: the
+  copy engine (clones where the file system can). `src/setup.ts`: setup
   commands. `src/groups.ts`: project groups.
-- `src/git.ts`, `src/multi-git.ts`: Git calls. `src/lock.ts`: the per-project
+- `src/git.ts`, `src/multi-git.ts`: Git calls. `src/packs.ts`: Git packs
+  shared with workspaces on fetch. `src/lock.ts`: the per-project
   lock. `src/fs-utils.ts`: links, copies and junctions.
 
 ## Rules that must hold

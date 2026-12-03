@@ -8,10 +8,10 @@ workler add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path
 
 ## Behavior
 
-1. Clones the main project into `.workspaces/<name>` (a fast local clone), or into `.worktrees/<name>` in a project that already has a `.worktrees/` folder, or to `--target <path>`. If the main project has uncommitted changes, a warning is printed — only committed work comes along.
+1. Clones the main project into `.workspaces/<name>` (a fast local clone that hardlinks Git's objects, kept shared as in [Shared packs](/guide/sync#shared-packs); on another volume Git copies them, which takes the repository's full size and longer), or into `.worktrees/<name>` in a project that already has a `.worktrees/` folder, or to `--target <path>`. If the main project has uncommitted changes, a warning is printed — only committed work comes along.
 2. Sets up the branch (see below).
 3. Configures the workspace: `workler.root`/`workler.name` git config, all `origin` fetch/separate push URLs inherited from the project (relative local URLs are made absolute; `origin` is removed entirely when the project has none), the root's actual origin-ref snapshot instead of local-clone synthetic refs, a `workler-root` remote back to the parent, and `.workspaces/` excluded in the clone.
-4. Applies the parent's optional [copy/link rules](/reference/configuration) when `.workler` is present.
+4. Applies the parent's optional [copy, link and seed rules](/reference/configuration) when `.workler` is present.
 5. Runs the parent's optional [`setup` commands](/guide/setup) (`setup pnpm install`, ...) inside the finished workspace: sequentially, in file order, through the platform shell, with `WORKLER_WORKSPACE`, `WORKLER_WORKSPACE_PATH`, and `WORKLER_ROOT` in the environment and the caller's package-manager variables (`npm_*`, `pnpm_*`, `yarn_*`, `INIT_CWD`, in that lowercase spelling) left out. A `setup --if-missing <path>` line is skipped while that path exists in the workspace. The project lock is released before this step, so sibling workspaces can be added meanwhile. `--no-setup`, or `WORKLER_NO_SETUP` set to anything but `0` or empty in the environment, skips the step and prints one `skip` line saying how many commands were left out.
 
 The workspace/branch names and every rule and setup line are validated **before** the clone, so invalid names, malformed rules, and existing source symlink-ancestor traversal fail immediately without leaving a half-built clone behind.
@@ -51,7 +51,7 @@ cloning /path/to/project
      to /path/to/project/.workspaces/feature-a
 create branch feature-a from HEAD
 linked node_modules
-copied .env
+copied .env (cloned)
 skip   setup pnpm install (node_modules exists)
 setup  pnpm run codegen
 ...
@@ -59,7 +59,7 @@ done   feature-a
 path   /path/to/project/.workspaces/feature-a
 ```
 
-Rule lines use the same status words as [`workler apply`](/reference/cli/apply): `ok`, `linked`, `copied`, `skip`, `would`, `conflict`. Each setup command is announced with a `setup` heading and then prints whatever it prints; a guarded command whose `--if-missing` path exists gets a `skip` line instead; with no `setup` lines, nothing is announced. When `--no-setup` or `WORKLER_NO_SETUP` skips declared commands, one line says so and names which: `skip   setup (3 commands, --no-setup)` or `skip   setup (1 command, WORKLER_NO_SETUP)` (the flag is named when both are present). When stdout is not a terminal, the commands' stdout is routed to stderr, so a script reading the `path` line sees only Workler's own output. With `--dry-run`, commands are listed as `would  setup ...` (`... (only if <path> is missing)` for a guarded one).
+Rule lines use the same status words as [`workler apply`](/reference/cli/apply): `ok`, `linked`, `copied`, `seeded`, `skip`, `would`, `conflict`. A `copied` or `seeded` line says in parentheses whether the files were cloned or copied, and why not cloned (see [Clones and copies](/guide/rules#clones-and-copies)); a `warning:` line may follow it. Each setup command is announced with a `setup` heading and then prints whatever it prints; a guarded command whose `--if-missing` path exists gets a `skip` line instead; with no `setup` lines, nothing is announced. When `--no-setup` or `WORKLER_NO_SETUP` skips declared commands, one line says so and names which: `skip   setup (3 commands, --no-setup)` or `skip   setup (1 command, WORKLER_NO_SETUP)` (the flag is named when both are present). When stdout is not a terminal, the commands' stdout is routed to stderr, so a script reading the `path` line sees only Workler's own output. With `--dry-run`, commands are listed as `would  setup ...` (`... (only if <path> is missing)` for a guarded one).
 
 ## Errors
 
@@ -95,7 +95,7 @@ cloning /path/to/root/tools
      to /path/to/root/.workspaces/feat/tools
 create branch feat from HEAD
 group rules
-copied .env.shared
+copied .env.shared (cloned)
 project projects/api
 skip   setup pnpm install (node_modules exists)
 project tools

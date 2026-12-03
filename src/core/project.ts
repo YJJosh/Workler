@@ -10,7 +10,7 @@ import { withProjectLocks } from '../lock';
 import { groupWorkspaceParent, resolveParent, workspacesDirName } from '../workspaces';
 import type { GroupMembership } from '../workspaces';
 
-// The toplevel itself, not merely inside a repository: `git clone --local
+// The toplevel itself, not merely inside a repository: `git clone
 // <subdir>` would clone an enclosing repository the caller did not name.
 export function isGitProjectRoot(dir: string): boolean {
   return isGitTopLevel(dir);
@@ -345,12 +345,14 @@ const PROJECT_CONFIG_TEMPLATE = [
   '# Syntax:',
   '#   link <path>                          # symlink from workspace back to this project',
   '#   copy <path>                          # copy into each workspace when applied',
+  '#   seed <path>                          # copy once into a new workspace; then it is the workspace\'s own',
   '#   setup <command>                      # run in a new workspace after the rules (re-run: workler setup)',
   '#   setup --if-missing <path> <command>  # same, but only while <path> is absent from the workspace',
   '#',
   '# Examples:',
-  '# link node_modules',
   '# copy .env',
+  '# link node_modules   # one node_modules shared with this project, or instead:',
+  '# seed node_modules   # each workspace starts with its own copy to install into',
   '# setup --if-missing node_modules pnpm install',
   '',
 ].join('\n');
@@ -362,12 +364,13 @@ function groupConfigTemplate(projects: string[], workspacesDir: string): string 
     '# This folder is not a Git repository; the repositories below it are',
     '# listed here. `workler add <name>` clones every one of them into',
     `# ${workspacesDir}/<name>/ in the same layout. Each repository keeps its own`,
-    `# ${CONFIG_FILE} for its copy/link rules.`,
+    `# ${CONFIG_FILE} for its copy/link/seed rules.`,
     '#',
     '# Syntax:',
     '#   project <path>   # a Git repository below this folder',
     '#   link <path>      # symlink from the workspace folder back to this folder',
     '#   copy <path>      # copy into the workspace folder when applied',
+    "#   seed <path>      # copy once into a new workspace folder; then it is the workspace's own",
     '#   setup <command>  # run in the workspace folder once every project is cloned and set up',
     '',
     ...projects.map((project) => `project ${quoteConfigPath(project)}`),

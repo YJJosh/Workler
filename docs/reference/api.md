@@ -130,7 +130,7 @@ an explicitly named branch from an explicit start point; `name` alone creates
 a new branch from `HEAD`. Optional `onProgress(message)` and
 `onRuleResult(result)` callbacks stream what the CLI would print. The
 result carries `path`, `branch` (undefined when detached), `head`,
-`detached`, `copyLinks`, the structured copy/link `rules` outcome, and the
+`detached`, `copyLinks`, the structured copy/link/seed `rules` outcome, and the
 `setup` outcome (undefined when `setup: false` skipped the commands).
 
 `target` is `add --target`: an absolute path for the clone instead of
@@ -159,7 +159,22 @@ with a sibling `target`.
 independent copies, and their results carry `copiedLink: true` while
 `action` stays `'link'`.
 
-`.workler` copy/link rules are applied exactly as with the CLI, including
+A rule result's `action` is `'copy'`, `'link'` or `'seed'` (an exhaustive
+`switch` over it needs all three cases). A seed
+whose destination exists returns `status: 'ok'` with a `note`, a filled one
+`status: 'applied'` with `copy`.
+
+Every rule result that copied files (`status: 'applied'` for a `copy` or
+`seed` rule, or a `link` rule under `copyLinks`) carries `copy: { method, cloned, copied,
+reason? }` (type `CopyResult`). `method` is `'cloned'` when every file shares
+its blocks with the source (APFS, Btrfs, XFS), `'copied'` for ordinary copies
+and `'mixed'` for some of each; `cloned` and `copied` count regular files, and
+`reason` says why files were copied rather than cloned. A clone is reported
+only after the file system made one. `warnings` lists things worth a look that
+did not stop the rule, such as a copied Python virtual environment; see
+[Clones and copies](/guide/rules#clones-and-copies).
+
+`.workler` copy, link and seed rules are applied exactly as with the CLI, including
 conflict detection and `force` replacement. If configuring the clone fails
 after it was created (bad config, rule conflict), the error is
 `SETUP_FAILED` and the clone is left in place for inspection — the same
@@ -279,7 +294,7 @@ every workspace made with a `target`, including broken ones (a target whose
 folder is gone has `broken: 'missing (moved or deleted)'`, one where something
 else now sits has `broken: 'not the recorded clone (replaced or unrelated)'`): `{ name, path, isMain, isClone, broken?, branch?, head?,
 shortHead?, detached, clean?, history?, projects? }`. `clean` uses the same **file** guard as `remove`
-(untracked and ignored files count as dirty, except, in a workspace, what the project's `.workler` produces: copy and link destinations that are what `apply` makes of their source (a link to it, or a copy with its content, the source reached through real directories), and `setup --if-missing` paths a guarded command created there, per the workspace's record; in the main checkout everything counts, since the rules' sources live there, not their outputs; an empty `.workspaces/`, Workler's own lock directory, does not count either), so for a non-main workspace
+(untracked and ignored files count as dirty, except, in a workspace, what the project's `.workler` produces: copy and link destinations that are what `apply` makes of their source (a link to it, or a copy with its content, the source reached through real directories), and `seed` and `setup --if-missing` paths a seed or guarded command created there, per the workspace's record; in the main checkout everything counts, since the rules' sources live there, not their outputs; an empty `.workspaces/`, Workler's own lock directory, does not count either), so for a non-main workspace
 `clean === true` means file-clean, **not removable**: history must also be safe.
 
 Under a project group every entry has `projects`, one `{ project, path,
@@ -341,8 +356,8 @@ clones, and never the source's branches.
 Same as `workler remove`: refuses to remove `main`, and refuses a
 workspace with local data (uncommitted changes, untracked and ignored files;
 not the copy/link destinations of the project's `.workler` that still
-match their source, nor the `setup --if-missing` paths its commands created, which
-`apply` and `setup` regenerate) unless
+match their source, which `apply` regenerates, nor the recorded `seed` paths
+and `setup --if-missing` paths its rules and commands created) unless
 `force` is set — that failure is `WORKSPACE_DIRTY`. Its `details.entries`
 lists what was found in a plain workspace (`{ path, kind }`, `kind` one of
 `uncommitted`, `untracked`, `ignored`, at most eleven, `path` exactly as Git

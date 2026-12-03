@@ -1,16 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { copyTree, describeCopyResult } from './clone';
+import type { CopyResult, TreeCopy } from './clone';
 import { readRules } from './config';
+import { recordedRootChain } from './git';
 import { WorklerError } from './errors';
 import {
   assertInside,
+  canonicalPath,
   findSymlinkAncestor,
   isCorrectSymlink,
+  projectPairFor,
   pathsHaveSameContent,
+  installNew,
+  isBelow,
   pathsReferToSameLocation,
   rebaseInternalLinks,
+  removeTree,
+  renameWithRetry,
 } from './fs-utils';
+import type { ProjectPair } from './fs-utils';
+import { isSeededPath, recordSeededPath, seedIdentity } from './setup';
 import type { RuleAction, WorklerRule } from './types';
 
 // 'correct-link': a symlink already pointing at the source; not a conflict.
@@ -60,8 +71,8 @@ export interface RuleApplyResult {
   source: string;
   destination: string;
   /**
-   * 'ok': nothing to do. 'applied': linked or copied. 'planned': dry run would apply. 'skipped': source
-   * missing. 'conflict': dry run only; otherwise a conflict throws RULE_CONFLICT.
+   * 'ok': nothing to do. 'applied': linked, copied or seeded. 'planned': dry run would apply. 'skipped': source
+   * missing. 'conflict': dry run only; otherwise a conflict throws RULE_CONFLICT. A seed never conflicts.
    */
   status: 'ok' | 'applied' | 'planned' | 'skipped' | 'conflict';
   /** Reason for 'ok' or 'skipped'. */
@@ -72,6 +83,10 @@ export interface RuleApplyResult {
   existing?: string;
   /** A `link` rule copied under copyLinks; `action` still says 'link'. */
   copiedLink?: boolean;
+  /** 'applied' copies and seeds only: whether the files were cloned or copied, and why not cloned. */
+  copy?: CopyResult;
+  /** Things worth a look that did not stop the rule, such as a copied Python virtual environment. */
+  warnings?: string[];
 }
 
 export interface ApplyRulesOptions {
@@ -163,10 +178,13 @@ export function applyRules(root: string, workspacePath: string, options: ApplyRu
       continue;
     }
 
+    const pair: ProjectPair = { project: root, workspace: workspacePath };
     emit(
-      rule.action === 'link' && !options.copyLinks
-        ? applyLink(source, destination, rule, options)
-        : applyCopy(source, destination, rule, options),
+      rule.action === 'seed'
+        ? applySeed(source, destination, rule, options, pair)
+        : rule.action === 'link' && !options.copyLinks
+          ? applyLink(source, destination, rule, options)
+          : applyCopy(source, destination, rule, options, pair),
     );
   }
 
@@ -183,11 +201,16 @@ export function formatRuleResult(result: RuleApplyResult): string {
       return `conflict ${result.action} ${result.targetPath}\n${conflictDetails(result.source, result.destination, result.existing ?? 'unknown')}`;
     case 'planned': {
       const action = result.copiedLink ? 'copy' : result.action;
+      if (result.action === 'seed') {
+        return `would  seed ${result.targetPath} -> ${result.destination}`;
+      }
       return `would  ${action} ${result.targetPath} -> ${result.destination}${copiedLinkNote(result)}${result.replaced ? ` (replacing existing ${result.replaced})` : ''}`;
     }
     case 'applied': {
-      const verb = result.action === 'link' && !result.copiedLink ? 'linked' : 'copied';
-      return `${verb} ${result.targetPath}${copiedLinkNote(result)}${result.replaced ? ` (replaced existing ${result.replaced})` : ''}`;
+      const verb = result.action === 'seed' ? 'seeded' : result.action === 'link' && !result.copiedLink ? 'linked' : 'copied';
+      const method = result.copy === undefined ? '' : ` (${describeCopyResult(result.copy)})`;
+      const line = `${verb} ${result.targetPath}${method}${copiedLinkNote(result)}${result.replaced ? ` (replaced existing ${result.replaced})` : ''}`;
+      return [line, ...(result.warnings ?? []).map((warning) => `warning: ${warning}`)].join('\n');
     }
   }
 }
@@ -211,50 +234,74 @@ function ruleConflictError(
   );
 }
 
-// Builds the replacement before moving the original away, and rolls back on
-// failure, so `--force` never turns a failed copy into data loss.
-function replaceDestination(destination: string, createStaged: (staged: string) => void): void {
-  const parent = path.dirname(destination);
-  const staged = path.join(parent, `.workler-${randomUUID()}.tmp`);
-  const backup = path.join(parent, `.workler-${randomUUID()}.bak`);
-  let movedOriginal = false;
+function stagingPath(destination: string, suffix: 'tmp' | 'bak'): string {
+  return path.join(path.dirname(destination), `.workler-${randomUUID()}.${suffix}`);
+}
 
+// Built under a temporary name and moved into place, so an interrupted copy never looks finished.
+function installStaged<T>(destination: string, createStaged: (staged: string) => T, beforeInstall?: (staged: string) => void): T {
+  const staged = stagingPath(destination, 'tmp');
   try {
-    createStaged(staged);
-    fs.renameSync(destination, backup);
-    movedOriginal = true;
+    const created = createStaged(staged);
+    beforeInstall?.(staged);
+    installNew(staged, destination);
+    return created;
+  } catch (error) {
+    throw withCleanup(error, staged);
+  }
+}
 
-    try {
-      fs.renameSync(staged, destination);
-    } catch (installError) {
-      try {
-        fs.renameSync(backup, destination);
-        movedOriginal = false;
-      } catch (rollbackError) {
-        throw new Error(
-          `replacement failed and the original could not be restored; it remains at ${backup}: ` +
-            `${(installError as Error).message}; rollback failed: ${(rollbackError as Error).message}`,
-        );
-      }
-      throw installError;
-    }
-
-    try {
-      fs.rmSync(backup, { recursive: true, force: true });
-      movedOriginal = false;
-    } catch (cleanupError) {
-      throw new Error(
-        `replacement was installed, but the original could not be removed and remains at ${backup}: ` +
-          `${(cleanupError as Error).message}`,
-      );
-    }
-  } finally {
-    fs.rmSync(staged, { recursive: true, force: true });
-    // While the backup is still the only copy of the original, keep it.
-    if (!movedOriginal) {
-      fs.rmSync(backup, { recursive: true, force: true });
+// The copy's own error is what the user needs; a staging entry that cannot be removed is only mentioned.
+function withCleanup(error: unknown, staged: string): unknown {
+  try {
+    removeTree(staged);
+  } catch (cleanupError) {
+    if (error instanceof Error) {
+      error.message += `; the partial copy could not be removed and remains at ${staged}: ${(cleanupError as Error).message}`;
     }
   }
+  return error;
+}
+
+// Builds the replacement before moving the original away, and rolls back on
+// failure, so `--force` never turns a failed copy into data loss.
+function replaceDestination<T>(destination: string, createStaged: (staged: string) => T): T {
+  const staged = stagingPath(destination, 'tmp');
+  const backup = stagingPath(destination, 'bak');
+  let created: T;
+  try {
+    created = createStaged(staged);
+    renameWithRetry(destination, backup);
+  } catch (error) {
+    throw withCleanup(error, staged);
+  }
+
+  try {
+    renameWithRetry(staged, destination);
+  } catch (installError) {
+    try {
+      renameWithRetry(backup, destination);
+    } catch (rollbackError) {
+      throw withCleanup(
+        new Error(
+          `replacement failed and the original could not be restored; it remains at ${backup}: ` +
+            `${(installError as Error).message}; rollback failed: ${(rollbackError as Error).message}`,
+        ),
+        staged,
+      );
+    }
+    throw withCleanup(installError, staged);
+  }
+
+  try {
+    removeTree(backup);
+  } catch (cleanupError) {
+    throw new Error(
+      `replacement was installed, but the original could not be removed and remains at ${backup}: ` +
+        `${(cleanupError as Error).message}`,
+    );
+  }
+  return created;
 }
 
 function applyLink(source: string, destination: string, rule: WorklerRule, options: ApplyRulesOptions): RuleApplyResult {
@@ -294,7 +341,13 @@ function applyLink(source: string, destination: string, rule: WorklerRule, optio
   return { ...base, status: 'applied', replaced };
 }
 
-function applyCopy(source: string, destination: string, rule: WorklerRule, options: ApplyRulesOptions): RuleApplyResult {
+function applyCopy(
+  source: string,
+  destination: string,
+  rule: WorklerRule,
+  options: ApplyRulesOptions,
+  pair: ProjectPair,
+): RuleApplyResult {
   // A `link` rule only gets here under copyLinks.
   const copiedLink = rule.action === 'link';
   const base = {
@@ -308,10 +361,13 @@ function applyCopy(source: string, destination: string, rule: WorklerRule, optio
   // A copied link copies what the source resolves to; a nested workspace's
   // source is often itself a link, and copying that would make another link.
   const content = copiedLink ? fs.realpathSync(source) : source;
+  if (copiedLink) {
+    pair = projectPairFor(pair.project, pair.workspace, content, recordedRootChain(pair.project));
+  }
 
   let replaced: string | undefined;
   if (existing.kind !== 'none') {
-    if (pathsHaveSameContent(content, destination, source)) {
+    if (pathsHaveSameContent(content, destination, source, pair)) {
       return { ...base, status: 'ok', note: 'destination matches source' };
     }
     const convertsLink = options.copyLinks === true && existing.kind === 'correct-link';
@@ -332,27 +388,78 @@ function applyCopy(source: string, destination: string, rule: WorklerRule, optio
   }
 
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  const copy = (target: string): void => {
-    fs.cpSync(content, target, {
-      recursive: true,
-      errorOnExist: true,
-      force: false,
-      preserveTimestamps: true,
-      // Newer Node's native copy follows Windows junctions; any filter forces
-      // the lstat-based JS path, which keeps them as links.
-      filter: process.platform === 'win32' ? () => true : undefined,
-      // Otherwise Node makes relative links (node_modules/.bin) absolute,
-      // pointing back into the source.
-      verbatimSymlinks: true,
-    });
-    // Absolute links still point at the source. `target` may be a staging
-    // name; `source` is passed so links written through its alias count too.
-    rebaseInternalLinks(content, target, destination, source);
-  };
-  if (replaced) {
-    replaceDestination(destination, copy);
-  } else {
-    copy(destination);
-  }
-  return { ...base, status: 'applied', replaced };
+  const copy = copyBuilder(content, destination, source, pair);
+  const copied = replaced ? replaceDestination(destination, copy) : installStaged(destination, copy);
+  return { ...base, status: 'applied', replaced, ...copyOutcome(rule, copied) };
 }
+
+// Once filled, the path is the workspace's: apply never compares, replaces or re-seeds it, even with --force.
+function applySeed(source: string, destination: string, rule: WorklerRule, options: ApplyRulesOptions, pair: ProjectPair): RuleApplyResult {
+  const base = { action: rule.action, targetPath: rule.targetPath, source, destination } as const;
+  if (entryExists(destination)) {
+    const note = isSeededPath(pair.workspace, rule.targetPath) ? 'already seeded' : 'destination exists; a seed never replaces it';
+    return { ...base, status: 'ok', note };
+  }
+  if (options.dryRun) {
+    return { ...base, status: 'planned' };
+  }
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  // Recorded from the staged entry before it is moved in (installNew keeps its identity), so a failed record never
+  // leaves an unrecorded seed and a replacement that slips in afterwards is not the recorded entry.
+  let id: string | undefined;
+  const copied = installStaged(destination, copyBuilder(source, destination, source, pair), (staged) => {
+    id = seedIdentity(staged);
+    if (id !== undefined) {
+      recordSeededPath(pair.workspace, rule.targetPath, id);
+    }
+  });
+  const outcome = copyOutcome(rule, copied);
+  if (id === undefined) {
+    outcome.warnings = [
+      ...(outcome.warnings ?? []),
+      `${rule.targetPath} was seeded, but this file system reports no creation time, so Workler cannot tell it apart from a replacement later; remove counts it as local data`,
+    ];
+  }
+  return { ...base, status: 'applied', ...outcome };
+}
+
+function copyBuilder(content: string, destination: string, source: string, pair: ProjectPair): (staged: string) => TreeCopy {
+  return (staged) => {
+    // `content` itself is not resolved: a link there is copied as a link, never walked.
+    const walked = path.join(canonicalPath(path.dirname(content)), path.basename(content));
+    if (isBelow(path.relative(walked, canonicalPath(path.dirname(staged))))) {
+      throw new Error(`cannot copy ${content} to ${destination}: the destination is inside what it copies`);
+    }
+    const copied = copyTree(content, staged);
+    // Absolute links still point at the source or elsewhere in the main project. `staged` is a temporary name;
+    // `source` is passed so links written through its alias count too.
+    rebaseInternalLinks(content, staged, destination, source, pair);
+    return copied;
+  };
+}
+
+function copyOutcome(rule: WorklerRule, copied: TreeCopy): Pick<RuleApplyResult, 'copy' | 'warnings'> {
+  const inRule = (relative: string): string => (relative === '' ? rule.targetPath : `${rule.targetPath}/${relative}`);
+  const warnings = copied.venvs.map((venv) => venvWarning(inRule(venv)));
+  return { copy: copied.result, ...(warnings.length > 0 ? { warnings } : {}) };
+}
+
+function entryExists(entry: string): boolean {
+  try {
+    fs.lstatSync(entry);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function venvWarning(venv: string): string {
+  // Only a plain path goes into the example command: a shell would expand anything else.
+  const shown = /^[\w./-]+$/.test(venv) ? venv : '<path>';
+  return (
+    `${venv} is a Python virtual environment: its scripts and pyvenv.cfg point at the main project's, so pip install here ` +
+    `would change the main project. Remove the rule for it and create one per workspace instead: ` +
+    `setup --if-missing ${shown} python3 -m venv ${shown}`
+  );
+}
+

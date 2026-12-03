@@ -12,7 +12,7 @@ Every command also accepts `-h`/`--help`. `workler help` prints a concise comman
 | --- | --- |
 | [`workler init`](/reference/cli/init) | Optional helper: create a starter `.workler` and prepare local directories |
 | [`workler add`](/reference/cli/add) | Clone a new workspace, set up its branch, apply rules, run setup commands |
-| [`workler apply`](/reference/cli/apply) | (Re-)apply the copy/link rules to workspaces |
+| [`workler apply`](/reference/cli/apply) | (Re-)apply the copy, link and seed rules to workspaces |
 | [`workler setup`](/reference/cli/setup) | Re-run the `setup` commands in a workspace |
 | [`workler list`](/reference/cli/list) | Show every workspace with branch and path (alias `ls`) |
 | [`workler path`](/reference/cli/path) | Print one workspace's path (for `cd "$(...)"`), or one member of a group workspace |

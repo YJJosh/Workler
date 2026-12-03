@@ -38,11 +38,27 @@ On POSIX, `sh` treats an unquoted `#` as the start of a comment, so the second l
 
 Workler checks the path itself, not the shell, so the guard means the same on macOS, Linux and Windows. Anything at the path counts: a file, a folder, or a link whose target exists. A link whose target is gone is neither present nor absent: the run stops with `<path> is a link whose target no longer exists`, because the command would collide with the stale entry. Remove the link or restore its target first. The path follows the [rule path syntax](/reference/configuration#path-rules): relative to the directory the command runs in, quoted when it holds a space or `#`, never absolute or reaching outside. `add` reports a skipped command as `skip   setup pnpm install (node_modules exists)`, and `add --dry-run` lists it as `would  setup pnpm install (only if node_modules is missing)`.
 
-The guard is also the "already done" test that makes [`workler setup`](/reference/cli/setup) cheap to re-run: a guarded line only runs again after whatever it produced is gone. And what a guarded command creates is not local data for [`workler remove`](/reference/cli/remove): once the command has run and left its path behind, Workler records the path (as `workler.setupOutput` in the workspace's git config, or in `.workler-setup.json` in a group workspace folder), and an installed `node_modules` does not force a `--force`. The record lasts as long as the output does: once the path is gone and the line runs again, Workler drops the record before the command starts and writes it back only when the new run succeeds, so a run that dies after re-creating the path leaves local data behind, not output. The record also names the entry the command made (its device, inode and creation time), so a file you put at the path after deleting that output is local data even though the path is on record; so is an entry another tool replaced wholesale (`npm ci` recreating `node_modules`, for one), for which `remove` then asks for `--force`. A folder you made by hand at a guard path, in a workspace created with `--no-setup` say, is on no record and counts as local data like any other file; running `setup` then skips the command, which proves nothing about who made the path. The record covers the path as a whole: files you or the app write inside a recorded guard folder later count as its output too, and `remove` deletes them without asking. Guard folders that can be rebuilt (`node_modules`, `.venv`, generated code), never one that will hold data you want to keep, such as a development database.
+The guard is also the "already done" test that makes [`workler setup`](/reference/cli/setup) cheap to re-run: a guarded line only runs again after whatever it produced is gone. And what a guarded command creates is not local data for [`workler remove`](/reference/cli/remove): once the command has run and left its path behind, Workler records the path (as `workler.setupOutput` in the workspace's git config, or in `.workler-setup.json` in a group workspace folder), and an installed `node_modules` does not force a `--force`. The record lasts as long as the output does: once the path is gone and the line runs again, Workler drops the record before the command starts and writes it back only when the new run succeeds, so a run that dies after re-creating the path leaves local data behind, not output. The record also names the entry the command made (its device, inode and creation time), so a file you put at the path after deleting that output is local data even though the path is on record; so is an entry another tool replaced wholesale (a tool that deletes the folder and makes a new one), for which `remove` then asks for `--force`. A folder you made by hand at a guard path, in a workspace created with `--no-setup` say, is on no record and counts as local data like any other file; running `setup` then skips the command, which proves nothing about who made the path. The record covers the path as a whole: files you or the app write inside a recorded guard folder later count as its output too, and `remove` deletes them without asking. Guard folders that can be rebuilt (`node_modules`, `.venv`, generated code), never one that will hold data you want to keep, such as a development database.
 
 When a guarded command exits 0, the run carries on. Once every setup line has run (a later line, or the group's own lines after its members', may create the path, or remove it), a path that is missing gets ``warning: <path> is still missing after `<command>` succeeded, so it will run again on every setup``, prefixed with `in <project>, ` for a group member. The command runs again on the next `setup`. This is nearly always a guard that names another folder than the one the command writes to: a group's lines run in the workspace folder, so both the guard and the command need the member's prefix (`setup --if-missing api/.venv python3 -m venv api/.venv`).
 
 The guard cannot tell a finished install from one that died half-way. When a guarded command fails after creating its path, the failure message adds `<path> now exists, so workler setup would skip this command; remove it before re-running`, and the error details carry the path as `leftBehind`.
+
+## Seeding node_modules instead of installing
+
+A fresh `pnpm install` or `npm install` in every new workspace takes time even with a warm cache. Where the main project already has a working `node_modules`, a [seed](/guide/rules#seeding-a-folder-the-workspace-then-owns) gives each workspace its own copy to start from, cloned in seconds on APFS, Btrfs or XFS, and the guarded install covers a main project that has none:
+
+```txt
+seed node_modules
+setup --if-missing node_modules npm install
+```
+
+The seeded folder is the workspace's own, so `npm install` in the workspace changes only that copy, and `remove` does not count it as local data. Two things undo the benefit:
+
+- **`npm ci` empties `node_modules` and installs everything again.** A seed in front of it is wasted work; use `npm install` to update a seeded folder.
+- **pnpm on file systems without clones** (ext4, NTFS): pnpm's `node_modules` holds hardlinks into its content-addressed store, and an ordinary copy turns every one into a separate file. There, skip the seed and let pnpm link from its store, which is fast and nearly free: `setup --if-missing node_modules pnpm install --offline` (drop `--offline` if the store may lack packages).
+
+The copy output says which happened (`seeded node_modules (cloned)`); see [Clones and copies](/guide/rules#clones-and-copies).
 
 ::: warning Monorepos
 The `link node_modules` plus guard pairing assumes one `node_modules` at the root. A pnpm workspace keeps a `node_modules` in every package, and a yarn workspace links its packages back to their source (or, with Plug'n'Play, has no `node_modules` at all), so a workspace that only links the root folder either cannot resolve its dependencies or resolves them from the main checkout, and an install through the link would write into the main project. For those projects leave out the `link` line and use the project's own installer as a plain line, `setup pnpm install` or `setup yarn install` (or hand it to a sibling tool, `setup portler setup`); the package manager's cache makes a fresh install cheap.
@@ -52,7 +68,7 @@ The `link node_modules` plus guard pairing assumes one `node_modules` at the roo
 
 Commands run:
 
-- **after** the clone, branch, and copy/link rules, so `pnpm install` sees the copied `.env` and the checked-out lockfile;
+- **after** the clone, branch, and copy/link/seed rules, so `pnpm install` sees the copied `.env` and the checked-out lockfile;
 - **sequentially**, in file order; the first failure stops the run;
 - with the **new workspace as the working directory**;
 - through the **platform shell** (`sh -c` on macOS/Linux, `cmd.exe` on Windows) rather than your login shell, so a committed line behaves the same for every developer;
@@ -78,7 +94,7 @@ cloning /path/to/project
      to /path/to/project/.workspaces/feature-a
 create branch feature-a from HEAD
 linked node_modules
-copied .env.local
+copied .env.local (cloned)
 skip   setup pnpm install (node_modules exists)
 setup  portler setup
 done   feature-a
@@ -116,7 +132,7 @@ WORKLER_NO_SETUP=1 workler add quick     # clone and rules only
 workler setup quick                      # runs the commands anyway
 ```
 
-[`workler apply`](/reference/cli/apply) is unaffected: it (re-)applies only the copy/link rules and never runs commands, so refreshing `.env` cannot trigger a reinstall.
+[`workler apply`](/reference/cli/apply) is unaffected: it (re-)applies only the copy, link and seed rules and never runs commands, so refreshing `.env` cannot trigger a reinstall.
 
 ## Nested workspaces
 

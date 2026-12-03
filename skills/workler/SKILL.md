@@ -7,13 +7,13 @@ description: Create isolated workspaces (full local clones) of a git repository,
 
 Workler creates full local clones under `.workspaces/<name>` (`.worktrees/<name>` in projects that already have that folder) — **not** `git worktree`. Each clone has its own `HEAD`, index, local branches, and fetch state (multiple workspaces can sit on the same branch via `--checkout`), and with Portler its dev `@` volumes are isolated per clone rather than shared like linked git worktrees.
 
-An optional `.workler` at the project root holds `copy`/`link` rules (quote paths with spaces or `#`) and `setup` commands (e.g. `setup --if-missing node_modules pnpm install`); neither `workler init` nor `.workler` is required.
+An optional `.workler` at the project root holds `copy`/`link`/`seed` rules (quote paths with spaces or `#`; `seed` copies once, then the workspace owns it) and `setup` commands (e.g. `setup --if-missing node_modules pnpm install`); neither `workler init` nor `.workler` is required.
 
 ```
 workler add <name> [base] [--branch <b>] [--checkout <ref>] [--target <path>] [--no-setup] [--copy-links] [--force] [--dry-run]
 workler path <name>                                  # print workspace path
 workler list                                         # workspaces with branch and path
-workler apply [name] [--all] [--force] [--dry-run]   # re-apply copy/link rules
+workler apply [name] [--all] [--force] [--dry-run]   # re-apply copy/link/seed rules
 workler setup [name]                                 # re-run setup commands
 workler remove <name> [--force]                      # refuses local files and unpreserved/unknown history
 workler status | fetch | sync | branch-sync          # main project + every workspace
@@ -47,7 +47,7 @@ Remove only workspaces you created. Never pass `--force` without asking — it d
 2. **Remove nested workspaces first**: nonempty `.workspaces/` blocks removal; remove children at their own level after importing their history into the parent.
 3. **Check `workler status`** at the source/group root: `HISTORY` runs `remove`'s offline proof — every ref, `HEAD`, and reflog commit must be reachable from a direct local source branch/tag or detached source `HEAD` (mirrors, remote-tracking refs, loose objects, and pushed commits do not count; `unknown` blocks — fix inspection instead of forcing).
 4. **Import unpreserved commits deliberately**: review listed commits and ask before discarding rewritten/dropped work (never auto-restore). Run the exact-commit Bash/Git Bash fetch command `status`/refusal prints into an unused source branch (never force-fetch over one or rely on a workspace branch name; in groups, import into that member's source), then rerun `status`.
-5. **Save local files separately**: `clean` (tracked only) and `preserved in source` are not permission to delete; importing history does **not** back up dirty, staged, untracked, or ignored files. `remove` neither refuses nor lists `.workler` outputs, so check what `setup --if-missing` folders hold.
+5. **Save local files separately**: `clean` (tracked only) and `preserved in source` are not permission to delete; importing history does **not** back up dirty, staged, untracked, or ignored files. `remove` neither refuses nor lists `.workler` outputs, so check what `seed` and `setup --if-missing` folders hold.
 6. **Run `workler remove <name>`**: deal with each listed entry instead of `--force`. In groups, every existing member must pass against its own source.
 
 Full removal rules, limits, and PowerShell/cmd quoting notes: `reference/cli/remove` and `guide/safety`.

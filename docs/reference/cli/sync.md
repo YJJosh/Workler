@@ -10,7 +10,7 @@ workler sync
 
 Two phases, both covering the main project and every workspace:
 
-1. **Fetching** — `git fetch --prune origin` everywhere, exactly like [`workler fetch`](/reference/cli/fetch).
+1. **Fetching** — `git fetch --prune origin` everywhere, exactly like [`workler fetch`](/reference/cli/fetch), including its [shared packs](/guide/sync#shared-packs).
 2. **Updating** — where the current branch has an upstream and is strictly behind it, run a fast-forward-only merge.
 
 Nothing is ever merged, rebased, or forced. A workspace is left untouched — with a note saying why — when:

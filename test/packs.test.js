@@ -1,0 +1,280 @@
+'use strict';
+// `fetch` and `sync` let workspaces share the main project's Git packs through hardlinks.
+const assert = require('node:assert');
+const { execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const { addOrigin, api, git, makeProject, makeTempDir, otherVolume, runCli } = require('./helpers');
+
+const MARKER = 'workler: shared with the main project\n';
+
+function packDir(repo) {
+  return path.join(repo, '.git', 'objects', 'pack');
+}
+
+function packs(repo) {
+  return fs.readdirSync(packDir(repo)).filter((name) => name.endsWith('.pack')).sort();
+}
+
+function inode(file) {
+  const stat = fs.statSync(file, { bigint: true });
+  return `${stat.dev}:${stat.ino}`;
+}
+
+function packObjects(repo, pack) {
+  const idx = path.join(packDir(repo), pack.replace(/\.pack$/, '.idx'));
+  return execFileSync('git', ['show-index'], { cwd: repo, input: fs.readFileSync(idx), encoding: 'utf8' })
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.split(' ')[1]);
+}
+
+// Over fetch.unpackLimit (100 objects), so the receiving side keeps a pack instead of loose objects.
+function pushManyObjects(t, remote, label) {
+  const other = path.join(makeTempDir(t), 'other');
+  git(path.dirname(other), 'clone', '-q', remote, other);
+  git(other, 'config', 'user.email', 'test@example.invalid');
+  git(other, 'config', 'user.name', 'workler tests');
+  const dir = path.join(other, label);
+  fs.mkdirSync(dir);
+  for (let index = 0; index < 150; index++) {
+    fs.writeFileSync(path.join(dir, `file${index}.txt`), crypto.randomBytes(2048).toString('hex'));
+  }
+  git(other, 'add', '-A');
+  git(other, 'commit', '-qm', label);
+  git(other, 'push', '-q', 'origin', 'HEAD:main');
+}
+
+function projectWithOrigin(t) {
+  const root = makeProject(t);
+  const remote = addOrigin(t, root);
+  git(root, 'gc', '-q');
+  return { root, remote };
+}
+
+test('fetch shares main\'s packs with a workspace and drops the workspace\'s own copies of their objects', (t) => {
+  const { root, remote } = projectWithOrigin(t);
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  pushManyObjects(t, remote, 'batch1');
+
+  const fetch = runCli(root, 'fetch');
+  assert.strictEqual(fetch.status, 0, fetch.stderr);
+  assert.match(fetch.stdout, /^main\s+fetched origin$/m);
+  assert.match(fetch.stdout, /^feat\s+fetched origin; shared \d+ packs?, \d+ (?:kB|MB)$/m);
+
+  const mainPacks = packs(root);
+  assert.ok(mainPacks.length >= 2, 'main holds the gc pack and the fetched one');
+  for (const pack of mainPacks) {
+    const shared = path.join(packDir(ws.path), pack);
+    assert.strictEqual(inode(shared), inode(path.join(packDir(root), pack)), `${pack} is the same file in both`);
+    assert.strictEqual(fs.readFileSync(shared.replace(/\.pack$/, '.keep'), 'utf8'), MARKER);
+  }
+
+  const sharedObjects = new Set(mainPacks.flatMap((pack) => packObjects(root, pack)));
+  const own = packs(ws.path).filter((pack) => !mainPacks.includes(pack));
+  for (const pack of own) {
+    assert.deepStrictEqual(packObjects(ws.path, pack).filter((id) => sharedObjects.has(id)), [], 'no duplicate of a shared object');
+  }
+  assert.strictEqual(git(ws.path, 'rev-parse', 'origin/main'), git(root, 'rev-parse', 'origin/main'));
+  git(ws.path, 'fsck', '--full');
+
+  const again = runCli(root, 'fetch');
+  assert.match(again.stdout, /^feat\s+fetched origin$/m, 'nothing new to share');
+
+  // Remote-tracking refs never preserve history, so main's own branch must hold what the workspace fetched.
+  git(root, 'merge', '-q', '--ff-only', 'origin/main');
+  const [info] = api.listWorkspaces(root, { history: true }).filter((entry) => entry.name === 'feat');
+  assert.strictEqual(info.history.state, 'safe');
+  assert.strictEqual(api.removeWorkspace(root, 'feat').path, ws.path);
+  git(root, 'fsck', '--full');
+});
+
+test('a workspace keeps its own commits and stash after main gc and after main is deleted', (t) => {
+  const { root, remote } = projectWithOrigin(t);
+  const target = path.join(fs.realpathSync.native(makeTempDir(t)), 'away');
+  const ws = api.createWorkspace(root, { name: 'away', target, setup: false });
+  fs.writeFileSync(path.join(ws.path, 'work.txt'), 'committed in the workspace\n');
+  git(ws.path, 'add', 'work.txt');
+  git(ws.path, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-qm', 'workspace commit');
+  const commit = git(ws.path, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(ws.path, 'stashed.txt'), 'stashed\n');
+  git(ws.path, 'add', 'stashed.txt');
+  git(ws.path, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'stash', '-q');
+  const stash = git(ws.path, 'rev-parse', 'stash@{0}');
+  pushManyObjects(t, remote, 'batch1');
+
+  const fetch = runCli(root, 'fetch');
+  assert.match(fetch.stdout, /^away\s+fetched origin; shared /m);
+
+  // Main repacks everything into a new pack and drops the old ones; the workspace's links keep their data.
+  pushManyObjects(t, remote, 'batch2');
+  git(root, 'fetch', '-q', 'origin');
+  git(root, 'gc', '-q', '--prune=now');
+  git(ws.path, 'fsck', '--full');
+  const stale = packs(ws.path).filter((pack) => !fs.existsSync(path.join(packDir(root), pack)) && fs.existsSync(path.join(packDir(ws.path), pack.replace(/\.pack$/, '.keep'))));
+  assert.ok(stale.length > 0, 'the workspace still shares packs main dropped');
+
+  const refetch = runCli(root, 'fetch');
+  assert.match(refetch.stdout, /^away\s+fetched origin; shared 1 pack, .*; stopped sharing \d+ packs? that main no longer has$/m);
+  for (const pack of stale) {
+    assert.ok(!fs.existsSync(path.join(packDir(ws.path), pack.replace(/\.pack$/, '.keep'))), 'its .keep is gone');
+  }
+
+  fs.rmSync(root, { recursive: true, force: true });
+  git(ws.path, 'fsck', '--full');
+  assert.strictEqual(git(ws.path, 'rev-parse', `${commit}^{commit}`), commit);
+  assert.strictEqual(git(ws.path, 'rev-parse', 'stash@{0}'), stash);
+  git(ws.path, 'stash', 'apply', '-q');
+  assert.strictEqual(fs.readFileSync(path.join(ws.path, 'stashed.txt'), 'utf8').replace(/\r\n/g, '\n'), 'stashed\n');
+  git(ws.path, 'cat-file', '-e', 'origin/main:batch2/file0.txt');
+});
+
+test('foreign .keep files stay, and partial clones and other volumes are skipped with a note', (t) => {
+  const { root, remote } = projectWithOrigin(t);
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  const foreign = path.join(packDir(ws.path), `pack-${'a'.repeat(40)}.keep`);
+  fs.writeFileSync(foreign, 'receive-pack 123 on host\n');
+  const staleMarked = path.join(packDir(ws.path), `pack-${'b'.repeat(40)}.keep`);
+  fs.writeFileSync(staleMarked, MARKER);
+  pushManyObjects(t, remote, 'batch1');
+
+  const fetch = runCli(root, 'fetch');
+  assert.strictEqual(fetch.status, 0, fetch.stderr);
+  assert.strictEqual(fs.readFileSync(foreign, 'utf8'), 'receive-pack 123 on host\n');
+  assert.ok(!fs.existsSync(staleMarked), 'a Workler .keep without a pack in main is dropped');
+
+  const partial = api.createWorkspace(root, { name: 'partial', setup: false });
+  git(partial.path, 'config', 'remote.origin.promisor', 'true');
+  const keeps = (repo) => fs.readdirSync(packDir(repo)).filter((name) => name.endsWith('.keep')).sort();
+  const partialKeeps = keeps(partial.path);
+  pushManyObjects(t, remote, 'batch2');
+  const skipped = runCli(root, 'sync');
+  assert.strictEqual(skipped.status, 0, skipped.stderr);
+  assert.match(skipped.stdout, /^ {2}partial\s+fetched origin; packs not shared: the workspace is a partial clone$/m);
+  assert.match(skipped.stdout, /^ {2}feat\s+fetched origin; shared 1 pack, /m);
+  assert.deepStrictEqual(keeps(partial.path), partialKeeps, 'nothing new is linked into a partial clone');
+
+  const volume = otherVolume();
+  if (volume === undefined) {
+    return;
+  }
+  const folder = fs.mkdtempSync(path.join(volume, 'workler-test-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  api.createWorkspace(root, { name: 'far', target: path.join(fs.realpathSync.native(folder), 'far'), setup: false });
+  pushManyObjects(t, remote, 'batch3');
+  const far = runCli(root, 'fetch');
+  assert.strictEqual(far.status, 0, far.stderr);
+  assert.match(far.stdout, /^far\s+fetched origin; packs not shared: the workspace is on another volume$/m);
+});
+
+test('a project group shares each member source\'s packs with that member', (t) => {
+  const candidate = path.join(makeTempDir(t, 'workler-group-'), 'root');
+  fs.mkdirSync(candidate);
+  const group = fs.realpathSync.native(candidate);
+  const source = path.join(group, 'api');
+  fs.mkdirSync(source);
+  git(source, 'init', '-q', '-b', 'main');
+  git(source, 'config', 'user.email', 'test@example.invalid');
+  git(source, 'config', 'user.name', 'workler tests');
+  fs.writeFileSync(path.join(source, 'README.md'), 'api\n');
+  git(source, 'add', '-A');
+  git(source, 'commit', '-qm', 'init');
+  const remote = addOrigin(t, source);
+  git(source, 'gc', '-q');
+  fs.writeFileSync(path.join(group, '.workler'), 'project api\n');
+  const ws = api.createWorkspace(group, { name: 'feat', setup: false });
+  pushManyObjects(t, remote, 'batch1');
+
+  const fetch = runCli(group, 'fetch');
+  assert.strictEqual(fetch.status, 0, fetch.stderr);
+  assert.match(fetch.stdout, /^main\/api\s+fetched origin$/m);
+  assert.match(fetch.stdout, /^feat\/api\s+fetched origin; shared \d+ packs?, /m);
+  const member = path.join(ws.path, 'api');
+  for (const pack of packs(source)) {
+    assert.strictEqual(inode(path.join(packDir(member), pack)), inode(path.join(packDir(source), pack)));
+  }
+  git(member, 'fsck', '--full');
+});
+
+test('add marks clone-time packs, and fetch repairs, retries and holds back as needed', (t) => {
+  const { root, remote } = projectWithOrigin(t);
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  for (const pack of packs(root)) {
+    assert.strictEqual(fs.readFileSync(path.join(packDir(ws.path), pack.replace(/\.pack$/, '.keep')), 'utf8'), MARKER, 'add marks clone-time hardlinks');
+  }
+
+  // A link an interrupted run left without its .idx is redone; a pending repack runs again.
+  pushManyObjects(t, remote, 'batch1');
+  git(root, 'fetch', '-q', 'origin');
+  const [fresh] = packs(root).filter((pack) => !fs.existsSync(path.join(packDir(ws.path), pack)));
+  fs.writeFileSync(path.join(packDir(ws.path), fresh.replace(/\.pack$/, '.keep')), MARKER);
+  fs.linkSync(path.join(packDir(root), fresh), path.join(packDir(ws.path), fresh));
+  git(ws.path, 'config', 'workler.repackPending', 'true');
+  const repaired = runCli(root, 'fetch');
+  assert.match(repaired.stdout, /^feat\s+fetched origin; shared 1 pack, /m);
+  assert.strictEqual(inode(path.join(packDir(ws.path), fresh.replace(/\.pack$/, '.idx'))), inode(path.join(packDir(root), fresh.replace(/\.pack$/, '.idx'))));
+  assert.throws(() => git(ws.path, 'config', '--get', 'workler.repackPending'), 'the repack ran');
+  git(ws.path, 'fsck', '--full');
+
+  // A lock a Workler process left when it was stopped is cleared.
+  const lock = path.join(ws.path, '.git', 'objects', 'maintenance.lock');
+  fs.writeFileSync(lock, `workler ${require('./helpers').deadPid()} ${require('node:os').hostname()}\n`);
+  pushManyObjects(t, remote, 'batch1b');
+  assert.match(runCli(root, 'fetch').stdout, /^feat\s+fetched origin; shared 1 pack, /m);
+  assert.ok(!fs.existsSync(lock));
+
+  // Git's maintenance lock (or a running gc) holds sharing back.
+  fs.writeFileSync(lock, '');
+  pushManyObjects(t, remote, 'batch2');
+  const held = runCli(root, 'fetch');
+  assert.match(held.stdout, /^feat\s+fetched origin; packs not shared: Git maintenance is running in the workspace$/m);
+  assert.ok(fs.existsSync(lock), 'Git\'s lock is left alone');
+  fs.rmSync(lock);
+
+  // A repository that is not a workspace of this project gets nothing.
+  const stranger = path.join(root, '.workspaces', 'stranger');
+  fs.mkdirSync(stranger);
+  git(stranger, 'init', '-q', '-b', 'main');
+  git(stranger, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x');
+  pushManyObjects(t, remote, 'batch3');
+  const after = runCli(root, 'fetch');
+  assert.match(after.stdout, /^stranger\s+skipped \(no origin remote\)$/m);
+  assert.ok(!fs.readdirSync(packDir(stranger)).some((name) => name.endsWith('.keep')));
+});
+
+test('an unreadable pack folder in main releases nothing', (t) => {
+  if (process.platform === 'win32' || process.getuid?.() === 0) {
+    t.skip('needs POSIX permissions that apply to this user');
+    return;
+  }
+  const { root, remote } = projectWithOrigin(t);
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  pushManyObjects(t, remote, 'batch1');
+  runCli(root, 'fetch');
+  const keeps = fs.readdirSync(packDir(ws.path)).filter((name) => name.endsWith('.keep')).sort();
+  fs.chmodSync(packDir(root), 0o000);
+  let fetch;
+  try {
+    fetch = runCli(root, 'fetch');
+  } finally {
+    fs.chmodSync(packDir(root), 0o755);
+  }
+  assert.match(fetch.stdout, /^feat\s+.*packs not shared: main's pack folder cannot be read/m);
+  assert.deepStrictEqual(fs.readdirSync(packDir(ws.path)).filter((name) => name.endsWith('.keep')).sort(), keeps);
+});
+
+test('a fetch keeps unmarked clone-time hardlinks shared', (t) => {
+  const { root, remote } = projectWithOrigin(t);
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  // As in a workspace made before Workler marked clone-time packs.
+  const [clonePack] = packs(root);
+  fs.rmSync(path.join(packDir(ws.path), clonePack.replace(/\.pack$/, '.keep')));
+  pushManyObjects(t, remote, 'batch1');
+
+  const fetch = runCli(root, 'fetch');
+  assert.match(fetch.stdout, /^feat\s+fetched origin; shared 1 pack, /m);
+  assert.strictEqual(inode(path.join(packDir(ws.path), clonePack)), inode(path.join(packDir(root), clonePack)));
+  git(ws.path, 'fsck', '--full');
+});

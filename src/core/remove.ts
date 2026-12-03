@@ -2,13 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CONFIG_FILE, MAIN_WORKSPACE_NAME, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
-import { canonicalPath, pathsReferToSameLocation } from '../fs-utils';
+import { canonicalPath, pathsReferToSameLocation, removeTree } from '../fs-utils';
 import { managedWorkspacePaths, pathBelow } from '../config';
 import { describeLocalData, displayPath, gitWorkTreeLocalData, LOCAL_DATA_SHOWN, type LocalDataEntry } from '../git';
 import { ancestorReason, foreignMemberReason, groupWorkspaceExtras, inspectMember, memberPath, sourceBrokenReason, workspaceProjects } from '../groups';
 import { assessHistory, describeHistory, historyAdvice, historyLabel } from '../history';
 import { withProjectLocks } from '../lock';
-import { recordedSetupOutputs } from '../setup';
+import { recordedOutputs } from '../setup';
 import { forgetTargetWorkspace, listWorkspaces, namesRecordedPath, targetWorkspaces, validateWorkspaceName } from '../workspaces';
 import { lockRootsOf, requireProject } from './project';
 
@@ -107,7 +107,7 @@ export function removeWorkspace(
           );
         }
       } else {
-        const managed = managedWorkspacePaths(info.root, workspace.path, recordedSetupOutputs(workspace.path, 'clone'));
+        const managed = managedWorkspacePaths(info.root, workspace.path, recordedOutputs(workspace.path, 'clone'));
         const entries = gitWorkTreeLocalData(workspace.path, managed, LOCAL_DATA_SHOWN + 1);
         if (entries === undefined || entries.length > 0) {
           throw new WorklerError(
@@ -149,7 +149,8 @@ export function removeWorkspace(
     if (!targeted && !WORKSPACES_DIR_NAMES.some((dir) => isInside(path.join(info.root, dir), workspace.path))) {
       throw new Error(`refusing to remove path outside the workspaces folder: ${workspace.path}`);
     }
-    fs.rmSync(workspace.path, { recursive: true, force: true });
+    // A copy or seed keeps read-only folders (a Go module cache) read-only.
+    removeTree(workspace.path);
     // Only the record of the path just removed; one for another path keeps protecting it.
     if (targeted) {
       forgetTargetWorkspace(info.root, name);
@@ -176,7 +177,7 @@ function groupLocalData(workspacePath: string, groupRoot: string, projects: stri
   // Already reported by the member loop; the extras walk would repeat them.
   const covered = new Set<string>();
   // May include guard paths inside a member.
-  const groupManaged = managedWorkspacePaths(groupRoot, workspacePath, recordedSetupOutputs(workspacePath, 'folder'));
+  const groupManaged = managedWorkspacePaths(groupRoot, workspacePath, recordedOutputs(workspacePath, 'folder'));
   for (const project of projects) {
     const member = memberPath(workspacePath, project);
     const check = inspectMember(workspacePath, project);
@@ -217,7 +218,7 @@ function groupLocalData(workspacePath: string, groupRoot: string, projects: stri
 export function memberManagedPaths(groupRoot: string, project: string, member: string, groupManaged: readonly string[] = []): string[] {
   const own =
     sourceBrokenReason(groupRoot, project) === undefined
-      ? managedWorkspacePaths(memberPath(groupRoot, project), member, recordedSetupOutputs(member, 'clone'))
+      ? managedWorkspacePaths(memberPath(groupRoot, project), member, recordedOutputs(member, 'clone'))
       : [];
   const fromGroup = groupManaged.flatMap((managed) => {
     const below = pathBelow(managed, project);

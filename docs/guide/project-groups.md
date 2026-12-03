@@ -64,7 +64,7 @@ linked node_modules
 project projects/web
 ...
 group rules
-copied .env.shared
+copied .env.shared (cloned)
 project projects/api
 setup  pnpm install
 ...
@@ -96,7 +96,7 @@ Each clone inside the workspace is an ordinary Workler workspace **of its source
 - Bare `workler apply` inside it refreshes it from the source. If the source is missing, not a repository, or behind a symbolic link, it refuses rather than apply whatever now sits at that path, the same check `apply <name>/<project>` makes.
 - Mutating commands run inside it (`add`, `remove`, `apply`, `fetch`, `sync`, `branch-sync`, `init`) take the group's lock before the clone's own, so `remove feat` at the group root never runs while one of them is still changing the clone. The same holds for `add` run inside the workspace folder itself (a nested group), all the way up through enclosing groups. A bare `apply` inside the clone also holds the source repository's lock, since its rules and copied files come from there. All of this holds even for a clone that an interrupted `add` left unmarked: Workler recognizes it by where it sits.
 - It additionally records its group in Git config (`workler.group`, `workler.groupProject`), see [Generated files](/reference/generated-files#in-a-project-group).
-- That recorded identity (`workler.root`, `workler.name`, `workler.group`, `workler.groupProject`) is how Workler recognizes the clone, not the mere presence of a `.git` directory. A repository at a member path that does not carry it, whether an unrelated repository dropped there or a clone made for another workspace or another location, is local data: `status` reports it, `apply`, `sync` and `branch-sync` skip it, and `remove` refuses without `--force`. A clone that an interrupted `add` left only partly marked still counts as the member: every mark it does carry must match, and until `workler.root` is written its `origin` or `workler-root` remote must point at the source, which is exactly what `git clone --local` and the marking steps leave behind. Because the identity holds absolute paths, moving or renaming the group folder makes every member stop matching; save their files and deliberately import needed commits into durable source refs before considering destructive `--force` removal and `add` again. `--force` preserves nothing.
+- That recorded identity (`workler.root`, `workler.name`, `workler.group`, `workler.groupProject`) is how Workler recognizes the clone, not the mere presence of a `.git` directory. A repository at a member path that does not carry it, whether an unrelated repository dropped there or a clone made for another workspace or another location, is local data: `status` reports it, `apply`, `sync` and `branch-sync` skip it, and `remove` refuses without `--force`. A clone that an interrupted `add` left only partly marked still counts as the member: every mark it does carry must match, and until `workler.root` is written its `origin` or `workler-root` remote must point at the source, which is exactly what a local `git clone` and the marking steps leave behind. Because the identity holds absolute paths, moving or renaming the group folder makes every member stop matching; save their files and deliberately import needed commits into durable source refs before considering destructive `--force` removal and `add` again. `--force` preserves nothing.
 
 Because the layout mirrors the root, relative paths between projects keep working: a script in `tools` that reaches `../projects/api` finds the clone of `api` inside the workspace.
 

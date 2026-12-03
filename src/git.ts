@@ -27,8 +27,10 @@ function gitProcessFailure(result: SpawnSyncReturns<string>): string | undefined
   return undefined;
 }
 
-export function git(repo: string | null, args: string[]): string {
-  const result = runGit(repo, args, 'pipe');
+/** `config`: `-c` settings for this call only, left out of the error message. */
+export function git(repo: string | null, args: string[], config: Record<string, string> = {}): string {
+  const overrides = Object.entries(config).flatMap(([key, value]) => ['-c', `${key}=${value}`]);
+  const result = runGit(repo, [...overrides, ...args], 'pipe');
 
   if (result.status !== 0) {
     const processFailure = gitProcessFailure(result);
@@ -76,6 +78,20 @@ export function gitInherit(repo: string | null, args: string[]): void {
     const detail = gitProcessFailure(result);
     throw new Error(`git ${args.join(' ')} failed${detail ? `: ${detail}` : ''}`);
   }
+}
+
+/** The projects `repo` descends from: its recorded `workler.root`, that one's, and so on, nearest first. */
+export function recordedRootChain(repo: string): string[] {
+  const chain: string[] = [];
+  for (let current = repo; chain.length < 32; ) {
+    const root = gitMaybe(current, ['config', '--local', '--get', 'workler.root']);
+    if (!root || pathsReferToSameLocation(root, current) || chain.some((seen) => pathsReferToSameLocation(seen, root))) {
+      break;
+    }
+    chain.push(root);
+    current = root;
+  }
+  return chain;
 }
 
 export function localBranchExists(repo: string, branch: string): boolean {

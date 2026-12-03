@@ -47,6 +47,9 @@ copy .env           # copy into the workspace
 
 - `link <path>` is useful for large, regenerable directories such as `node_modules`.
 - `copy <path>` is useful for local configuration that each workspace may change independently, such as `.env`.
+- `seed <path>` gives each new workspace its own copy of a folder to keep changing, such as a `node_modules` it will install into (`seed node_modules` instead of `link node_modules`).
+
+Copies are clones where the file system supports them (APFS, Btrfs, XFS), so even a large folder takes almost no time or space at first.
 
 Rules are applied automatically by `workler add`. If you add or change them later, refresh an existing workspace with:
 

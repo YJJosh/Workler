@@ -6,7 +6,7 @@ import { withProjectLocks } from '../lock';
 import {
   aheadBehindUpstream,
   branchInfo,
-  fetchOrigin,
+  fetchSharingPacks,
   listSyncTargets,
   nameWidth,
   targetLabel,
@@ -30,7 +30,8 @@ Fetches origin (with --prune) in the main project and every workspace, then
 fast-forwards each current branch that has an upstream. Workspaces with
 uncommitted changes are never touched, and diverged branches are never
 merged or rebased - both are skipped with a note. Under a project group this
-covers every member repository of the group and of its workspaces.`);
+covers every member repository of the group and of its workspaces. Like
+fetch, workspaces share main's Git packs through hardlinks.`);
     return;
   }
 
@@ -52,7 +53,7 @@ function syncAll(root: string): void {
     if (target.broken) {
       line = `skipped (broken: ${target.broken})`;
     } else {
-      const result = fetchOrigin(target.path);
+      const result = fetchSharingPacks(root, target);
       line = result.line;
       if (result.failed) {
         fetchFailed.add(target.path);

@@ -5,7 +5,7 @@ import { managedWorkspacePaths } from '../config';
 import { gitMaybe, isGitWorkTreeFreeOfLocalData } from '../git';
 import { groupWorkspaceExtras, memberPath, requireDeclaredProject, splitWorkspaceAddress, workspaceProjects } from '../groups';
 import { listSyncTargets, TARGET_FOREIGN } from '../multi-git';
-import { recordedSetupOutputs } from '../setup';
+import { recordedOutputs } from '../setup';
 import type { SyncTarget } from '../multi-git';
 import { findWorkspace } from '../workspaces';
 import { requireProject } from './project';
@@ -72,7 +72,7 @@ export function listWorkspaceInfos(rootInput: string, options: ListWorkspacesOpt
     return targets.map((target) => {
       const isMain = target.path === info.root;
       // The main checkout holds the rules' sources, not their outputs: nothing is exempt there.
-      const managed = isMain ? [] : managedWorkspacePaths(info.root, target.path, recordedSetupOutputs(target.path, 'clone'));
+      const managed = isMain ? [] : managedWorkspacePaths(info.root, target.path, recordedOutputs(target.path, 'clone'));
       const history = options.history === true ? targetHistory(info.root, target) : undefined;
       return { name: target.name, isMain, ...inspectTarget(target, isMain, managed),
         ...(history === undefined ? {} : { history }) };
@@ -93,7 +93,7 @@ export function listWorkspaceInfos(rootInput: string, options: ListWorkspacesOpt
     const isMain = name === MAIN_WORKSPACE_NAME;
     const projects: MemberInfo[] = [];
     const brokenReasons: string[] = [];
-    const groupManaged = isMain ? [] : managedWorkspacePaths(info.root, workspacePath, recordedSetupOutputs(workspacePath, 'folder'));
+    const groupManaged = isMain ? [] : managedWorkspacePaths(info.root, workspacePath, recordedOutputs(workspacePath, 'folder'));
     for (const member of members) {
       if (member.project === undefined) {
         // A directory in a workspaces folder that is not a group workspace at all.

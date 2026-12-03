@@ -30,6 +30,29 @@ Directories under `.workspaces/` that are not usable clones are flagged as `brok
 
 Runs `git fetch --prune origin` in the main project and every workspace. Workspaces without an `origin` remote are skipped with a note; a failure in one workspace (network, auth) is reported and does not stop the others. After all targets are attempted, actual failures make the command exit non-zero.
 
+### Shared packs
+
+Every workspace is a full clone, and each would otherwise download and store the same new history again. `fetch` and `sync` avoid that: the main project is fetched first, and then each workspace takes the main project's Git packs as hardlinks before its own fetch, so its fetch finds most objects already there. A short note says what was shared:
+
+```text
+main       fetched origin
+feature-a  fetched origin; shared 2 packs, 18 MB
+```
+
+How it stays safe:
+
+- A pack is linked only when the main project has its `.idx` and it is neither a partial clone's promisor pack nor a cruft pack. Workler first writes a `.keep` file that marks the pack as Workler's, then links the `.pack`, its `.rev` and the `.idx` last; Git up to 2.42 lists packs by their `.pack`, newer Git by the `.idx`, so neither ever sees the pack unprotected. If anything fails, that pack's files are removed again, and a link an interrupted run left without its `.idx` is redone on the next fetch. Bitmaps, `.mtimes` files, multi-pack indexes and commit graphs are never linked.
+- `workler add` marks the packs `git clone` hardlinked the same way, right after the clone, so they stay shared too. A pack a workspace already holds is otherwise never marked later, since a repack Git is running at that moment could delete it; Workler's own repack keeps such hardlinks whole instead (`--keep-pack`), so workspaces made before Workler marked clone-time packs stay shared too.
+- The `.keep` file stops Git from rewriting a shared pack in the workspace, so a `git gc` there keeps the sharing. When anything was shared or released, Workler then runs `git repack -A -d --no-pack-kept-objects --no-write-bitmap-index` in the workspace: objects already in a kept (shared) pack are left out, so the workspace's own copies of them are dropped, and `-A` turns unreachable objects loose, keeping their age, instead of deleting them, so the workspace can still reach everything it could before and Git's own `gc` prunes old unreachable objects on its usual schedule. Workler notes a pending repack in the workspace (`workler.repackPending`) before it changes any pack, so an interrupted or failed repack runs again on the next fetch; until then the workspace only holds both copies.
+- Other Git processes are kept out of the way: in the main project, Git's automatic maintenance after the fetch runs in the foreground (`maintenance.autoDetach` and `gc.autoDetach` off for that fetch), so its packs hold still while workspaces link them. In each workspace Workler holds Git's maintenance lock (`objects/maintenance.lock`) while it links, fetches and repacks, with the fetch's own automatic maintenance off; Git runs it again with the next Git command there. Sharing is skipped with a note while another process holds that lock or a `git gc` is running there; a lock whose Workler process is gone, after Ctrl-C say, is cleared on the next fetch.
+- A hardlink keeps its data when the main project deletes its own copy of the pack, for example in its `git gc`. A later `fetch` notices that the main project no longer has the pack, removes only Workler's `.keep` for it (`stopped sharing 1 pack that main no longer has`), and the repack folds its objects into the workspace's own pack. `.keep` files from anything else are never touched.
+- Only clones Workler made from this project share its packs; another repository in the workspaces folder is left alone. Nothing is shared, with a note such as `packs not shared: the workspace is on another volume`, when hardlinks are impossible, when either repository is a partial clone or uses alternates, when main's pack folder cannot be read, or on any other error. Sharing never makes the fetch fail.
+- The workspace stays an independent repository: `remove`'s [history check](/reference/cli/remove#history-preservation-policy) and `git fsck` see a normal object store, and deleting the main project or the workspace leaves the other intact. A plain `git clone` of a workspace hardlinks Workler's `.keep` files along with the packs; nothing releases them there, so that clone keeps those packs whole.
+
+The repack reads the workspace's whole history, so on a very large repository a fetch that brings new packs takes a little longer in each workspace.
+
+Git stores a fetch of fewer than 100 objects as loose objects, not as a pack, so small fetches have nothing to share until the main project's next `git gc` packs them. `du` counts a hardlinked file once per run: `du -sk main/.git workspace/.git` shows the shared total, separate runs count each pack in both.
+
 ## `workler sync` — fetch, then fast-forward
 
 `sync` fetches everything, then fast-forwards each workspace's current branch where an upstream exists:
