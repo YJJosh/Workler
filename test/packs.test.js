@@ -47,6 +47,13 @@ function pushManyObjects(t, remote, label) {
   git(other, 'push', '-q', 'origin', 'HEAD:main');
 }
 
+// A workspace that cannot share packs before its fetch takes a plain `git fetch`, whose automatic maintenance
+// detaches and can still be writing in its .git while the test's temporary folder is removed.
+function noAutoMaintenance(repo) {
+  git(repo, 'config', 'maintenance.auto', 'false');
+  git(repo, 'config', 'gc.auto', '0');
+}
+
 function projectWithOrigin(t) {
   const root = makeProject(t);
   const remote = addOrigin(t, root);
@@ -147,6 +154,7 @@ test('foreign .keep files stay, and partial clones and other volumes are skipped
 
   const partial = api.createWorkspace(root, { name: 'partial', setup: false });
   git(partial.path, 'config', 'remote.origin.promisor', 'true');
+  noAutoMaintenance(partial.path);
   const keeps = (repo) => fs.readdirSync(packDir(repo)).filter((name) => name.endsWith('.keep')).sort();
   const partialKeeps = keeps(partial.path);
   pushManyObjects(t, remote, 'batch2');
@@ -161,7 +169,7 @@ test('foreign .keep files stay, and partial clones and other volumes are skipped
     return;
   }
   const folder = fs.mkdtempSync(path.join(volume, 'workler-test-'));
-  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   api.createWorkspace(root, { name: 'far', target: path.join(fs.realpathSync.native(folder), 'far'), setup: false });
   pushManyObjects(t, remote, 'batch3');
   const far = runCli(root, 'fetch');
@@ -254,6 +262,7 @@ test('an unreadable pack folder in main releases nothing', (t) => {
   pushManyObjects(t, remote, 'batch1');
   runCli(root, 'fetch');
   const keeps = fs.readdirSync(packDir(ws.path)).filter((name) => name.endsWith('.keep')).sort();
+  noAutoMaintenance(ws.path);
   fs.chmodSync(packDir(root), 0o000);
   let fetch;
   try {

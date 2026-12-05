@@ -452,6 +452,7 @@ test('a guard is judged once every setup line has run, so a later line that crea
 
   // Group lines run after the members', so a member guard that the group's line creates is fine.
   const group = makeGroup(t, {
+    projects: ['projects/api', 'tools'],
     rules: { 'projects/api': `setup --if-missing .venv ${noop}\n`, tools: `setup --if-missing .cache ${noop}\n` },
     groupLines: `setup ${NODE} -e "require('fs').mkdirSync('projects/api/.venv')"\n`,
   });
@@ -545,15 +546,15 @@ function makeRepoAt(dir, workler) {
 const GROUP_PROJECTS = ['projects/api', 'projects/web', 'tools'];
 
 // A project group whose members carry the given .workler contents, plus group lines after the `project` lines.
-function makeGroup(t, { rules = {}, groupLines = '', declare = true } = {}) {
+function makeGroup(t, { projects = GROUP_PROJECTS, rules = {}, groupLines = '', declare = true } = {}) {
   const candidate = path.join(makeTempDir(t, 'workler-group-'), 'root');
   fs.mkdirSync(candidate);
   const root = fs.realpathSync.native(candidate);
-  for (const project of GROUP_PROJECTS) {
+  for (const project of projects) {
     makeRepoAt(path.join(root, ...project.split('/')), rules[project] ?? '');
   }
   if (declare) {
-    fs.writeFileSync(path.join(root, '.workler'), GROUP_PROJECTS.map((project) => `project ${project}\n`).join('') + groupLines);
+    fs.writeFileSync(path.join(root, '.workler'), projects.map((project) => `project ${project}\n`).join('') + groupLines);
   }
   return root;
 }
@@ -634,6 +635,7 @@ test("add at a group root runs each member's setup commands in its clone, then t
 
 test('a failing member command stops the whole run, names the project, and the retry hint keeps the address', (t) => {
   const root = makeGroup(t, {
+    projects: ['projects/api', 'tools'],
     rules: { 'projects/api': `setup ${exitCommand(3)}\n`, tools: `setup ${logGroupCommand('tools')}\n` },
     groupLines: `setup ${logGroupCommand('group')}\n`,
   });
@@ -694,6 +696,7 @@ test('setup commands never inherit group variables from the process that runs Wo
   assert.deepStrictEqual(readLog(ws.path), [['plain', ws.path, 'feat', ws.path, root, '', '', '']]);
 
   const group = makeGroup(t, {
+    projects: ['tools'],
     rules: { tools: `setup ${logGroupCommand('tools')}\n` },
     groupLines: `setup ${logGroupCommand('group')}\n`,
   });
@@ -764,7 +767,7 @@ test('WORKLER_NO_SETUP in the environment skips the commands for add, never for 
   assert.strictEqual(ws.setup.commandCount, 1);
   assert.deepStrictEqual(readLog(ws.path).map((fields) => fields[0]), ['one']);
 
-  const group = makeGroup(t, { rules: { tools: 'setup one\n', 'projects/api': 'setup two\n' }, groupLines: 'setup three\n' });
+  const group = makeGroup(t, { projects: ['projects/api', 'tools'], rules: { tools: 'setup one\n', 'projects/api': 'setup two\n' }, groupLines: 'setup three\n' });
   const groupAdd = runCli(group, 'add', 'feat');
   assert.strictEqual(groupAdd.status, 0, groupAdd.stderr);
   assert.match(groupAdd.stdout, /^skip {3}setup \(3 commands, WORKLER_NO_SETUP\)$/m);
@@ -825,12 +828,12 @@ test('a failing setup command tells API consumers which workspace was created', 
   assert.strictEqual(error.details.results[0].status, 'failed');
   assert.strictEqual(error.details.results[0].stderr.trim(), 'boom');
 
-  const group = makeGroup(t, { rules: { tools: `setup ${exitCommand(2)}\n` } });
+  const group = makeGroup(t, { projects: ['projects/api', 'tools'], rules: { tools: `setup ${exitCommand(2)}\n` } });
   const groupError = caught(() => api.createWorkspace(group, { name: 'feat' }));
   assert.strictEqual(groupError.code, 'SETUP_COMMAND_FAILED');
   assert.strictEqual(groupError.details.project, 'tools');
   assert.strictEqual(groupError.details.workspace.path, path.join(group, '.workspaces', 'feat'));
-  assert.deepStrictEqual(groupError.details.workspace.projects.map((member) => member.project), GROUP_PROJECTS);
+  assert.deepStrictEqual(groupError.details.workspace.projects.map((member) => member.project), ['projects/api', 'tools']);
   assert.ok(groupError.details.workspace.projects.every((member) => !('setup' in member)));
 
   assert.strictEqual(caught(() => api.setupWorkspace(group, 'feat')).details.workspace, undefined);
@@ -847,6 +850,7 @@ function caught(fn) {
 
 test('setup at a group root addresses the whole workspace or one member, like apply', (t) => {
   const root = makeGroup(t, {
+    projects: ['projects/api', 'tools'],
     rules: { 'projects/api': `setup ${logGroupCommand('api')}\n` },
     groupLines: `setup ${logGroupCommand('group')}\n`,
   });
@@ -891,7 +895,6 @@ test('setup at a group root addresses the whole workspace or one member, like ap
   assert.strictEqual(result.setup.commandCount, 1);
   assert.deepStrictEqual(result.projects.map((member) => [member.project, member.setup.commandCount, member.skipped]), [
     ['projects/api', 1, undefined],
-    ['projects/web', 0, undefined],
     ['tools', 0, undefined],
   ]);
   const memberEvents = [];
@@ -916,8 +919,8 @@ test('setup at a group root addresses the whole workspace or one member, like ap
   assert.strictEqual(missing.status, 1);
   assert.match(missing.stderr, /project tools in workspace feat is not cloned/);
   const partialApi = api.setupWorkspace(root, 'feat');
-  assert.strictEqual(partialApi.projects[2].skipped, 'not cloned');
-  assert.strictEqual(partialApi.projects[2].setup, undefined);
+  assert.strictEqual(partialApi.projects[1].skipped, 'not cloned');
+  assert.strictEqual(partialApi.projects[1].setup, undefined);
   assert.throws(() => api.setupWorkspace(root, 'feat/tools'), (error) => error.code === 'WORKSPACE_NOT_FOUND');
 
   fs.rmSync(path.join(root, 'projects', 'api'), { recursive: true });

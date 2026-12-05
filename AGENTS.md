@@ -40,8 +40,10 @@ user documentation lives in [`docs/`](docs/).
 - Start the CLI through `runCli` or `spawnCli` from `test/helpers.js`, never
   `node dist/cli.js` directly, so the same test also covers the standalone
   binary.
-- CI runs on Ubuntu, macOS and Windows with Node 18, 20, 22 and 24. Code must
-  only use Node 18 APIs, and paths must work on Windows.
+- CI runs the suite on Ubuntu with Node 18, 20, 22, 24 and 26, on macOS and
+  Windows with Node 18, and against the standalone binary (its Node is
+  `scripts/binary-node-version`) on every release target. Code must only use Node 18 APIs, and paths must work on
+  Windows.
 - Use `makeTempDir` and `makeRepo` from `test/helpers.js`. They keep the
   OS spelling of temp paths on Windows, where `realpath` can turn a path into
   its 8.3 short form and break path comparisons.

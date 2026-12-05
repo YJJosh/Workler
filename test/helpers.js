@@ -13,7 +13,8 @@ function makeTempDir(t, prefix = 'workler-test-') {
   // No realpath here: on Windows it can turn C:\\Users\\runneradmin into the 8.3 alias
   // RUNNER~1 while child processes report the long form, so path comparisons with Git disagree.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // Retries cover a Git process that is still finishing in the folder (Windows EBUSY, ENOTEMPTY).
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   return dir;
 }
 
