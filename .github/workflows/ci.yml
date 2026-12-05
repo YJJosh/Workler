@@ -26,7 +26,7 @@ jobs:
         # Every Node line from the engines floor (package.json: >=18) up runs on
         # Ubuntu, where a cell takes about a minute. macOS and Windows run the
         # floor only: binaries.yml already runs the whole suite on both (and on
-        # Linux arm64) with the pinned Node 24 it ships.
+        # Linux arm64) with the Node it ships (scripts/binary-node-version).
         os: [ubuntu-latest]
         node: ['18', '20', '22', '24', '26']
         include:

@@ -7,7 +7,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { BIN, CLI, git, makeRepo, makeTempDir, runCli, spawnCli } = require('./helpers');
 
-test('init/add/list/path/status/sync/remove round-trip via the CLI', (t) => {
+test('init/add --dry-run/add/list/path/status/sync/remove round-trip via the CLI', (t) => {
   const root = makeRepo(t, { workler: 'copy .env\n' });
 
   const init = runCli(root, 'init');
@@ -144,7 +144,7 @@ test('add works directly in a plain Git repository without .workler or init', (t
   assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'plain')));
 });
 
-test('CLI errors keep their messages and exit code 1', (t) => {
+test('CLI errors keep their messages and exit code 1, and help describes project groups', (t) => {
   const root = makeRepo(t);
   runCli(root, 'init');
   runCli(root, 'add', 'feat');

@@ -350,8 +350,8 @@ test('fetch, sync, branch-sync, add and apply at a group root hold every usable 
   // A missing source is skipped, so it must not be locked either: locking would
   // create .workspaces/ there.
   fs.appendFileSync(path.join(root, '.workler'), 'project projects/missing\n');
-  // `add` left an empty lock directory in tools; clear it to see `sync` lock it.
-  fs.rmSync(path.join(member(root, 'tools'), '.workspaces'), { recursive: true, force: true });
+  // `add` left an empty lock directory in tools; clear it to see `sync` lock it. rmdirSync fails on a lock left inside.
+  fs.rmdirSync(path.join(member(root, 'tools'), '.workspaces'));
   const synced = runCli(root, 'sync');
   assert.strictEqual(synced.status, 0, synced.stderr);
   for (const dir of ['projects/api', 'tools']) {
@@ -481,16 +481,15 @@ test('a clone that an interrupted add left unmarked still counts as the member',
     // Remotes rewritten (workler-root points at the source), keys not yet written.
     ['remotes-only', (repo) => unset(repo, 'workler.root', 'workler.name', 'workler.group', 'workler.groupProject')],
   ];
-  // One workspace goes through every state; its marks are restored between them, and the last state is removed.
-  const repo = member(api.createWorkspace(root, { name: 'partial' }).path, 'projects/api');
-  const marks = ['workler.root', 'workler.name', 'workler.group', 'workler.groupProject'].map((key) => [key, git(repo, 'config', '--get', key)]);
-  for (const [state, interrupt] of prefixes) {
-    marks.forEach(([key, value]) => git(repo, 'config', key, value));
+  // A one-member group keeps each state's own workspace cheap.
+  const single = makeGroup(t, { projects: ['projects/api'] });
+  for (const [name, interrupt] of prefixes) {
+    const repo = member(api.createWorkspace(single, { name }).path, 'projects/api');
     interrupt(repo);
-    assert.strictEqual(api.listWorkspaces(root).find((workspace) => workspace.name === 'partial').broken, undefined, state);
-    assert.deepStrictEqual(api.inspectProject(repo).memberOf, { group: root, workspace: 'partial', project: 'projects/api' }, state);
+    assert.strictEqual(api.listWorkspaces(single).find((workspace) => workspace.name === name).broken, undefined, name);
+    assert.deepStrictEqual(api.inspectProject(repo).memberOf, { group: single, workspace: name, project: 'projects/api' }, name);
+    api.removeWorkspace(single, name);
   }
-  api.removeWorkspace(root, 'partial');
 
   api.removeWorkspace(root, 'feat');
   assert.strictEqual(fs.existsSync(feat), false);

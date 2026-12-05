@@ -807,15 +807,16 @@ test('a source replaced by a plain folder is refused by bare apply inside the me
 test('a symbolic link on the way to a nested member is never followed: status, apply, branch-sync and remove treat the member as local data', (t) => {
   const { execFileSync } = require('node:child_process');
   const refs = (cwd, prefix) => execFileSync('git', ['for-each-ref', '--format=%(refname)', prefix], { cwd, encoding: 'utf8' }).trim();
-  const root = makeGroup(t, { projects: ['projects/api', 'tools'] });
+  const root = makeGroup(t);
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
   const dirLinkType = process.platform === 'win32' ? 'junction' : undefined;
   const sourceApi = path.join(root, 'projects', 'api');
+  const sourceWeb = path.join(root, 'projects', 'web');
   const sourceTools = path.join(root, 'tools');
   // `add` and `branch-sync` at the group root lock each usable source, which
   // leaves an empty .workspaces/ (the lock directory) behind; ignore it.
   const withoutLockDir = (dir) => fs.readdirSync(dir).filter((entry) => entry !== '.workspaces').sort();
-  const before = withoutLockDir(sourceApi);
+  const before = { api: withoutLockDir(sourceApi), web: withoutLockDir(sourceWeb) };
 
   // A link to the group's own `projects` folder puts the source repositories
   // exactly where the members are expected, behind the link.
@@ -825,19 +826,22 @@ test('a symbolic link on the way to a nested member is never followed: status, a
   const workspace = api.listWorkspaces(root)[1];
   assert.strictEqual(workspace.name, 'feat');
   assert.match(workspace.broken, /projects\/api: behind a symbolic link at projects, not a clone/);
+  assert.match(workspace.broken, /projects\/web: behind a symbolic link at projects, not a clone/);
   assert.strictEqual(workspace.clean, undefined);
   const status = runCli(root, 'status');
   assert.strictEqual(status.status, 1, status.stderr);
   assert.match(status.stdout, /^feat\/projects\/api\s+-\s+-\s+broken: behind a symbolic link at projects, not a clone\s+unknown: workspace repository is missing or broken$/m);
+  assert.match(status.stdout, /^feat\/projects\/web\s+-\s+-\s+broken: behind a symbolic link at projects, not a clone\s+unknown: workspace repository is missing or broken$/m);
   assert.match(status.stdout, /^feat\/tools\s+feat\s/m);
 
   const applied = runCli(root, 'apply', 'feat');
   assert.strictEqual(applied.status, 0, applied.stderr);
   assert.match(applied.stdout, /^project projects\/api: skipped \(behind a symbolic link at projects, not a clone\)$/m);
+  assert.match(applied.stdout, /^project projects\/web: skipped \(behind a symbolic link at projects, not a clone\)$/m);
   assert.match(applied.stdout, /^project tools$/m);
-  const one = runCli(root, 'apply', 'feat/projects/api');
+  const one = runCli(root, 'apply', 'feat/projects/web');
   assert.strictEqual(one.status, 1);
-  assert.match(one.stderr, /projects\/api in workspace feat is behind a symbolic link at projects, not a clone/);
+  assert.match(one.stderr, /projects\/web in workspace feat is behind a symbolic link at projects, not a clone/);
 
   const namespace = api.groupRefNamespace(root);
   runCli(root, 'branch-sync');
@@ -845,17 +849,22 @@ test('a symbolic link on the way to a nested member is never followed: status, a
   assert.ok(mirrored.includes(`${namespace}/feat/feat`), mirrored.join(', '));
   assert.ok(mirrored.every((ref) => ref.startsWith(`${namespace}/feat/`)), mirrored.join(', '));
   assert.strictEqual(refs(sourceApi, 'refs/workler-group'), '');
+  assert.strictEqual(refs(sourceWeb, 'refs/workler-group'), '');
 
   assert.throws(() => api.removeWorkspace(root, 'feat'), (error) =>
     error.code === 'WORKSPACE_DIRTY'
     && /projects\/api: behind a symbolic link at projects, not a clone/.test(error.message)
+    && /projects\/web: behind a symbolic link at projects, not a clone/.test(error.message)
     && !/not part of a declared project/.test(error.message));
   assert.strictEqual(fs.existsSync(feat), true);
   assert.deepStrictEqual(api.removeWorkspace(root, 'feat', { force: true }), { name: 'feat', path: feat });
   assert.strictEqual(fs.existsSync(feat), false);
-  assert.deepStrictEqual(withoutLockDir(sourceApi), before);
-  if (fs.existsSync(path.join(sourceApi, '.workspaces'))) {
-    assert.deepStrictEqual(fs.readdirSync(path.join(sourceApi, '.workspaces')), [], 'only the released lock directory');
+  assert.deepStrictEqual(withoutLockDir(sourceApi), before.api);
+  assert.deepStrictEqual(withoutLockDir(sourceWeb), before.web);
+  for (const dir of [sourceApi, sourceWeb]) {
+    if (fs.existsSync(path.join(dir, '.workspaces'))) {
+      assert.deepStrictEqual(fs.readdirSync(path.join(dir, '.workspaces')), [], `${dir}: only the released lock directory`);
+    }
   }
   assert.strictEqual(fs.lstatSync(path.join(sourceApi, '.git')).isDirectory(), true);
 });
