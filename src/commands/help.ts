@@ -15,6 +15,7 @@ Usage:
   ${PACKAGE_NAME} path <name>[/<project>]
   ${PACKAGE_NAME} remove <name> [--target <path>] [--force]
   ${PACKAGE_NAME} shell-init
+  ${PACKAGE_NAME} update [--check | --force]
   ${PACKAGE_NAME} status
   ${PACKAGE_NAME} fetch
   ${PACKAGE_NAME} sync
@@ -27,9 +28,15 @@ Flags:
   --dry-run        print what would be copied/linked/replaced without changing anything
   --force          add/apply: replace destinations that already exist and differ
                    remove: destructive override of file/history checks; no backup
+                   update: reinstall even when this version is the latest
   --no-setup       add only: skip the "setup" commands ("setup <name>" runs them later)
   --target <path>  add: clone to <path> instead of ${WORKSPACES_DIR}/<name>
                    remove: refuse unless the workspace is at <path>
+  --check          update only: report whether a newer version exists
+
+"update" replaces the standalone binary with the latest release (npm installs
+print the npm command). Once a day a terminal session may show a one-line
+new-version notice on stderr; WORKLER_NO_UPDATE_CHECK=1 turns it off.
 
 Workler does not use git worktree: it creates normal local clones under
 ${WORKSPACES_DIR}/ (a project that already has ${LEGACY_WORKSPACES_DIR}/ keeps using it), applies

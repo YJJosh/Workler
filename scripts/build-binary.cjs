@@ -121,6 +121,8 @@ async function main() {
     target: 'node24',
     format: 'cjs',
     logLevel: 'warning',
+    // src/release.ts: marks this build as the standalone binary, which `workler update` may replace.
+    define: { __WORKLER_STANDALONE__: 'true' },
   });
 
   const blob = path.join(work, 'sea.blob');

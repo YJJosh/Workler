@@ -8,7 +8,7 @@ Workler needs `git` on your `PATH`. Install it in one of two ways:
 | Platforms | macOS 13.5+ (Apple silicon, Intel), Linux with glibc 2.28+ (x64, arm64), Windows 10+ x64 | anywhere Node.js runs |
 | Size | about 40 MB to download, 90 to 125 MB installed | about 100 KB |
 | Library API (`import "workler"`) | no | yes |
-| Update | run the install command again | `npm install -g workler` |
+| Update | `workler update` | `npm install -g workler@latest` |
 
 Both run the same code and behave the same way. The binary always uses the Node.js 24 built into it and ignores `NODE_OPTIONS`; the npm package runs on your Node.js. Other Node.js variables, such as `NODE_V8_COVERAGE` and `OPENSSL_CONF`, still apply to the binary.
 
@@ -45,7 +45,7 @@ Both scripts read these environment variables:
 curl -fsSL https://github.com/YJJosh/Workler/releases/latest/download/install.sh | WORKLER_VERSION=0.6.0 sh
 ```
 
-Run the install command again to update. To uninstall, delete the file (and, on Windows, its folder from your user `PATH`).
+Run `workler update` to update (running the install command again does the same). To uninstall, delete the file (and, on Windows, its folder from your user `PATH`).
 
 ### Download by hand
 
@@ -98,7 +98,11 @@ With Node.js 18 or newer:
 npm install -g workler
 ```
 
-The package also includes the [programmatic API](/reference/api).
+The package also includes the [programmatic API](/reference/api). Update it with `npm install -g workler@latest`.
+
+## Updates
+
+Workler tells you once a day, on stderr, when a newer version is out; `workler update --check` checks at once. See [`workler update`](/reference/cli/update) for how the check works and how to turn it off (`WORKLER_NO_UPDATE_CHECK=1`).
 
 ## Both at once
 

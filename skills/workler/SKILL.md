@@ -19,6 +19,7 @@ workler remove <name> [--target <path>] [--force]    # refuses local files and u
 workler status | fetch | sync | branch-sync          # main project + every workspace
 workler init                                         # optional: write a starter .workler
 workler shell-init                                   # eval output to get `wcd <name>`
+workler update [--check]                             # self-update; only when the user asks
 ```
 
 `add` branches:

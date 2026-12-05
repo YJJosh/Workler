@@ -24,7 +24,7 @@ With Node.js 18 or newer, you can install the npm package instead, which also in
 npm install -g workler
 ```
 
-Standalone binaries come with every release after 0.5.0. See [Install](https://yjjosh.github.io/Workler/guide/install) for versions, checksums and manual downloads.
+`workler update` updates the standalone binary, and Workler prints a one-line notice when a newer version is out. Standalone binaries come with every release after 0.5.0. See [Install](https://yjjosh.github.io/Workler/guide/install) for versions, checksums and manual downloads.
 
 ## Quick start
 

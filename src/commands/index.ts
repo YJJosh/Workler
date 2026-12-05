@@ -11,10 +11,13 @@ import { pathCommand } from './path';
 import { removeCommand } from './remove';
 import { setupCommand } from './setup';
 import { shellInitCommand } from './shell-init';
+import { updateCommand } from './update';
 import { versionCommand } from './version';
+import { UPDATE_CHECK_COMMAND, runBackgroundCheck } from '../update-notice';
 import { PACKAGE_NAME } from '../constants';
 
-export function runCommand(command: string | undefined, args: string[]): void {
+/** Returns a promise only for commands that do network work; everything else finishes synchronously. */
+export function runCommand(command: string | undefined, args: string[]): Promise<void> | void {
   switch (command) {
     case undefined:
     case '-h':
@@ -24,7 +27,7 @@ export function runCommand(command: string | undefined, args: string[]): void {
       if (args.length === 0 || (args.length === 1 && ['help', '-h', '--help'].includes(args[0]))) {
         helpCommand();
       } else if (args.length === 1 && !args[0].startsWith('-')) {
-        runCommand(args[0], ['--help']);
+        return runCommand(args[0], ['--help']);
       } else {
         throw new Error(`usage: ${PACKAGE_NAME} help [command]`);
       }
@@ -72,6 +75,10 @@ export function runCommand(command: string | undefined, args: string[]): void {
     case 'branch-sync':
       branchSyncCommand(args);
       break;
+    case 'update':
+      return updateCommand(args);
+    case UPDATE_CHECK_COMMAND:
+      return runBackgroundCheck();
     default:
       throw new Error(`unknown command: ${command}\nRun: ${PACKAGE_NAME} help`);
   }
