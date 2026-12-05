@@ -19,25 +19,35 @@ const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 /**
  * `standalone`: the binary from GitHub Releases, which `workler update` replaces.
- * `npm`: an npm package install. `npx`: a throwaway npx copy. `source`: a build from a Git checkout.
+ * `npm`: a global npm install. `project`: a dependency in a project's node_modules, which that project pins.
+ * `npx`: a throwaway npx copy. `source`: a build from a Git checkout.
  */
-export type InstallKind = 'standalone' | 'npm' | 'npx' | 'source';
+export type InstallKind = 'standalone' | 'npm' | 'project' | 'npx' | 'source';
 
 export function installKind(): InstallKind {
   if (typeof __WORKLER_STANDALONE__ !== 'undefined' && __WORKLER_STANDALONE__) {
     return 'standalone';
   }
   const parts = __dirname.split(path.sep);
-  if (!parts.includes('node_modules')) {
+  const outermost = parts.indexOf('node_modules');
+  if (outermost < 0) {
     return 'source';
   }
-  return parts.includes('_npx') ? 'npx' : 'npm';
+  if (parts.includes('_npx')) {
+    return 'npx';
+  }
+  // npm's global node_modules (<prefix>/lib/node_modules, or <prefix>\node_modules on Windows) has no package.json
+  // beside it; a project's has. pnpm nests further node_modules, so the outermost one decides.
+  const owner = parts.slice(0, outermost).join(path.sep) || path.sep;
+  return fs.existsSync(path.join(owner, 'package.json')) ? 'project' : 'npm';
 }
 
 /** The update command for `kind`, as the user types it. */
 export function updateCommandFor(kind: InstallKind): string {
   if (kind === 'standalone') return `${PACKAGE_NAME} update`;
   if (kind === 'source') return 'git pull && npm run build';
+  if (kind === 'npx') return `npx ${PACKAGE_NAME}@latest`;
+  if (kind === 'project') return `npm install ${PACKAGE_NAME}@latest in the project that depends on it`;
   return `npm install -g ${PACKAGE_NAME}@latest`;
 }
 
@@ -127,8 +137,10 @@ async function follow(start: string, timeoutMs: number): Promise<{ url: URL; res
   throw new Error(`too many redirects from ${start}`);
 }
 
-function readLimited(body: http.IncomingMessage, maxBytes: number, onChunk?: (chunk: Buffer) => void): Promise<Buffer[]> {
-  return new Promise((resolve, reject) => {
+// The request timeout only catches a stalled connection; `deadlineMs` also stops one that trickles bytes.
+function readLimited(body: http.IncomingMessage, maxBytes: number, deadlineMs: number, onChunk?: (chunk: Buffer) => void): Promise<Buffer[]> {
+  const deadline = setTimeout(() => body.destroy(new Error(`download took longer than ${Math.round(deadlineMs / 1000)}s`)), deadlineMs);
+  return new Promise<Buffer[]>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     body.on('data', (chunk: Buffer) => {
@@ -137,28 +149,36 @@ function readLimited(body: http.IncomingMessage, maxBytes: number, onChunk?: (ch
         body.destroy(new Error(`download is larger than ${maxBytes} bytes`));
         return;
       }
-      if (onChunk) onChunk(chunk);
-      else chunks.push(chunk);
+      try {
+        if (onChunk) onChunk(chunk);
+        else chunks.push(chunk);
+      } catch (error) {
+        // A full disk, for example: a throw here would escape the promise and skip the caller's cleanup.
+        body.destroy(error as Error);
+      }
     });
     body.on('end', () => resolve(chunks));
     body.on('error', reject);
     body.on('aborted', () => reject(new Error('download cut short')));
-  });
+  }).finally(() => clearTimeout(deadline));
 }
 
-/** The body of `url` as text, at most `maxBytes` long. */
+/** The body of `url` as text, at most `maxBytes` long; `timeoutMs` limits each wait and the whole body. */
 export async function fetchText(url: string, maxBytes: number, timeoutMs: number): Promise<string> {
   const { response } = await follow(url, timeoutMs);
-  return Buffer.concat(await readLimited(response.body, maxBytes)).toString('utf8');
+  return Buffer.concat(await readLimited(response.body, maxBytes, timeoutMs)).toString('utf8');
 }
 
-/** Streams `url` into `file` (created new, mode 0600) and returns its sha256 in lowercase hex. */
-export async function download(url: string, file: string, maxBytes: number, timeoutMs: number): Promise<string> {
+/**
+ * Streams `url` into `file` (created new, mode 0600) and returns its sha256 in lowercase hex. `timeoutMs` limits each
+ * wait for data; `deadlineMs` limits the whole body.
+ */
+export async function download(url: string, file: string, maxBytes: number, timeoutMs: number, deadlineMs: number): Promise<string> {
   const { response } = await follow(url, timeoutMs);
   const hash = crypto.createHash('sha256');
   const fd = fs.openSync(file, 'wx', 0o600);
   try {
-    await readLimited(response.body, maxBytes, (chunk) => {
+    await readLimited(response.body, maxBytes, deadlineMs, (chunk) => {
       hash.update(chunk);
       fs.writeSync(fd, chunk);
     });

@@ -24,7 +24,7 @@ For the [standalone binary](/guide/install#standalone-binary), `update` does wha
 
 ## npm package and source checkouts
 
-`update` never changes an npm install, which belongs to npm. When a newer version exists it prints the command to run, `npm install -g workler@latest`, and exits with status 1. For a build from a Git checkout it prints `git pull && npm run build`. `--check` works for every install; npm installs compare against the version on npm.
+`update` never changes an npm install, which belongs to npm. When a newer version exists it prints the command to run and exits with status 1: `npm install -g workler@latest` for a global install, `npm install workler@latest` for a project dependency, and `git pull && npm run build` for a build from a Git checkout. `--check` works for every install; npm installs compare against the version on npm.
 
 ## New-version notice
 
@@ -41,7 +41,7 @@ There is no notice, and no lookup:
 - when stdout or stderr is not a terminal (in scripts, pipes and `$(...)`);
 - when `CI` is set, or `WORKLER_NO_UPDATE_CHECK=1` or `NO_UPDATE_NOTIFIER` is set;
 - for `path`, `shell-init`, `help`, `--version`, `update` and any `--help`;
-- as root, for a source checkout and for `npx`.
+- as root, for a source checkout, for `npx`, and for Workler installed as a dependency in a project's `node_modules` (the project pins its version).
 
 ## Examples
 

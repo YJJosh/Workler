@@ -71,6 +71,7 @@ test('the notice stays quiet for scripts, CI, opt-outs and machine-read commands
     { interactive: false },
     { root: true },
     { kind: 'source' },
+    { kind: 'project' },
     { kind: 'npx' },
     { env: { CI: 'true' } },
     { env: { WORKLER_NO_UPDATE_CHECK: '1' } },

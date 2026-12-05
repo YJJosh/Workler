@@ -9,6 +9,7 @@ const ARCHIVE_MAX_BYTES = 512 * 1024 * 1024;
 const SUMS_MAX_BYTES = 64 * 1024;
 const NETWORK_TIMEOUT_MS = 30_000;
 const WINDOWS = process.platform === 'win32';
+const STAGE_PREFIX = '.workler.update.';
 
 export function archiveName(platform: NodeJS.Platform = process.platform, arch: string = process.arch): string {
   const os = platform === 'win32' ? 'windows' : platform;
@@ -80,9 +81,10 @@ function swapInto(staged: string, target: string): void {
   // Windows refuses to overwrite or delete a running exe but allows a rename, so the old one moves aside first. Old
   // copies still running from earlier updates cannot be deleted yet; a later update removes them.
   const dir = path.dirname(target);
-  const prefix = `${path.basename(target)}.`;
+  const base = path.basename(target);
   for (const name of fs.readdirSync(dir)) {
-    if (name.startsWith(prefix) && name.endsWith('.old')) {
+    // Only the names this and install.ps1 give: <exe>.<pid>.old.
+    if (name.startsWith(`${base}.`) && /^\d+\.old$/.test(name.slice(base.length + 1))) {
       removeQuietly(path.join(dir, name));
     }
   }
@@ -103,9 +105,9 @@ function swapInto(staged: string, target: string): void {
 
 function removeQuietly(file: string): void {
   try {
-    fs.rmSync(file, { force: true });
+    fs.rmSync(file, { recursive: true, force: true });
   } catch {
-    // Still running: Windows keeps the file until that process exits.
+    // In use: Windows keeps a running exe, or one a virus scanner holds, until it is let go; a later update retries.
   }
 }
 
@@ -119,8 +121,9 @@ export async function installRelease(version: string, target: string = fs.realpa
   const archive = archiveName();
   let stage: string;
   try {
+    removeStaleStages(dir);
     // Beside the target, so the final rename stays on one file system; private, so nothing can be planted in it.
-    stage = fs.mkdtempSync(path.join(dir, '.workler.update.'));
+    stage = fs.mkdtempSync(path.join(dir, STAGE_PREFIX));
   } catch (error) {
     throw new Error(`cannot write to ${dir} (${(error as NodeJS.ErrnoException).code}); update as the user who installed workler, or reinstall with the install script`);
   }
@@ -130,7 +133,7 @@ export async function installRelease(version: string, target: string = fs.realpa
     const sums = await fetchText(`${base}/SHA256SUMS`, SUMS_MAX_BYTES, NETWORK_TIMEOUT_MS);
     const expected = expectedSha256(sums, archive);
     const archivePath = path.join(stage, archive);
-    const actual = await download(`${base}/${archive}`, archivePath, ARCHIVE_MAX_BYTES, NETWORK_TIMEOUT_MS);
+    const actual = await download(`${base}/${archive}`, archivePath, ARCHIVE_MAX_BYTES, NETWORK_TIMEOUT_MS, 10 * 60_000);
     if (actual !== expected) {
       throw new Error(`checksum mismatch for ${archive}: expected ${expected}, got ${actual}`);
     }
@@ -146,6 +149,21 @@ export async function installRelease(version: string, target: string = fs.realpa
     }
     swapInto(staged, target);
   } finally {
-    fs.rmSync(stage, { recursive: true, force: true, maxRetries: WINDOWS ? 5 : 0 });
+    removeQuietly(stage);
+  }
+}
+
+// An update cut short (Ctrl+C, a closed terminal) leaves its staging folder; an hour is far past any live update.
+function removeStaleStages(dir: string): void {
+  for (const name of fs.readdirSync(dir)) {
+    const stage = path.join(dir, name);
+    try {
+      const stat = fs.lstatSync(stage);
+      if (name.startsWith(STAGE_PREFIX) && stat.isDirectory() && Date.now() - stat.mtimeMs > 60 * 60 * 1000) {
+        removeQuietly(stage);
+      }
+    } catch {
+      // Gone already.
+    }
   }
 }

@@ -124,19 +124,13 @@ export function afterCommand(command: string | undefined, args: readonly string[
     if (!file) return;
     const cache = readCache(file);
     const now = Date.now();
-    let changed = false;
-    if (cache.latest && isNewer(cache.latest) && due(cache.notifiedAt, now)) {
-      console.error(`${PACKAGE_NAME} ${cache.latest} is available (you have ${VERSION}); run: ${updateCommandFor(kind)}`);
-      cache.notifiedAt = now;
-      changed = true;
-    }
-    // Claimed before the lookup starts, so offline machines and parallel commands start one lookup a day, not one each.
+    const notify = Boolean(cache.latest && isNewer(cache.latest) && due(cache.notifiedAt, now));
     const check = due(cache.checkedAt, now);
-    if (check) {
-      cache.checkedAt = now;
-      changed = true;
-    }
-    if (changed) writeCache(file, cache);
+    if (!notify && !check) return;
+    // Written first: a cache that cannot be written means no notice and no lookup, not one on every command. Claiming
+    // checkedAt before the lookup starts keeps an offline machine at one lookup a day.
+    writeCache(file, { ...cache, notifiedAt: notify ? now : cache.notifiedAt, checkedAt: check ? now : cache.checkedAt });
+    if (notify) console.error(`${PACKAGE_NAME} ${cache.latest} is available (you have ${VERSION}); run: ${updateCommandFor(kind)}`);
     if (check) startBackgroundCheck(kind);
   } catch {
     // The notice is only a hint.
