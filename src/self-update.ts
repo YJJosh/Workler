@@ -103,9 +103,9 @@ function swapInto(staged: string, target: string): void {
   removeQuietly(old);
 }
 
-function removeQuietly(file: string): void {
+function removeQuietly(file: string, folder = false): void {
   try {
-    fs.rmSync(file, { recursive: true, force: true });
+    fs.rmSync(file, { recursive: folder, force: true, maxRetries: WINDOWS ? 5 : 0 });
   } catch {
     // In use: Windows keeps a running exe, or one a virus scanner holds, until it is let go; a later update retries.
   }
@@ -149,21 +149,21 @@ export async function installRelease(version: string, target: string = fs.realpa
     }
     swapInto(staged, target);
   } finally {
-    removeQuietly(stage);
+    removeQuietly(stage, true);
   }
 }
 
 // An update cut short (Ctrl+C, a closed terminal) leaves its staging folder; an hour is far past any live update.
 function removeStaleStages(dir: string): void {
-  for (const name of fs.readdirSync(dir)) {
-    const stage = path.join(dir, name);
-    try {
-      const stat = fs.lstatSync(stage);
-      if (name.startsWith(STAGE_PREFIX) && stat.isDirectory() && Date.now() - stat.mtimeMs > 60 * 60 * 1000) {
-        removeQuietly(stage);
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      const stage = path.join(dir, name);
+      const stat = name.startsWith(STAGE_PREFIX) ? fs.lstatSync(stage) : undefined;
+      if (stat?.isDirectory() && Date.now() - stat.mtimeMs > 60 * 60 * 1000) {
+        removeQuietly(stage, true);
       }
-    } catch {
-      // Gone already.
     }
+  } catch {
+    // A folder that cannot be listed, or an entry already gone: the cleanup is optional.
   }
 }

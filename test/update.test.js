@@ -9,7 +9,7 @@ const { test } = require('node:test');
 const { BIN, CLI, makeTempDir } = require('./helpers');
 
 const DIST = path.join(__dirname, '..', 'dist');
-const { isNewer, latestVersion } = require(path.join(DIST, 'release.js'));
+const { fetchText, isNewer, latestVersion } = require(path.join(DIST, 'release.js'));
 const { archiveName, expectedSha256 } = require(path.join(DIST, 'self-update.js'));
 const { noticeAllowed } = require(path.join(DIST, 'update-notice.js'));
 const { version: VERSION } = require('../package.json');
@@ -102,10 +102,12 @@ test('the latest release is read from the GitHub redirect and from npm, and redi
   const evil = await serve(t, {
     '/releases/latest': { status: 302, location: '/releases/tag/v9.1.2-evil' },
     '/npm/workler/latest': { status: 302, location: 'http://example.invalid/x' },
+    '/big': { body: 'x'.repeat(100) },
   });
   process.env.WORKLER_TEST_UPDATE_SERVER = evil;
   await assert.rejects(latestVersion('standalone', 5000), /could not read the latest release/);
   await assert.rejects(latestVersion('npm', 5000), /not https/);
+  await assert.rejects(fetchText(`${evil}/big`, 10, 5000), /larger than 10 bytes/);
 });
 
 test('update --check reports a newer release', async (t) => {

@@ -37,7 +37,8 @@ export function installKind(): InstallKind {
     return 'npx';
   }
   // npm's global node_modules (<prefix>/lib/node_modules, or <prefix>\node_modules on Windows) has no package.json
-  // beside it; a project's has. pnpm nests further node_modules, so the outermost one decides.
+  // beside it; a project's has. pnpm nests further node_modules, so the outermost one decides. Yarn and Bun globals
+  // keep a package.json there too and count as `project`, which only costs them the notice.
   const owner = parts.slice(0, outermost).join(path.sep) || path.sep;
   return fs.existsSync(path.join(owner, 'package.json')) ? 'project' : 'npm';
 }
@@ -47,7 +48,7 @@ export function updateCommandFor(kind: InstallKind): string {
   if (kind === 'standalone') return `${PACKAGE_NAME} update`;
   if (kind === 'source') return 'git pull && npm run build';
   if (kind === 'npx') return `npx ${PACKAGE_NAME}@latest`;
-  if (kind === 'project') return `npm install ${PACKAGE_NAME}@latest in the project that depends on it`;
+  if (kind === 'project') return `your package manager, in the project that depends on it (npm install ${PACKAGE_NAME}@latest)`;
   return `npm install -g ${PACKAGE_NAME}@latest`;
 }
 
@@ -139,14 +140,20 @@ async function follow(start: string, timeoutMs: number): Promise<{ url: URL; res
 
 // The request timeout only catches a stalled connection; `deadlineMs` also stops one that trickles bytes.
 function readLimited(body: http.IncomingMessage, maxBytes: number, deadlineMs: number, onChunk?: (chunk: Buffer) => void): Promise<Buffer[]> {
-  const deadline = setTimeout(() => body.destroy(new Error(`download took longer than ${Math.round(deadlineMs / 1000)}s`)), deadlineMs);
+  let deadline: NodeJS.Timeout | undefined;
   return new Promise<Buffer[]>((resolve, reject) => {
+    // Rejects before destroying: destroy() emits 'aborted' first, which would replace the real reason.
+    const fail = (error: Error) => {
+      reject(error);
+      body.destroy();
+    };
+    deadline = setTimeout(() => fail(new Error(`download took longer than ${Math.round(deadlineMs / 1000)}s`)), deadlineMs);
     const chunks: Buffer[] = [];
     let size = 0;
     body.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > maxBytes) {
-        body.destroy(new Error(`download is larger than ${maxBytes} bytes`));
+        fail(new Error(`download is larger than ${maxBytes} bytes`));
         return;
       }
       try {
@@ -154,7 +161,7 @@ function readLimited(body: http.IncomingMessage, maxBytes: number, deadlineMs: n
         else chunks.push(chunk);
       } catch (error) {
         // A full disk, for example: a throw here would escape the promise and skip the caller's cleanup.
-        body.destroy(error as Error);
+        fail(error as Error);
       }
     });
     body.on('end', () => resolve(chunks));
