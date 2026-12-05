@@ -23,10 +23,15 @@ jobs:
       # One red cell must not hide the state of the others.
       fail-fast: false
       matrix:
-        # The OSes workler manages clones and symlinks/junctions on, against
-        # every Node line it claims to support (package.json engines: >=18).
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        node: ['18', '20', '22', '24']
+        # Every Node line from the engines floor (package.json: >=18) up runs on
+        # Ubuntu, where a cell takes about a minute. macOS and Windows run the
+        # floor only: binaries.yml already runs the whole suite on both (and on
+        # Linux arm64) with the pinned Node 24 it ships.
+        os: [ubuntu-latest]
+        node: ['18', '20', '22', '24', '26']
+        include:
+          - { os: macos-latest, node: '18' }
+          - { os: windows-latest, node: '18' }
 
     steps:
       - name: Checkout
