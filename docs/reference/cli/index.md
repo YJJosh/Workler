@@ -34,6 +34,7 @@ These operate on the main project **and every workspace** at once:
 | Command | What it does |
 | --- | --- |
 | [`workler shell-init`](/reference/cli/shell-init) | Print the `wcd` shell function |
+| [`workler update`](/reference/cli/update) | Update to the latest release, or check for one (`--check`) |
 | `workler help [command]` | Print the command overview and documentation link, or one command's help |
 | `workler --version` | Print the version and exit (also `-v`, `workler version`) |
 

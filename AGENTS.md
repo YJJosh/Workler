@@ -50,6 +50,10 @@ user documentation lives in [`docs/`](docs/).
   `WORKLER_TEST_OTHER_VOLUME` names a writable folder on another file system
   (a mounted disk image on macOS) for the cross-volume tests; Linux uses
   `/dev/shm` when it is a separate file system, and the tests skip otherwise.
+- `WORKLER_TEST_UPDATE_SERVER` points release lookups and downloads at a
+  loopback server (`/releases/...` as on GitHub, `/npm/workler/latest`);
+  `test/update.test.js` uses it. The new-version notice only runs with a
+  terminal on stdout and stderr, so spawned test CLIs never show it.
 - `test/run.js` lists the test files itself, because a `test/*.test.js` glob
   doesn't expand on Windows or on Node 18. New test files only need to end in
   `.test.js`.
@@ -63,12 +67,19 @@ user documentation lives in [`docs/`](docs/).
 - `src/rules.ts`: `.workler` copy, link and seed rules. `src/clone.ts`: the
   copy engine (clones where the file system can). `src/setup.ts`: setup
   commands. `src/groups.ts`: project groups.
+- `src/release.ts`: release lookup and downloads. `src/self-update.ts`: the
+  binary swap behind `workler update`. `src/update-notice.ts`: the daily
+  new-version notice and its background lookup (`workler __update-check`).
+  The binary build sets `__WORKLER_STANDALONE__` (esbuild `define`), which
+  is how `update` knows it may replace itself.
 - `src/git.ts`, `src/multi-git.ts`: Git calls. `src/packs.ts`: Git packs
   shared with workspaces on fetch. `src/lock.ts`: the per-project
   lock. `src/fs-utils.ts`: links, copies and junctions.
 
 ## Rules that must hold
 
+- The library API never touches the network; only the CLI's `update` command
+  and its new-version notice do, and the notice never fails a command.
 - The API takes an explicit project root and never reads `process.cwd()` or
   changes global state. Every function is synchronous. Domain failures throw
   `WorklerError` with a `code`.
