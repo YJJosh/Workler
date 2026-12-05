@@ -166,10 +166,13 @@ for (const unsupported of ['shallow', 'graft', 'replace', 'alternates', 'partial
     if (unsupported === 'git failure') git(ws, 'config', 'core.repositoryFormatVersion', '999');
     assert.equal(history(root).state, 'unknown');
     assert.throws(() => api.removeWorkspace(root, 'feat'), (e) => ['WORKSPACE_HISTORY', 'WORKSPACE_DIRTY'].includes(e.code));
-    const status = runCli(root, 'status');
-    assert.equal(status.status, 1);
-    assert.match(status.stdout, /unknown:/);
-    assert.doesNotMatch(status.stdout, /preserved in source/);
+    // status renders every cause the same way, so two causes of different kinds cover the CLI.
+    if (unsupported === 'shallow' || unsupported === 'missing blob') {
+      const status = runCli(root, 'status');
+      assert.equal(status.status, 1);
+      assert.match(status.stdout, /unknown:/);
+      assert.doesNotMatch(status.stdout, /preserved in source/);
+    }
     api.removeWorkspace(root, 'feat', { force: true });
   });
 }

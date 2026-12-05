@@ -162,6 +162,7 @@ test('a clone an interrupted add left is listed as incomplete and removable with
   git(root, 'add', '-A');
   git(root, 'commit', '-qm', 'files');
   const workspace = api.createWorkspace(root, { name: 'cut' });
+  assert.throws(() => git(workspace.path, 'config', '--get', 'workler.addIncomplete'), undefined, 'a finished add leaves no incomplete mark');
   // What Ctrl-C during the checkout leaves: no index, some files missing, one half written.
   git(workspace.path, 'config', 'workler.addIncomplete', 'true');
   fs.rmSync(path.join(workspace.path, '.git', 'index'));
@@ -181,12 +182,6 @@ test('a clone an interrupted add left is listed as incomplete and removable with
   fs.writeFileSync(path.join(workspace.path, 'file1.txt'), 'content 1\n');
   assert.ok(!fs.existsSync(path.join(workspace.path, '.git', 'index')), 'the check writes no index');
   assert.strictEqual(api.removeWorkspace(root, 'cut').name, 'cut');
-});
-
-test('a finished add leaves no incomplete mark', (t) => {
-  const root = makeProject(t);
-  const workspace = api.createWorkspace(root, { name: 'done' });
-  assert.throws(() => git(workspace.path, 'config', '--get', 'workler.addIncomplete'));
 });
 
 test('remove points at apply --force for copies that no longer match their source', (t) => {

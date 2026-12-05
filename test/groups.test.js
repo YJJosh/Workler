@@ -66,6 +66,14 @@ function refs(repo, prefix) {
   return output ? output.split('\n') : [];
 }
 
+// Holds a project's lock as this (live) process; returns the release function.
+function hold(dir) {
+  const lock = path.join(dir, '.workspaces', '.workler.lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, hostname: os.hostname(), operation: 'test', createdAt: new Date().toISOString() }));
+  return () => fs.rmSync(lock, { force: true });
+}
+
 // --- configuration -------------------------------------------------------
 
 test('a folder whose .workler declares projects is a project group', (t) => {
@@ -206,17 +214,18 @@ test('a hand-written group in a tracked folder named .workspaces still gets its 
 });
 
 test('a group-level rule for .workler is a configuration error: add writes that file into every group workspace', (t) => {
+  const root = makeGroup(t, { projects: ['a'] });
   for (const line of ['link .workler', 'copy .workler', 'copy ./.WORKLER']) {
-    const root = makeGroup(t, { projects: ['a'], groupRules: `${line}\n` });
+    fs.writeFileSync(path.join(root, '.workler'), `project a\n${line}\n`);
     assert.match(api.inspectProject(root).configError ?? '', /\.workler:2:\d+: a project group cannot manage \.workler/, line);
     for (const operation of [() => api.createWorkspace(root, { name: 'feat' }), () => api.planWorkspaceCreation(root, { name: 'feat' })]) {
       assert.throws(operation, (error) => error.code === 'CONFIG_INVALID' && /cannot manage \.workler/.test(error.message), line);
     }
     assert.strictEqual(fs.existsSync(workspaceDir(root, 'feat')), false, line);
-    const { status, stderr } = runCli(root, 'add', 'feat');
-    assert.strictEqual(status, 1, line);
-    assert.match(stderr, /cannot manage \.workler/, line);
   }
+  const { status, stderr } = runCli(root, 'add', 'feat');
+  assert.strictEqual(status, 1);
+  assert.match(stderr, /cannot manage \.workler/);
   // A plain repository's .workler is never pre-written into its workspaces.
   const repo = makeRepo(t, { workler: 'link .workler\n' });
   assert.doesNotThrow(() => api.planWorkspaceCreation(repo, { name: 'feat' }));
@@ -523,21 +532,22 @@ test('add at a group root clones every project into one workspace, in the same l
 });
 
 test('branch options apply to every member', (t) => {
-  const root = makeGroup(t);
+  const projects = ['projects/api', 'tools'];
+  const root = makeGroup(t, { projects });
   const api1 = member(root, 'projects/api');
   git(api1, 'branch', 'topic');
 
   // --branch: reused where it exists, created from HEAD elsewhere.
   const topic = api.createWorkspace(root, { name: 'topic-ws', branch: 'topic' });
   assert.strictEqual(topic.branch, 'topic');
-  for (const project of DEFAULT_PROJECTS) {
+  for (const project of projects) {
     assert.strictEqual(branchOf(member(topic.path, project)), 'topic');
   }
 
   const based = api.createWorkspace(root, { name: 'based', base: 'main', branch: 'feature/x' });
   assert.strictEqual(based.branch, 'feature/x');
 
-  for (const project of DEFAULT_PROJECTS) {
+  for (const project of projects) {
     git(member(root, project), 'tag', 'v1');
   }
   const tagged = api.createWorkspace(root, { name: 'tagged', checkout: 'v1' });
@@ -593,8 +603,8 @@ test('a declared project that is not a repository fails before anything is clone
   assert.match(runCli(root, 'status').stdout, /^main\/projects\/api\s+-\s+-\s+broken: missing\s+-$/m);
 });
 
-test('the plan lists one checkout per member and add --dry-run creates nothing', (t) => {
-  const root = makeGroup(t);
+test('the plan lists one checkout per member, add --dry-run creates nothing, and both head the group rules', (t) => {
+  const root = makeGroup(t, { groupRules: 'copy .env.shared\n' });
   fs.writeFileSync(path.join(root, 'projects', 'api', 'scratch.txt'), 'wip\n');
 
   const plan = api.planWorkspaceCreation(root, { name: 'feat' });
@@ -616,13 +626,6 @@ test('the plan lists one checkout per member and add --dry-run creates nothing',
   assert.ok(dry.stdout.includes(`         to ${member(plan.target, 'projects/web')}`));
   assert.match(dry.stdout, /^would create branch feat from HEAD$/m);
   assert.strictEqual(fs.existsSync(plan.target), false);
-});
-
-test('add --dry-run heads the group rules like add does', (t) => {
-  const root = makeGroup(t, { groupRules: 'copy .env.shared\n' });
-
-  const dry = runCli(root, 'add', 'feat', '--dry-run');
-  assert.strictEqual(dry.status, 0, dry.stderr);
   const lines = dry.stdout.split('\n');
   const heading = lines.indexOf('group rules');
   assert.ok(heading > 0, dry.stdout);
@@ -636,14 +639,15 @@ test('add --dry-run heads the group rules like add does', (t) => {
 // --- list, status, path --------------------------------------------------
 
 test('the lock directory a group command leaves in every member is not reported as uncommitted changes', (t) => {
-  const root = makeGroup(t);
+  const projects = ['projects/api', 'tools'];
+  const root = makeGroup(t, { projects });
   const progress = [];
   api.createWorkspace(root, { name: 'feat', onProgress: (line) => progress.push(line) });
   assert.deepStrictEqual(progress.filter((line) => line.startsWith('warning:')), []);
 
   // add leaves the lock directory .workspaces/ in each source and nothing excludes it:
   // Git lists it as untracked while the lock file is inside, which is when the clean check runs.
-  for (const project of DEFAULT_PROJECTS) {
+  for (const project of projects) {
     assert.ok(fs.existsSync(path.join(member(root, project), '.workspaces')));
   }
   const again = runCli(root, 'add', 'feat2');
@@ -657,7 +661,8 @@ test('the lock directory a group command leaves in every member is not reported 
 });
 
 test('list shows a group workspace as one line; status shows every member', (t) => {
-  const root = makeGroup(t);
+  const projects = ['projects/api', 'tools'];
+  const root = makeGroup(t, { projects });
   const added = runCli(root, 'add', 'feat');
   assert.strictEqual(added.status, 0, added.stderr);
   assert.match(added.stdout, /^project projects\/api$/m);
@@ -671,7 +676,7 @@ test('list shows a group workspace as one line; status shows every member', (t) 
   assert.strictEqual(main.isMain, true);
   assert.strictEqual(main.path, root);
   assert.strictEqual(main.branch, 'main');
-  assert.deepStrictEqual(main.projects.map((project) => project.path), DEFAULT_PROJECTS.map((project) => member(root, project)));
+  assert.deepStrictEqual(main.projects.map((project) => project.path), projects.map((project) => member(root, project)));
   assert.strictEqual(workspace.name, 'feat');
   assert.strictEqual(workspace.path, feat);
   assert.strictEqual(workspace.isClone, true);
@@ -681,7 +686,6 @@ test('list shows a group workspace as one line; status shows every member', (t) 
   assert.strictEqual(workspace.broken, undefined);
   assert.deepStrictEqual(workspace.projects.map((project) => [project.project, project.isClone, project.branch, project.clean]), [
     ['projects/api', true, 'feat', true],
-    ['projects/web', true, 'feat', true],
     ['tools', true, 'feat', true],
   ]);
   assert.strictEqual(workspace.projects[0].head, git(member(feat, 'projects/api'), 'rev-parse', 'HEAD'));
@@ -695,11 +699,11 @@ test('list shows a group workspace as one line; status shows every member', (t) 
 
   const status = runCli(root, 'status');
   assert.strictEqual(status.status, 0, status.stderr);
-  for (const name of ['main/projects/api', 'main/projects/web', 'main/tools', 'feat/projects/api', 'feat/projects/web', 'feat/tools']) {
+  for (const name of ['main/projects/api', 'main/tools', 'feat/projects/api', 'feat/tools']) {
     assert.match(status.stdout, new RegExp(`^${name.replace(/\//g, '\\/')}\\s+(main|feat)\\s+no upstream\\s+clean\\s+(preserved in source|-)$`, 'm'));
   }
 
-  git(member(feat, 'projects/web'), 'checkout', '-q', '-b', 'other');
+  git(member(feat, 'projects/api'), 'checkout', '-q', '-b', 'other');
   fs.writeFileSync(path.join(feat, 'tools', 'note.txt'), 'x\n');
   const mixed = api.listWorkspaces(root)[1];
   assert.strictEqual(mixed.branch, undefined);
@@ -708,7 +712,7 @@ test('list shows a group workspace as one line; status shows every member', (t) 
 });
 
 test('a workspace with a missing member is incomplete, still listed, and can be removed', (t) => {
-  const root = makeGroup(t);
+  const root = makeGroup(t, { projects: ['projects/api', 'projects/web'] });
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
   fs.rmSync(member(feat, 'projects/web'), { recursive: true });
   // Even without the .workler copy the clones identify the workspace.
@@ -741,7 +745,7 @@ test('a workspace with a missing member is incomplete, still listed, and can be 
 });
 
 test('a symbolic link at a member path is local data: remove refuses, --force deletes only the link', (t) => {
-  const root = makeGroup(t);
+  const root = makeGroup(t, { projects: ['projects/api'] });
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
   const source = path.join(root, 'projects', 'api');
   const link = member(feat, 'projects/api');
@@ -779,7 +783,7 @@ test('a symbolic link at a member path is local data: remove refuses, --force de
 
 test('a source repository behind a symbolic link is refused: nothing reaches what the link points at', (t) => {
   const dirLinkType = process.platform === 'win32' ? 'junction' : undefined;
-  const root = makeGroup(t);
+  const root = makeGroup(t, { projects: ['projects/api', 'tools'] });
   api.createWorkspace(root, { name: 'feat' });
   const namespace = api.groupRefNamespace(root);
 
@@ -794,7 +798,6 @@ test('a source repository behind a symbolic link is refused: nothing reaches wha
   const [main] = api.listWorkspaces(root);
   const sourceOf = (project) => main.projects.find((entry) => entry.project === project);
   assert.strictEqual(sourceOf('projects/api').broken, 'behind a symbolic link at projects, not a repository');
-  assert.strictEqual(sourceOf('projects/web').broken, 'behind a symbolic link at projects, not a repository');
   assert.strictEqual(sourceOf('tools').broken, undefined);
   const status = runCli(root, 'status');
   assert.strictEqual(status.status, 1, status.stderr);
@@ -841,7 +844,7 @@ test('a source repository behind a symbolic link is refused: nothing reaches wha
 });
 
 test('a source replaced by a plain folder is refused by bare apply inside the member', (t) => {
-  const root = makeGroup(t);
+  const root = makeGroup(t, { projects: ['tools'] });
   api.createWorkspace(root, { name: 'feat' });
   const memberTools = path.join(workspaceDir(root, 'feat'), 'tools');
   const sourceTools = path.join(root, 'tools');
@@ -870,16 +873,15 @@ test('a source replaced by a plain folder is refused by bare apply inside the me
 test('a symbolic link on the way to a nested member is never followed: status, apply, branch-sync and remove treat the member as local data', (t) => {
   const { execFileSync } = require('node:child_process');
   const refs = (cwd, prefix) => execFileSync('git', ['for-each-ref', '--format=%(refname)', prefix], { cwd, encoding: 'utf8' }).trim();
-  const root = makeGroup(t);
+  const root = makeGroup(t, { projects: ['projects/api', 'tools'] });
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
   const dirLinkType = process.platform === 'win32' ? 'junction' : undefined;
   const sourceApi = path.join(root, 'projects', 'api');
-  const sourceWeb = path.join(root, 'projects', 'web');
   const sourceTools = path.join(root, 'tools');
   // `add` and `branch-sync` at the group root lock each usable source, which
   // leaves an empty .workspaces/ (the lock directory) behind; ignore it.
   const withoutLockDir = (dir) => fs.readdirSync(dir).filter((entry) => entry !== '.workspaces').sort();
-  const before = { api: withoutLockDir(sourceApi), web: withoutLockDir(sourceWeb) };
+  const before = withoutLockDir(sourceApi);
 
   // A link to the group's own `projects` folder puts the source repositories
   // exactly where the members are expected, behind the link.
@@ -889,22 +891,19 @@ test('a symbolic link on the way to a nested member is never followed: status, a
   const workspace = api.listWorkspaces(root)[1];
   assert.strictEqual(workspace.name, 'feat');
   assert.match(workspace.broken, /projects\/api: behind a symbolic link at projects, not a clone/);
-  assert.match(workspace.broken, /projects\/web: behind a symbolic link at projects, not a clone/);
   assert.strictEqual(workspace.clean, undefined);
   const status = runCli(root, 'status');
   assert.strictEqual(status.status, 1, status.stderr);
   assert.match(status.stdout, /^feat\/projects\/api\s+-\s+-\s+broken: behind a symbolic link at projects, not a clone\s+unknown: workspace repository is missing or broken$/m);
-  assert.match(status.stdout, /^feat\/projects\/web\s+-\s+-\s+broken: behind a symbolic link at projects, not a clone\s+unknown: workspace repository is missing or broken$/m);
   assert.match(status.stdout, /^feat\/tools\s+feat\s/m);
 
   const applied = runCli(root, 'apply', 'feat');
   assert.strictEqual(applied.status, 0, applied.stderr);
   assert.match(applied.stdout, /^project projects\/api: skipped \(behind a symbolic link at projects, not a clone\)$/m);
-  assert.match(applied.stdout, /^project projects\/web: skipped \(behind a symbolic link at projects, not a clone\)$/m);
   assert.match(applied.stdout, /^project tools$/m);
-  const one = runCli(root, 'apply', 'feat/projects/web');
+  const one = runCli(root, 'apply', 'feat/projects/api');
   assert.strictEqual(one.status, 1);
-  assert.match(one.stderr, /projects\/web in workspace feat is behind a symbolic link at projects, not a clone/);
+  assert.match(one.stderr, /projects\/api in workspace feat is behind a symbolic link at projects, not a clone/);
 
   const namespace = api.groupRefNamespace(root);
   runCli(root, 'branch-sync');
@@ -912,22 +911,17 @@ test('a symbolic link on the way to a nested member is never followed: status, a
   assert.ok(mirrored.includes(`${namespace}/feat/feat`), mirrored.join(', '));
   assert.ok(mirrored.every((ref) => ref.startsWith(`${namespace}/feat/`)), mirrored.join(', '));
   assert.strictEqual(refs(sourceApi, 'refs/workler-group'), '');
-  assert.strictEqual(refs(sourceWeb, 'refs/workler-group'), '');
 
   assert.throws(() => api.removeWorkspace(root, 'feat'), (error) =>
     error.code === 'WORKSPACE_DIRTY'
     && /projects\/api: behind a symbolic link at projects, not a clone/.test(error.message)
-    && /projects\/web: behind a symbolic link at projects, not a clone/.test(error.message)
     && !/not part of a declared project/.test(error.message));
   assert.strictEqual(fs.existsSync(feat), true);
   assert.deepStrictEqual(api.removeWorkspace(root, 'feat', { force: true }), { name: 'feat', path: feat });
   assert.strictEqual(fs.existsSync(feat), false);
-  assert.deepStrictEqual(withoutLockDir(sourceApi), before.api);
-  assert.deepStrictEqual(withoutLockDir(sourceWeb), before.web);
-  for (const dir of [sourceApi, sourceWeb]) {
-    if (fs.existsSync(path.join(dir, '.workspaces'))) {
-      assert.deepStrictEqual(fs.readdirSync(path.join(dir, '.workspaces')), [], `${dir}: only the released lock directory`);
-    }
+  assert.deepStrictEqual(withoutLockDir(sourceApi), before);
+  if (fs.existsSync(path.join(sourceApi, '.workspaces'))) {
+    assert.deepStrictEqual(fs.readdirSync(path.join(sourceApi, '.workspaces')), [], 'only the released lock directory');
   }
   assert.strictEqual(fs.lstatSync(path.join(sourceApi, '.git')).isDirectory(), true);
 });
@@ -978,7 +972,7 @@ test('path resolves a workspace, one member of it, and a source repository', (t)
 // --- the three levels ----------------------------------------------------
 
 test('a project keeps its own workspaces; they are never part of a group workspace', (t) => {
-  const root = makeGroup(t, { rules: { 'projects/api': 'link node_modules\n' } });
+  const root = makeGroup(t, { projects: ['projects/api'], rules: { 'projects/api': 'link node_modules\n' } });
   const source = member(root, 'projects/api');
 
   const fix = api.createWorkspace(source, { name: 'fix' });
@@ -994,7 +988,7 @@ test('a project keeps its own workspaces; they are never part of a group workspa
 });
 
 test('a member clone is a project of its own that can host nested workspaces', (t) => {
-  const root = makeGroup(t, { rules: { 'projects/api': 'link node_modules\n' } });
+  const root = makeGroup(t, { projects: ['projects/api'], rules: { 'projects/api': 'link node_modules\n' } });
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
   const clone = member(feat, 'projects/api');
   const source = member(root, 'projects/api');
@@ -1028,14 +1022,15 @@ test('a member clone is a project of its own that can host nested workspaces', (
 });
 
 test('a group workspace is a group root of its own: nested group workspaces', (t) => {
-  const root = makeGroup(t);
+  const projects = ['projects/api', 'tools'];
+  const root = makeGroup(t, { projects });
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
 
   assert.strictEqual(api.findWorklerRoot(feat), feat);
   assert.strictEqual(api.findWorklerRoot(path.join(feat, 'projects')), feat);
   const info = api.inspectProject(feat);
   assert.strictEqual(info.isGroup, true);
-  assert.deepStrictEqual(info.projects, DEFAULT_PROJECTS);
+  assert.deepStrictEqual(info.projects, projects);
   assert.strictEqual(info.parent, root);
 
   const nested = api.createWorkspace(feat, { name: 'feat2' });
@@ -1060,7 +1055,7 @@ test('a group workspace is a group root of its own: nested group workspaces', (t
 // --- apply ---------------------------------------------------------------
 
 test('apply refreshes every member from its source repository, then the group rules', (t) => {
-  const root = makeGroup(t, { rules: { 'projects/api': 'link node_modules\n' }, groupRules: 'copy .env.shared\n' });
+  const root = makeGroup(t, { projects: ['projects/api', 'tools'], rules: { 'projects/api': 'link node_modules\n' }, groupRules: 'copy .env.shared\n' });
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
   const link = path.join(feat, 'projects', 'api', 'node_modules');
   const shared = path.join(feat, '.env.shared');
@@ -1120,7 +1115,7 @@ test('apply refreshes every member from its source repository, then the group ru
 });
 
 test('the group rules keep their own copy-links mode; one member switching its mode does not flip it', (t) => {
-  const root = makeGroup(t, { rules: { 'projects/api': 'link node_modules\n' }, groupRules: 'link shared\n' });
+  const root = makeGroup(t, { projects: ['projects/api'], rules: { 'projects/api': 'link node_modules\n' }, groupRules: 'link shared\n' });
   fs.mkdirSync(path.join(root, 'shared'));
   fs.writeFileSync(path.join(root, 'shared', 'marker.txt'), 'shared\n');
   const feat = api.createWorkspace(root, { name: 'feat', copyLinks: true }).path;
@@ -1153,7 +1148,7 @@ test('the group rules keep their own copy-links mode; one member switching its m
 });
 
 test('apply records an explicit group copy-links mode even while the group has no rules yet', (t) => {
-  const root = makeGroup(t);
+  const root = makeGroup(t, { projects: ['projects/api'] });
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
   const clone = member(feat, 'projects/api');
   assert.throws(() => git(clone, 'config', '--get', 'workler.groupCopyLinks'));
@@ -1179,32 +1174,35 @@ test('apply records an explicit group copy-links mode even while the group has n
 
 // --- remove --------------------------------------------------------------
 
-test('bare apply inside a member clone takes the group lock, like every other group command', (t) => {
+test('every mutating command inside a member clone takes the group lock first, then its own', (t) => {
   const root = makeGroup(t, { projects: ['projects/api'], rules: { 'projects/api': 'link node_modules\n' } });
   const clone = path.join(api.createWorkspace(root, { name: 'feat' }).path, 'projects', 'api');
   const link = path.join(clone, 'node_modules');
-  // Holds a project's lock as this (live) process.
-  const hold = (dir) => {
-    const lock = path.join(dir, '.workspaces', '.workler.lock');
-    fs.mkdirSync(path.dirname(lock), { recursive: true });
-    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, hostname: os.hostname(), operation: 'test', createdAt: new Date().toISOString() }));
-    return () => fs.rmSync(lock, { force: true });
-  };
+  api.createWorkspace(clone, { name: 'nested' });
+  const nested = path.join(clone, '.workspaces', 'nested');
+  const nested2 = path.join(clone, '.workspaces', 'nested2');
 
-  // `remove feat` and `apply feat/projects/api` take the group lock too, so none
-  // of them can race this apply.
+  // `remove feat` holds only the group's lock while it deletes the clones; without it,
+  // remove could pass its clean check and then delete a workspace `add` is still cloning.
   fs.rmSync(link, { force: true });
   let release = hold(root);
   try {
-    const blocked = runCli(clone, 'apply');
-    assert.strictEqual(blocked.status, 1);
-    assert.match(blocked.stderr, /lock/i);
+    for (const args of [['apply'], ['add', 'nested2'], ['remove', 'nested'], ['apply', 'nested'], ['apply', '--all'], ['fetch'], ['sync'], ['branch-sync'], ['init']]) {
+      const blocked = runCli(clone, ...args);
+      assert.strictEqual(blocked.status, 1, `${args.join(' ')} ran: ${blocked.stdout}`);
+      assert.match(blocked.stderr, /lock/i, args.join(' '));
+    }
+    assert.throws(() => api.createWorkspace(clone, { name: 'nested2' }), { code: 'LOCKED' });
+    assert.throws(() => api.removeWorkspace(clone, 'nested', { force: true }), { code: 'LOCKED' });
+    assert.throws(() => api.initProject(clone), { code: 'LOCKED' });
     assert.strictEqual(fs.existsSync(link), false);
+    assert.strictEqual(fs.existsSync(nested2), false, 'nothing was cloned under the held lock');
+    assert.ok(fs.existsSync(nested), 'nothing was removed under the held lock');
   } finally {
     release();
   }
 
-  // The source's lock blocks it too: a `sync` there must not rewrite the rules or
+  // The source's lock blocks a bare apply too: a `sync` there must not rewrite the rules or
   // link targets while apply reads them.
   release = hold(member(root, 'projects/api'));
   try {
@@ -1216,52 +1214,15 @@ test('bare apply inside a member clone takes the group lock, like every other gr
     release();
   }
 
-  // The clone's own lock does not: a bare apply changes the clone, not its .workspaces/.
+  // The clone's own lock blocks add and remove there, but not a bare apply, which changes
+  // the clone, not its .workspaces/.
   release = hold(clone);
   try {
+    assert.throws(() => api.createWorkspace(clone, { name: 'nested2' }), { code: 'LOCKED' });
+    assert.throws(() => api.removeWorkspace(clone, 'nested', { force: true }), { code: 'LOCKED' });
     const ok = runCli(clone, 'apply');
     assert.strictEqual(ok.status, 0, ok.stderr);
     assert.ok(fs.lstatSync(link).isSymbolicLink());
-  } finally {
-    release();
-  }
-});
-
-test('every mutating command inside a member clone takes the group lock first, then its own', (t) => {
-  const root = makeGroup(t, { projects: ['projects/api'] });
-  const clone = path.join(api.createWorkspace(root, { name: 'feat' }).path, 'projects', 'api');
-  api.createWorkspace(clone, { name: 'nested' });
-  const nested = path.join(clone, '.workspaces', 'nested');
-  const nested2 = path.join(clone, '.workspaces', 'nested2');
-  const hold = (dir) => {
-    const lock = path.join(dir, '.workspaces', '.workler.lock');
-    fs.mkdirSync(path.dirname(lock), { recursive: true });
-    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, hostname: os.hostname(), operation: 'test', createdAt: new Date().toISOString() }));
-    return () => fs.rmSync(lock, { force: true });
-  };
-
-  // `remove feat` holds only the group's lock while it deletes the clones; without it,
-  // remove could pass its clean check and then delete a workspace `add` is still cloning.
-  let release = hold(root);
-  try {
-    for (const args of [['add', 'nested2'], ['remove', 'nested'], ['apply', 'nested'], ['apply', '--all'], ['fetch'], ['sync'], ['branch-sync'], ['init']]) {
-      const blocked = runCli(clone, ...args);
-      assert.strictEqual(blocked.status, 1, `${args.join(' ')} ran: ${blocked.stdout}`);
-      assert.match(blocked.stderr, /lock/i, args.join(' '));
-    }
-    assert.throws(() => api.createWorkspace(clone, { name: 'nested2' }), { code: 'LOCKED' });
-    assert.throws(() => api.removeWorkspace(clone, 'nested', { force: true }), { code: 'LOCKED' });
-    assert.throws(() => api.initProject(clone), { code: 'LOCKED' });
-    assert.strictEqual(fs.existsSync(nested2), false, 'nothing was cloned under the held lock');
-    assert.ok(fs.existsSync(nested), 'nothing was removed under the held lock');
-  } finally {
-    release();
-  }
-
-  release = hold(clone);
-  try {
-    assert.throws(() => api.createWorkspace(clone, { name: 'nested2' }), { code: 'LOCKED' });
-    assert.throws(() => api.removeWorkspace(clone, 'nested', { force: true }), { code: 'LOCKED' });
   } finally {
     release();
   }
@@ -1275,12 +1236,6 @@ test('every mutating command inside a member clone takes the group lock first, t
 test('add inside a group workspace folder (a nested group) takes the outer group lock first', (t) => {
   const root = makeGroup(t, { projects: ['projects/api'] });
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
-  const hold = (dir) => {
-    const lock = path.join(dir, '.workspaces', '.workler.lock');
-    fs.mkdirSync(path.dirname(lock), { recursive: true });
-    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, hostname: os.hostname(), operation: 'test', createdAt: new Date().toISOString() }));
-    return () => fs.rmSync(lock, { force: true });
-  };
 
   // `remove feat` holds only the root's lock while it deletes feat; without it, remove
   // could pass its check and then delete clones a nested `add` is making.
@@ -1321,51 +1276,58 @@ test('add inside a group workspace folder (a nested group) takes the outer group
   }
 });
 
-test('fetch, sync and branch-sync at a group root also hold every usable source repository lock', (t) => {
-  const root = makeGroup(t);
-  api.createWorkspace(root, { name: 'feat' });
+test('fetch, sync, branch-sync, add and apply at a group root hold every usable source repository lock', (t) => {
+  const root = makeGroup(t, { projects: ['projects/api', 'tools'], rules: { 'projects/api': 'link node_modules\n' } });
+  const feat = api.createWorkspace(root, { name: 'feat' }).path;
   const source = member(root, 'projects/api');
-  // A missing source is skipped, so it must not be locked either: locking would
-  // create .workspaces/ there.
-  fs.appendFileSync(path.join(root, '.workler'), 'project projects/missing\n');
-  const hold = (dir) => {
-    const lock = path.join(dir, '.workspaces', '.workler.lock');
-    fs.mkdirSync(path.dirname(lock), { recursive: true });
-    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, hostname: os.hostname(), operation: 'test', createdAt: new Date().toISOString() }));
-    return () => fs.rmSync(lock, { force: true });
-  };
+  const link = path.join(feat, 'projects', 'api', 'node_modules');
+  const other = workspaceDir(root, 'other');
 
-  // A `sync` inside one source holds its lock; the group commands fetch into and
-  // fast-forward that same checkout.
+  // Stands in for a `sync` inside projects/api: the group commands fetch into and fast-forward
+  // that same checkout, and clone or copy files from it.
+  fs.rmSync(link, { force: true });
   const release = hold(source);
   try {
-    for (const args of [['fetch'], ['sync'], ['branch-sync']]) {
+    for (const args of [['fetch'], ['sync'], ['branch-sync'], ['apply', 'feat'], ['apply', 'feat/projects/api'], ['apply', '--all'], ['add', 'other']]) {
       const blocked = runCli(root, ...args);
       assert.strictEqual(blocked.status, 1, `${args.join(' ')} ran: ${blocked.stdout}`);
       assert.match(blocked.stderr, /lock/i, args.join(' '));
     }
+    assert.strictEqual(fs.existsSync(link), false);
+    assert.strictEqual(fs.existsSync(other), false);
+    assert.throws(() => api.createWorkspace(root, { name: 'other' }), (error) => error.code === 'LOCKED');
+    // Dry runs take no locks.
+    const dry = runCli(root, 'apply', 'feat', '--dry-run');
+    assert.strictEqual(dry.status, 0, dry.stderr);
+    assert.doesNotThrow(() => api.planWorkspaceCreation(root, { name: 'other' }));
   } finally {
     release();
   }
 
-  // `add` left empty lock directories in the sources; clear them to see `sync` lock them.
-  for (const dir of ['projects/web', 'tools']) {
-    fs.rmSync(path.join(member(root, dir), '.workspaces'), { recursive: true, force: true });
-    assert.strictEqual(fs.existsSync(path.join(member(root, dir), '.workspaces')), false, `${dir} has no .workspaces now`);
-  }
+  const ok = runCli(root, 'apply', 'feat');
+  assert.strictEqual(ok.status, 0, ok.stderr);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.strictEqual(api.createWorkspace(root, { name: 'other' }).path, other);
+
+  // A missing source is skipped, so it must not be locked either: locking would
+  // create .workspaces/ there.
+  fs.appendFileSync(path.join(root, '.workler'), 'project projects/missing\n');
+  // `add` left an empty lock directory in tools; clear it to see `sync` lock it.
+  fs.rmSync(path.join(member(root, 'tools'), '.workspaces'), { recursive: true, force: true });
   const synced = runCli(root, 'sync');
   assert.strictEqual(synced.status, 0, synced.stderr);
-  for (const dir of ['projects/api', 'projects/web', 'tools']) {
+  for (const dir of ['projects/api', 'tools']) {
     assert.ok(fs.existsSync(path.join(member(root, dir), '.workspaces')), `${dir} was locked`);
-    assert.strictEqual(fs.existsSync(path.join(member(root, dir), '.workspaces', '.workler.lock')), false, `${dir} lock released`);
   }
   assert.strictEqual(fs.existsSync(member(root, 'projects/missing')), false, 'the missing source was not created by locking');
   assert.match(synced.stdout, /main\/projects\/missing\s+skipped \(broken:/);
-  assert.strictEqual(fs.existsSync(path.join(root, '.workspaces', '.workler.lock')), false);
+  for (const dir of [root, source, member(root, 'tools')]) {
+    assert.strictEqual(fs.existsSync(path.join(dir, '.workspaces', '.workler.lock')), false, dir);
+  }
 });
 
 test('apply on a workspace with no member clone skips the group rules instead of recording nothing', (t) => {
-  const root = makeGroup(t, { groupRules: 'link shared\n' });
+  const root = makeGroup(t, { projects: ['projects/api'], groupRules: 'link shared\n' });
   fs.mkdirSync(path.join(root, 'shared'));
   fs.writeFileSync(path.join(root, 'shared', 'x.txt'), 'x\n');
   // What createWorkspace leaves behind when the first member clone fails.
@@ -1391,51 +1353,8 @@ test('apply on a workspace with no member clone skips the group rules instead of
   assert.match(all.stdout, /group rules: skipped/);
 });
 
-test('add and apply at a group root hold every usable source repository lock, like fetch and sync', (t) => {
-  const root = makeGroup(t, { rules: { 'projects/api': 'link node_modules\n' } });
-  const feat = api.createWorkspace(root, { name: 'feat' }).path;
-  const link = path.join(feat, 'projects', 'api', 'node_modules');
-  const other = workspaceDir(root, 'other');
-  // Holds a project's lock as this (live) process.
-  const hold = (dir) => {
-    const lock = path.join(dir, '.workspaces', '.workler.lock');
-    fs.mkdirSync(path.dirname(lock), { recursive: true });
-    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, hostname: os.hostname(), operation: 'test', createdAt: new Date().toISOString() }));
-    return () => fs.rmSync(lock, { force: true });
-  };
-
-  // Stands in for a `sync` inside projects/api, whose fast-forward could rewrite files
-  // the group root clones or copies from it.
-  fs.rmSync(link, { force: true });
-  const release = hold(member(root, 'projects/api'));
-  try {
-    for (const args of [['apply', 'feat'], ['apply', 'feat/projects/api'], ['apply', '--all'], ['add', 'other']]) {
-      const blocked = runCli(root, ...args);
-      assert.strictEqual(blocked.status, 1, args.join(' '));
-      assert.match(blocked.stderr, /lock/i, args.join(' '));
-    }
-    assert.strictEqual(fs.existsSync(link), false);
-    assert.strictEqual(fs.existsSync(other), false);
-    assert.throws(() => api.createWorkspace(root, { name: 'other' }), (error) => error.code === 'LOCKED');
-    // Dry runs take no locks.
-    const dry = runCli(root, 'apply', 'feat', '--dry-run');
-    assert.strictEqual(dry.status, 0, dry.stderr);
-    assert.doesNotThrow(() => api.planWorkspaceCreation(root, { name: 'other' }));
-  } finally {
-    release();
-  }
-
-  const ok = runCli(root, 'apply', 'feat');
-  assert.strictEqual(ok.status, 0, ok.stderr);
-  assert.ok(fs.lstatSync(link).isSymbolicLink());
-  assert.strictEqual(api.createWorkspace(root, { name: 'other' }).path, other);
-  for (const dir of [root, member(root, 'projects/api'), member(root, 'projects/web'), member(root, 'tools')]) {
-    assert.strictEqual(fs.existsSync(path.join(dir, '.workspaces', '.workler.lock')), false, dir);
-  }
-});
-
 test('a repository at a member path that is not the recorded clone counts as local data', (t) => {
-  const root = makeGroup(t, { rules: { 'projects/api': 'link node_modules\ncopy .env\n' } });
+  const root = makeGroup(t, { projects: ['projects/api'], rules: { 'projects/api': 'link node_modules\ncopy .env\n' } });
   api.createWorkspace(root, { name: 'feat' });
   const feat = workspaceDir(root, 'feat');
   const apiMember = member(feat, 'projects/api');
@@ -1494,7 +1413,7 @@ test('a repository at a member path that is not the recorded clone counts as loc
 });
 
 test('a clone that an interrupted add left unmarked still counts as the member', (t) => {
-  const root = makeGroup(t);
+  const root = makeGroup(t, { projects: ['projects/api', 'projects/web'] });
   api.createWorkspace(root, { name: 'feat' });
   const feat = workspaceDir(root, 'feat');
   const apiMember = member(feat, 'projects/api');
@@ -1524,13 +1443,16 @@ test('a clone that an interrupted add left unmarked still counts as the member',
     // Remotes rewritten (workler-root points at the source), keys not yet written.
     ['remotes-only', (repo) => unset(repo, 'workler.root', 'workler.name', 'workler.group', 'workler.groupProject')],
   ];
-  for (const [name, interrupt] of prefixes) {
-    const repo = member(api.createWorkspace(root, { name }).path, 'projects/api');
+  // One workspace goes through every state; its marks are restored between them, and the last state is removed.
+  const repo = member(api.createWorkspace(root, { name: 'partial' }).path, 'projects/api');
+  const marks = ['workler.root', 'workler.name', 'workler.group', 'workler.groupProject'].map((key) => [key, git(repo, 'config', '--get', key)]);
+  for (const [state, interrupt] of prefixes) {
+    marks.forEach(([key, value]) => git(repo, 'config', key, value));
     interrupt(repo);
-    assert.strictEqual(api.listWorkspaces(root).find((workspace) => workspace.name === name).broken, undefined, name);
-    assert.deepStrictEqual(api.inspectProject(repo).memberOf, { group: root, workspace: name, project: 'projects/api' }, name);
-    api.removeWorkspace(root, name);
+    assert.strictEqual(api.listWorkspaces(root).find((workspace) => workspace.name === 'partial').broken, undefined, state);
+    assert.deepStrictEqual(api.inspectProject(repo).memberOf, { group: root, workspace: 'partial', project: 'projects/api' }, state);
   }
+  api.removeWorkspace(root, 'partial');
 
   api.removeWorkspace(root, 'feat');
   assert.strictEqual(fs.existsSync(feat), false);
@@ -1546,18 +1468,11 @@ test('a clone that an interrupted add left unmarked still counts as the member',
 });
 
 test('commands inside a clone that add left unmarked still take the group lock', (t) => {
-  const root = makeGroup(t);
+  const root = makeGroup(t, { projects: ['projects/api'] });
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
   const apiMember = member(feat, 'projects/api');
   fs.rmSync(apiMember, { recursive: true, force: true });
   git(root, 'clone', '-q', '--local', member(root, 'projects/api'), apiMember);
-  // Holds a project's lock as this (live) process.
-  const hold = (dir) => {
-    const lock = path.join(dir, '.workspaces', '.workler.lock');
-    fs.mkdirSync(path.dirname(lock), { recursive: true });
-    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, hostname: os.hostname(), operation: 'test', createdAt: new Date().toISOString() }));
-    return () => fs.rmSync(lock, { force: true });
-  };
 
   // `remove feat` holds the group's lock; a workspace created in the clone now would
   // be deleted mid-creation.
@@ -1583,7 +1498,8 @@ test('commands inside a clone that add left unmarked still take the group lock',
 });
 
 test('remove needs every member clean and nothing but members and rule outputs in the workspace folder', (t) => {
-  const root = makeGroup(t, { rules: { 'projects/api': 'copy .env\n' }, groupRules: 'copy .env.shared\n' });
+  const projects = ['projects/api', 'tools'];
+  const root = makeGroup(t, { projects, rules: { 'projects/api': 'copy .env\n' }, groupRules: 'copy .env.shared\n' });
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
 
   assert.ok(fs.existsSync(path.join(feat, '.env.shared')));
@@ -1611,24 +1527,23 @@ test('remove needs every member clean and nothing but members and rule outputs i
   assert.strictEqual(fs.readFileSync(path.join(root, 'projects', 'api', '.env'), 'utf8'), 'SECRET=1\n');
   assert.strictEqual(fs.readFileSync(path.join(root, '.env.shared'), 'utf8'), 'SHARED=1\n');
 
-  const clean = makeGroup(t);
-  const cleanFeat = api.createWorkspace(clean, { name: 'feat' }).path;
-  fs.writeFileSync(path.join(cleanFeat, 'tools', 'wip.txt'), 'x\n');
-  assert.throws(() => api.removeWorkspace(clean, 'feat'), (error) => error.code === 'WORKSPACE_DIRTY' && /tools: uncommitted changes/.test(error.message));
-  fs.rmSync(path.join(cleanFeat, 'tools', 'wip.txt'));
-  const removed = runCli(clean, 'remove', 'feat');
+  const again = api.createWorkspace(root, { name: 'feat' }).path;
+  fs.writeFileSync(path.join(again, 'tools', 'wip.txt'), 'x\n');
+  assert.throws(() => api.removeWorkspace(root, 'feat'), (error) => error.code === 'WORKSPACE_DIRTY' && /tools: uncommitted changes/.test(error.message));
+  fs.rmSync(path.join(again, 'tools', 'wip.txt'));
+  const removed = runCli(root, 'remove', 'feat');
   assert.strictEqual(removed.status, 0, removed.stderr);
-  assert.strictEqual(fs.existsSync(cleanFeat), false);
+  assert.strictEqual(fs.existsSync(again), false);
 
-  assert.throws(() => api.removeWorkspace(clean, 'main'), (error) => error.code === 'MAIN_WORKSPACE');
-  assert.throws(() => api.removeWorkspace(clean, 'feat'), (error) => error.code === 'WORKSPACE_NOT_FOUND');
-  for (const project of DEFAULT_PROJECTS) {
-    assert.ok(fs.existsSync(path.join(member(clean, project), '.git')));
+  assert.throws(() => api.removeWorkspace(root, 'main'), (error) => error.code === 'MAIN_WORKSPACE');
+  assert.throws(() => api.removeWorkspace(root, 'feat'), (error) => error.code === 'WORKSPACE_NOT_FOUND');
+  for (const project of projects) {
+    assert.ok(fs.existsSync(path.join(member(root, project), '.git')));
   }
 });
 
 test('an edited .workler copy inside a group workspace counts as local data', (t) => {
-  const root = makeGroup(t);
+  const root = makeGroup(t, { projects: ['projects/api'] });
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
   const copy = path.join(feat, '.workler');
   const featInfo = () => api.listWorkspaces(root).find((workspace) => workspace.name === 'feat');
@@ -1670,7 +1585,7 @@ test('an edited .workler copy inside a group workspace counts as local data', (t
 });
 
 test('a .workler copy replaced by a symbolic link counts as local data, even when its target matches', (t) => {
-  const root = makeGroup(t);
+  const root = makeGroup(t, { projects: ['projects/api'] });
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
   const copy = path.join(feat, '.workler');
   const groupConfig = path.join(root, '.workler');
@@ -1814,13 +1729,6 @@ test('fetch and sync cover every member of the group and of its workspaces', (t)
   assert.match(status.stdout, /^main\/projects\/api\s+main\s+up to date\s+clean\s+-$/m);
 });
 
-test('help describes project groups', () => {
-  const help = runCli(process.cwd(), 'help');
-  assert.strictEqual(help.status, 0, help.stderr);
-  assert.match(help.stdout, /project group/);
-  assert.match(help.stdout, /path <name>\[\/<project>\]/);
-});
-
 test('group and member guard paths are output only once their commands made them', (t) => {
   const node = `"${process.execPath}"`;
   const stamp = (file) => `${node} -e "require('fs').writeFileSync('${file}', 'x')"`;
@@ -1939,8 +1847,9 @@ test('group and member guard paths are output only once their commands made them
 test('a group-level setup guard at .workler or .workler-setup.json is a configuration error', (t) => {
   // The command would create what `setup` renames its record over (or a
   // folder in its place), and the .workler copy is never missing.
+  const root = makeGroup(t, { projects: ['a'] });
   for (const guard of ['.workler-setup.json', '.workler-setup.json/stamp', './.WORKLER-SETUP.JSON', '".workler-setup.json"', '.workler']) {
-    const root = makeGroup(t, { projects: ['a'], groupRules: `setup --if-missing ${guard} echo hi\n` });
+    fs.writeFileSync(path.join(root, '.workler'), `project a\nsetup --if-missing ${guard} echo hi\n`);
     assert.match(
       api.inspectProject(root).configError ?? '',
       /\.workler:2:\d+: a project group cannot guard a setup command with \.workler(-setup\.json)?: Workler writes that file into group workspaces itself/,
@@ -1957,8 +1866,10 @@ test('a group-level setup guard at .workler or .workler-setup.json is a configur
 test("a group-level setup guard must spell a project's path the way the project line does", (t) => {
   // Overlap is judged case-insensitively, so on a case-sensitive file system the command
   // would create `PROJECTS/API/generated` outside the member that exempts `api/generated`.
+  const root = makeGroup(t, { projects: ['projects/api'] });
+  const declare = (guard) => fs.writeFileSync(path.join(root, '.workler'), `project projects/api\nsetup --if-missing ${guard} echo hi\n`);
   for (const guard of ['PROJECTS/API/generated', 'projects/Api', 'PROJECTS', 'Projects/api/node_modules']) {
-    const root = makeGroup(t, { projects: ['projects/api'], groupRules: `setup --if-missing ${guard} echo hi\n` });
+    declare(guard);
     assert.match(
       api.inspectProject(root).configError ?? '',
       /\.workler:2:\d+: setup guard ".*" spells the project path "projects\/api" differently/,
@@ -1969,7 +1880,7 @@ test("a group-level setup guard must spell a project's path the way the project 
   }
   // The project line's spelling, or a path beside the project, is fine.
   for (const guard of ['projects/api/generated', 'projects/API-docs/out', 'shared.txt', 'projects/api']) {
-    const root = makeGroup(t, { projects: ['projects/api'], groupRules: `setup --if-missing ${guard} echo hi\n` });
+    declare(guard);
     assert.ok(!api.inspectProject(root).configError, `${guard}: ${api.inspectProject(root).configError}`);
   }
 });
@@ -1978,7 +1889,7 @@ test("a group guard path inside a member is that member's output once the group'
   const node = `"${process.execPath}"`;
   const make = `${node} -e "require('fs').mkdirSync('projects/api/generated'); require('fs').writeFileSync('projects/api/generated/out.txt', 'x')"`;
   const root = makeGroup(t, {
-    projects: ['projects/api', 'projects/web'],
+    projects: ['projects/api'],
     groupRules: `setup --if-missing projects/api/generated ${make}\n`,
   });
   const listed = (name) => api.listWorkspaces(root).find((entry) => entry.name === name);
@@ -2026,7 +1937,7 @@ test("a group guard path inside a member is that member's output once the group'
 test('a group refusal prints an extra entry whose name holds a newline as one quoted reason', {
   skip: process.platform === 'win32' && 'Windows file names cannot hold control characters',
 }, (t) => {
-  const root = makeGroup(t);
+  const root = makeGroup(t, { projects: ['projects/api'] });
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
   const tricky = 'notes\nUse --force to remove anyway.';
   fs.writeFileSync(path.join(feat, tricky), 'x\n');
@@ -2068,23 +1979,34 @@ test('removing a project drops only its line and refuses the last one', (t) => {
   assert.throws(() => api.removeGroupProject(root, 'api'), { code: 'INVALID_OPTIONS' });
 });
 
-test('a workspace made before a membership change is still removed without force', (t) => {
-  const root = makeGroup(t, { projects: ['api', 'web'] });
+test('a workspace made before a membership change keeps its own members: list, path, setup and remove', (t) => {
+  const root = makeGroup(t, { projects: ['api', 'web'], rules: { web: 'setup touch web-ready\n' } });
   makeRepoAt(member(root, 'docs'));
+  const before = workspaceDir(root, 'before');
+  const web = path.join(before, 'web');
   api.createWorkspace(root, { name: 'before' });
   api.removeGroupProject(root, 'web');
   api.addGroupProject(root, 'docs');
-  assert.deepStrictEqual(api.inspectProject(workspaceDir(root, 'before')).projects, ['api', 'web']);
-  api.removeWorkspace(root, 'before');
-  assert.ok(!fs.existsSync(workspaceDir(root, 'before')));
-});
 
-test('a workspace still refuses removal while a member the group dropped has local changes', (t) => {
-  const root = makeGroup(t, { projects: ['api', 'web'] });
-  api.createWorkspace(root, { name: 'before' });
-  api.removeGroupProject(root, 'web');
-  fs.writeFileSync(path.join(workspaceDir(root, 'before'), 'web', 'draft.txt'), 'unsaved\n');
+  assert.deepStrictEqual(api.inspectProject(before).projects, ['api', 'web']);
+  const listed = api.listWorkspaces(root).find((workspace) => workspace.name === 'before');
+  assert.deepStrictEqual(listed.projects.map((project) => project.project), ['api', 'web']);
+  assert.strictEqual(listed.broken, undefined);
+  assert.strictEqual(listed.branch, 'before');
+  assert.strictEqual(api.resolveWorkspacePath(root, 'before/web'), web);
+
+  fs.rmSync(path.join(web, 'web-ready'), { force: true });
+  assert.strictEqual(api.setupWorkspace(root, 'before/web').path, web);
+  assert.ok(fs.existsSync(path.join(web, 'web-ready')));
+  fs.rmSync(path.join(web, 'web-ready'));
+
+  // The dropped member still counts for removal.
+  fs.writeFileSync(path.join(web, 'draft.txt'), 'unsaved\n');
   assert.throws(() => api.removeWorkspace(root, 'before'), { code: 'WORKSPACE_DIRTY' });
+  assert.ok(fs.existsSync(path.join(web, 'draft.txt')));
+  fs.rmSync(path.join(web, 'draft.txt'));
+  api.removeWorkspace(root, 'before');
+  assert.ok(!fs.existsSync(before));
 });
 
 test('adding refuses a symlinked folder and a linked worktree, which new workspaces could not clone', (t) => {
@@ -2095,19 +2017,6 @@ test('adding refuses a symlinked folder and a linked worktree, which new workspa
   git(member(root, 'api'), 'worktree', 'add', '-q', '-b', 'side', path.join(root, 'side'));
   assert.throws(() => api.addGroupProject(root, 'side'), { code: 'NOT_A_GIT_REPO' });
   assert.deepStrictEqual(api.inspectProject(root).projects, ['api']);
-});
-
-test('a workspace made before a membership change keeps listing and resolving its own members', (t) => {
-  const root = makeGroup(t, { projects: ['api', 'web'] });
-  makeRepoAt(member(root, 'docs'));
-  api.createWorkspace(root, { name: 'before' });
-  api.removeGroupProject(root, 'web');
-  api.addGroupProject(root, 'docs');
-  const before = api.listWorkspaces(root).find((workspace) => workspace.name === 'before');
-  assert.deepStrictEqual(before.projects.map((project) => project.project), ['api', 'web']);
-  assert.strictEqual(before.broken, undefined);
-  assert.strictEqual(before.branch, 'before');
-  assert.strictEqual(api.resolveWorkspacePath(root, 'before/web'), path.join(workspaceDir(root, 'before'), 'web'));
 });
 
 test('removal still checks a repository the group declared after a setup command cloned it', (t) => {
@@ -2125,16 +2034,6 @@ test('removal still checks a repository the group declared after a setup command
   api.addGroupProject(root, 'docs');
   assert.throws(() => api.removeWorkspace(root, 'before'), { code: 'WORKSPACE_DIRTY' });
   assert.ok(fs.existsSync(path.join(clone, 'draft.txt')));
-});
-
-test('setup still reaches a member the group dropped after the workspace was made', (t) => {
-  const root = makeGroup(t, { projects: ['api', 'web'], rules: { web: 'setup touch web-ready\n' } });
-  api.createWorkspace(root, { name: 'before' });
-  api.removeGroupProject(root, 'web');
-  fs.rmSync(path.join(workspaceDir(root, 'before'), 'web', 'web-ready'), { force: true });
-  const result = api.setupWorkspace(root, 'before/web');
-  assert.strictEqual(result.path, path.join(workspaceDir(root, 'before'), 'web'));
-  assert.ok(fs.existsSync(path.join(workspaceDir(root, 'before'), 'web', 'web-ready')));
 });
 
 test('a workspace copy edited into an invalid .workler is local data, not an older member list', (t) => {

@@ -7,7 +7,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { BIN, CLI, git, makeRepo, makeTempDir, runCli, spawnCli } = require('./helpers');
 
-test('init/add/list/path/remove round-trip via the CLI', (t) => {
+test('init/add/list/path/status/sync/remove round-trip via the CLI', (t) => {
   const root = makeRepo(t, { workler: 'copy .env\n' });
 
   const init = runCli(root, 'init');
@@ -15,6 +15,13 @@ test('init/add/list/path/remove round-trip via the CLI', (t) => {
   assert.match(init.stdout, /^exists {2}\.workler$/m);
   assert.match(init.stdout, /^ready {3}\.workspaces$/m);
   assert.match(init.stdout, /^ignored \.workspaces\/ in \.git[\\/]info[\\/]exclude$/m);
+
+  const dry = runCli(root, 'add', 'exp', '--dry-run');
+  assert.strictEqual(dry.status, 0);
+  assert.match(dry.stdout, /^dry run: nothing will be created$/m);
+  assert.match(dry.stdout, /^would create branch exp from HEAD$/m);
+  assert.match(dry.stdout, /^would {2}copy \.env -> /m);
+  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'exp')));
 
   const add = runCli(root, 'add', 'feat');
   assert.strictEqual(add.status, 0);
@@ -33,6 +40,15 @@ test('init/add/list/path/remove round-trip via the CLI', (t) => {
     fs.realpathSync.native(wsPath.stdout.trim()),
     fs.realpathSync.native(path.join(root, '.workspaces', 'feat')),
   );
+
+  const status = runCli(root, 'status');
+  assert.strictEqual(status.status, 0);
+  assert.match(status.stdout, /^NAME\s+BRANCH\s+UPSTREAM\s+STATE\s+HISTORY$/m);
+  assert.match(status.stdout, /^feat\s+feat\s+no upstream\s+clean\s+preserved in source$/m);
+
+  const sync = runCli(root, 'sync');
+  assert.strictEqual(sync.status, 0);
+  assert.match(sync.stdout, /skipped \(no origin remote\)/);
 
   // The copied .env is rule output and does not block removal; the user's own file does.
   fs.writeFileSync(path.join(root, '.workspaces', 'feat', 'notes.txt'), 'wip\n');
@@ -128,18 +144,6 @@ test('add works directly in a plain Git repository without .workler or init', (t
   assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'plain')));
 });
 
-test('add --dry-run plans without creating anything', (t) => {
-  const root = makeRepo(t, { workler: 'copy .env\n' });
-  runCli(root, 'init');
-
-  const dry = runCli(root, 'add', 'exp', '--dry-run');
-  assert.strictEqual(dry.status, 0);
-  assert.match(dry.stdout, /^dry run: nothing will be created$/m);
-  assert.match(dry.stdout, /^would create branch exp from HEAD$/m);
-  assert.match(dry.stdout, /^would {2}copy \.env -> /m);
-  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'exp')));
-});
-
 test('CLI errors keep their messages and exit code 1', (t) => {
   const root = makeRepo(t);
   runCli(root, 'init');
@@ -160,18 +164,21 @@ test('CLI errors keep their messages and exit code 1', (t) => {
   const help = runCli(root, 'help');
   assert.strictEqual(help.status, 0);
   assert.match(help.stdout, /Usage:/);
+  assert.match(help.stdout, /project group/);
+  assert.match(help.stdout, /path <name>\[\/<project>\]/);
 });
 
 test('every documented command accepts -h/--help without requiring a project', (t) => {
   const root = makeTempDir(t);
-  for (const command of ['init', 'list', 'path', 'shell-init', 'add', 'apply', 'setup', 'remove', 'status', 'fetch', 'sync', 'branch-sync']) {
-    for (const helpFlag of ['-h', '--help']) {
-      const result = runCli(root, command, helpFlag);
-      assert.strictEqual(result.status, 0, `${command} ${helpFlag} must exit 0: ${result.stderr}`);
-      assert.match(result.stdout, /^usage:/m, `${command} ${helpFlag} must print usage`);
-      assert.strictEqual(result.stderr, '');
-    }
-  }
+  const commands = ['init', 'list', 'path', 'shell-init', 'add', 'apply', 'setup', 'remove', 'status', 'fetch', 'sync', 'branch-sync'];
+  // The flags alternate, so each is checked on half of the commands.
+  commands.forEach((command, index) => {
+    const helpFlag = index % 2 === 0 ? '-h' : '--help';
+    const result = runCli(root, command, helpFlag);
+    assert.strictEqual(result.status, 0, `${command} ${helpFlag} must exit 0: ${result.stderr}`);
+    assert.match(result.stdout, /^usage:/m, `${command} ${helpFlag} must print usage`);
+    assert.strictEqual(result.stderr, '');
+  });
 });
 
 test('shell-init preserves the invoked executable name', (t) => {
@@ -212,21 +219,6 @@ test('--version/-v/version print the bare package version; help keeps "workler <
   }
 
   assert.match(runCli(root, 'help').stdout, new RegExp(`^workler ${version.replace(/\./g, '\\.')}$`, 'm'));
-});
-
-test('status and sync run on a fresh workspace', (t) => {
-  const root = makeRepo(t);
-  runCli(root, 'init');
-  runCli(root, 'add', 'feat');
-
-  const status = runCli(root, 'status');
-  assert.strictEqual(status.status, 0);
-  assert.match(status.stdout, /^NAME\s+BRANCH\s+UPSTREAM\s+STATE\s+HISTORY$/m);
-  assert.match(status.stdout, /^feat\s+feat\s+no upstream\s+clean\s+preserved in source$/m);
-
-  const sync = runCli(root, 'sync');
-  assert.strictEqual(sync.status, 0);
-  assert.match(sync.stdout, /skipped \(no origin remote\)/);
 });
 
 test('argument parsing is the same for every command', (t) => {

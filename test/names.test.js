@@ -40,42 +40,42 @@ const INVALID_NAMES = [
   ['trailing.', 'Windows strips a trailing dot'],
 ];
 
-for (const [name, why] of INVALID_NAMES) {
-  test(`add rejects the workspace name ${JSON.stringify(name)} (${why}) and leaves no clone`, (t) => {
-    const root = makeProject(t);
-
+test('add rejects every invalid workspace name and leaves no clone', (t) => {
+  const root = makeProject(t);
+  for (const [name, why] of INVALID_NAMES) {
+    const label = `${JSON.stringify(name)} (${why})`;
     assert.throws(
       () => api.createWorkspace(root, { name }),
       (error) => {
-        assert.strictEqual(error.name, 'WorklerError');
-        assert.strictEqual(error.code, 'INVALID_NAME', `expected INVALID_NAME, got ${error.code}: ${error.message}`);
+        assert.strictEqual(error.name, 'WorklerError', label);
+        assert.strictEqual(error.code, 'INVALID_NAME', `${label}: expected INVALID_NAME, got ${error.code}: ${error.message}`);
         return true;
       },
+      `${label} was accepted`,
     );
-
-    assert.deepStrictEqual(worktreeEntries(root), [], 'no clone may be left behind');
-  });
-}
+    assert.deepStrictEqual(worktreeEntries(root), [], `${label}: no clone may be left behind`);
+  }
+});
 
 // With --branch the workspace name only has to be a directory name; the branch is checked on its own.
 const INVALID_BRANCHES = ['a..b', 'foo.lock', 'has space', 'tilde~1', 'HEAD', '@', '-dash', 'at@{brace', ''];
 
-for (const branch of INVALID_BRANCHES) {
-  test(`add --branch ${JSON.stringify(branch)} is rejected and leaves no clone`, (t) => {
-    const root = makeProject(t);
-
+test('add --branch rejects every invalid branch name and leaves no clone', (t) => {
+  const root = makeProject(t);
+  for (const branch of INVALID_BRANCHES) {
+    const label = JSON.stringify(branch);
     assert.throws(
       () => api.createWorkspace(root, { name: 'ws', branch }),
       (error) => {
-        assert.strictEqual(error.code, 'INVALID_NAME', `expected INVALID_NAME, got ${error.code}: ${error.message}`);
-        assert.match(error.message, /--branch/);
+        assert.strictEqual(error.code, 'INVALID_NAME', `${label}: expected INVALID_NAME, got ${error.code}: ${error.message}`);
+        assert.match(error.message, /--branch/, label);
         return true;
       },
+      `${label} was accepted`,
     );
-
-    assert.deepStrictEqual(worktreeEntries(root), []);
-  });
-}
+    assert.deepStrictEqual(worktreeEntries(root), [], label);
+  }
+});
 
 test('a base ref that cannot be resolved fails before cloning', (t) => {
   const root = makeProject(t);
