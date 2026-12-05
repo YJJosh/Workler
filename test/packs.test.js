@@ -147,6 +147,13 @@ test('foreign .keep files stay, and partial clones and other volumes are skipped
 
   const partial = api.createWorkspace(root, { name: 'partial', setup: false });
   git(partial.path, 'config', 'remote.origin.promisor', 'true');
+  // A workspace that cannot share packs takes the plain fetch, whose automatic maintenance detaches and can
+  // still be writing in its .git while the test's temporary folders are removed.
+  const noAutoMaintenance = (repo) => {
+    git(repo, 'config', 'maintenance.auto', 'false');
+    git(repo, 'config', 'gc.auto', '0');
+  };
+  noAutoMaintenance(partial.path);
   const keeps = (repo) => fs.readdirSync(packDir(repo)).filter((name) => name.endsWith('.keep')).sort();
   const partialKeeps = keeps(partial.path);
   pushManyObjects(t, remote, 'batch2');
@@ -161,8 +168,8 @@ test('foreign .keep files stay, and partial clones and other volumes are skipped
     return;
   }
   const folder = fs.mkdtempSync(path.join(volume, 'workler-test-'));
-  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
-  api.createWorkspace(root, { name: 'far', target: path.join(fs.realpathSync.native(folder), 'far'), setup: false });
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  noAutoMaintenance(api.createWorkspace(root, { name: 'far', target: path.join(fs.realpathSync.native(folder), 'far'), setup: false }).path);
   pushManyObjects(t, remote, 'batch3');
   const far = runCli(root, 'fetch');
   assert.strictEqual(far.status, 0, far.stderr);
