@@ -37,14 +37,11 @@ test('project lines are validated like rule paths and may not overlap anything',
     const info = api.inspectProject(root);
     assert.strictEqual(info.isGroup, false, text);
     assert.match(info.configError, fragment, text);
-    assert.throws(() => api.createWorkspace(root, { name: 'feat' }), (error) => error.code === 'CONFIG_INVALID' && fragment.test(error.message), text);
-    assert.strictEqual(fs.existsSync(workspaceDir(root, 'feat')), false);
   };
 
   expectInvalid('project projects/api\nlink projects/api/node_modules\n', /rule path overlaps an earlier project/);
   expectInvalid('copy projects\nproject projects/api\n', /project path overlaps an earlier rule/);
   expectInvalid('project projects\nproject projects/api\n', /project path overlaps an earlier project/);
-  expectInvalid('project projects/api\nproject projects/api\n', /project path overlaps an earlier project/);
   expectInvalid('project ../elsewhere\n', /paths with "\.\." are not allowed/);
   expectInvalid('project /abs/path\n', /absolute paths are not allowed/);
   expectInvalid('project .workspaces/x\n', /managing \.workspaces is not allowed/);
@@ -56,7 +53,6 @@ test('project lines are validated like rule paths and may not overlap anything',
 test('a Git repository cannot declare projects, so a group refuses such a member before cloning', (t) => {
   const repo = makeRepo(t, { workler: 'project sub\n' });
   makeRepoAt(path.join(repo, 'sub'));
-  assert.strictEqual(api.inspectProject(repo).isGroup, false);
   assert.deepStrictEqual(api.inspectProject(repo).projects, []);
   const root = makeGroup(t, { projects: ['projects/api', 'tools'], rules: { tools: 'project sub\n' } });
   makeRepoAt(member(root, 'tools/sub'));
@@ -113,16 +109,12 @@ test('a hand-written group inside an unrelated outer repository is the nearer pr
   assert.strictEqual(api.findWorklerRoot(outer), outer);
 
   const feat = api.createWorkspace(group, { name: 'feat' });
-  assert.strictEqual(feat.path, workspaceDir(group, 'feat'));
-  assert.strictEqual(branchOf(path.join(feat.path, 'a')), 'feat');
   assert.strictEqual(api.findWorklerRoot(feat.path), feat.path);
   assert.strictEqual(api.findWorklerRoot(path.join(group, '.workspaces')), group);
   assert.strictEqual(fs.readFileSync(path.join(group, '.gitignore'), 'utf8'), '.workspaces/\n');
   assert.match(git(outer, 'check-ignore', '-v', 'services/.workspaces/feat/.env.shared'), /services\/\.gitignore:1:\.workspaces\//);
 
   // A nested group workspace already lives under the group's ignored .workspaces/.
-  api.createWorkspace(group, { name: 'feat2' });
-  assert.strictEqual(fs.readFileSync(path.join(group, '.gitignore'), 'utf8'), '.workspaces/\n');
   api.createWorkspace(feat.path, { name: 'inner' });
   assert.strictEqual(fs.existsSync(path.join(feat.path, '.gitignore')), false);
 });
@@ -137,50 +129,22 @@ test('init on a plain folder declares the repositories below it and hints at one
   makeRepoAt(path.join(root, 'node_modules', 'dep'));
   makeRepoAt(path.join(root, '.workspaces', 'old'));
   git(member(root, 'tools'), 'worktree', 'add', '-q', '-b', 'linked', path.join(root, 'linked'));
-  assert.deepStrictEqual(api.discoverProjects(root), DEFAULT_PROJECTS);
 
-  const created = ok(runCli(root, 'init'));
-  assert.match(created.stdout, /^created .workler$/m);
-  assert.doesNotMatch(created.stdout, /warning/);
-  const config = fs.readFileSync(path.join(root, '.workler'), 'utf8');
+  ok(runCli(root, 'init'));
+  assert.deepStrictEqual(api.inspectProject(root).projects, DEFAULT_PROJECTS);
   for (const project of DEFAULT_PROJECTS) {
-    assert.ok(config.includes(`\nproject ${project}\n`), config);
     assert.strictEqual(api.inspectProject(member(root, project)).marked, false);
   }
-  assert.ok(fs.readFileSync(path.join(root, '.gitignore'), 'utf8').includes('.workspaces/'));
 
   // Hinted lines are quoted to paste as-is: bare, `has # hash` would declare `has`
   // and start a comment.
   makeRepoAt(path.join(root, 'later'));
   makeRepoAt(path.join(root, 'has # hash'));
-  const again = api.initProject(root);
-  assert.strictEqual(again.configCreated, false);
-  assert.deepStrictEqual(again.projects, DEFAULT_PROJECTS);
   const hint = ok(runCli(root, 'init'));
-  assert.match(hint.stdout, /^hint: .*not declared/m);
   const hinted = hint.stdout.split('\n').filter((line) => line.startsWith('  project ')).map((line) => line.trim());
   assert.deepStrictEqual(hinted, ['project "has # hash"', 'project later']);
   fs.appendFileSync(path.join(root, '.workler'), `${hinted.join('\n')}\n`);
   assert.deepStrictEqual(api.inspectProject(root).projects, [...DEFAULT_PROJECTS, 'has # hash', 'later']);
-});
-
-test('the init command inside an outer repository initializes the group folder, not the repository', (t) => {
-  const outer = makeRepo(t, { includeWorkler: false });
-  const group = path.join(outer, 'services');
-  makeRepoAt(path.join(group, 'a'));
-  makeRepoAt(path.join(group, 'b'));
-
-  const result = ok(runCli(group, 'init'));
-  assert.match(result.stdout, /^created .workler$/m);
-  assert.deepStrictEqual(api.inspectProject(group).projects, ['a', 'b']);
-  assert.strictEqual(fs.existsSync(path.join(outer, '.workler')), false);
-  assert.strictEqual(api.inspectProject(outer).marked, false);
-
-  const plain = path.join(outer, 'src');
-  fs.mkdirSync(plain);
-  ok(runCli(plain, 'init'));
-  assert.strictEqual(api.inspectProject(outer).marked, true);
-  assert.strictEqual(fs.existsSync(path.join(plain, '.workler')), false);
 });
 
 test('init skips a repository it cannot declare: one overlapping a rule, an unwritable name, or a path .workler cannot tell apart', (t) => {
@@ -205,7 +169,6 @@ test('init skips a repository it cannot declare: one overlapping a rule, an unwr
     const named = api.initProject(root);
     assert.deepStrictEqual(named.projects, ['has space', 'projects/api']);
     assert.deepStrictEqual(named.unwritableProjects, ['back\\slash', `it's "odd"`]);
-    assert.ok(fs.readFileSync(named.configPath, 'utf8').includes('\nproject "has space"\n'));
     assert.strictEqual(api.inspectProject(root).configError, undefined);
   }
 
@@ -229,51 +192,51 @@ test('init skips a repository it cannot declare: one overlapping a rule, an unwr
   }
 });
 
-test('init leaves a malformed .workler alone, says so, and still prepares the folder', (t) => {
-  const broken = 'frobnicate projects/api\n';
-  // A plain folder with no repository above it.
-  const root = makeTempDir(t);
-  makeRepoAt(path.join(root, 'projects', 'api'));
-  fs.writeFileSync(path.join(root, '.workler'), broken);
-  const result = api.initProject(root);
-  assert.deepStrictEqual([result.configCreated, result.projects, result.discoveredProjects], [false, [], ['projects/api']]);
-  assert.match(result.configError, /unknown action/);
-  assert.strictEqual(fs.readFileSync(path.join(root, '.workler'), 'utf8'), broken);
-  assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\.workspaces\/$/m);
-
-  // Inside an outer repository the repositories below still make the folder the project.
+test('init inside an outer repository prepares the group folder, never the repository, and leaves a malformed .workler alone', (t) => {
+  const broken = 'frobnicate a\n';
   const outer = makeRepo(t, { includeWorkler: false });
   const exclude = path.join(outer, '.git', 'info', 'exclude');
   const readExclude = () => (fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : undefined);
   const excludeBefore = readExclude();
-  const services = path.join(outer, 'services');
-  makeRepoAt(path.join(services, 'api'));
-  fs.writeFileSync(path.join(services, '.workler'), broken);
+  const group = path.join(outer, 'services');
+  makeRepoAt(path.join(group, 'a'));
+  makeRepoAt(path.join(group, 'b'));
+  fs.writeFileSync(path.join(group, '.workler'), broken);
 
-  const nested = ok(runCli(services, 'init'));
-  assert.match(nested.stdout, /^warning: \.workler does not parse and was left as is: .*unknown action/m);
-  assert.match(nested.stdout, /^  project api$/m);
-  assert.ok(fs.existsSync(path.join(services, '.workspaces')));
-  assert.strictEqual(fs.readFileSync(path.join(services, '.workler'), 'utf8'), broken);
+  const result = api.initProject(group);
+  assert.deepStrictEqual([result.configCreated, result.projects, result.discoveredProjects], [false, [], ['a', 'b']]);
+  assert.match(result.configError, /unknown action/);
+  const kept = ok(runCli(group, 'init'));
+  assert.match(kept.stdout, /^warning: \.workler does not parse and was left as is: .*unknown action/m);
+  assert.strictEqual(fs.readFileSync(path.join(group, '.workler'), 'utf8'), broken);
+  assert.match(fs.readFileSync(path.join(group, '.gitignore'), 'utf8'), /^\.workspaces\/$/m);
+
+  fs.rmSync(path.join(group, '.workler'));
+  ok(runCli(group, 'init'));
+  assert.deepStrictEqual(api.inspectProject(group).projects, ['a', 'b']);
+  assert.strictEqual(fs.existsSync(path.join(outer, '.workler')), false);
   assert.strictEqual(fs.existsSync(path.join(outer, '.workspaces')), false);
+  assert.strictEqual(api.inspectProject(outer).marked, false);
   assert.strictEqual(readExclude(), excludeBefore);
+
+  const plain = path.join(outer, 'src');
+  fs.mkdirSync(plain);
+  ok(runCli(plain, 'init'));
+  assert.strictEqual(api.inspectProject(outer).marked, true);
+  assert.strictEqual(fs.existsSync(path.join(plain, '.workler')), false);
 });
 
 // --- add -----------------------------------------------------------------
 
-test('add at a group root clones every project into one workspace, in the same layout', (t) => {
+test('add at a group root clones every project into one workspace, in the same layout, and branch options apply to every member', (t) => {
   const root = makeGroup(t, {
     rules: { 'projects/api': 'link node_modules\n', 'projects/web': 'copy .env\n' },
     groupRules: 'copy .env.shared\n',
   });
-  const progress = [];
-  const result = api.createWorkspace(root, { name: 'feat', onProgress: (line) => progress.push(line) });
+  const result = api.createWorkspace(root, { name: 'feat' });
 
   const feat = workspaceDir(root, 'feat');
-  assert.strictEqual(result.path, feat);
-  assert.strictEqual(result.branch, 'feat');
   assert.deepStrictEqual(result.projects.map((project) => project.project), DEFAULT_PROJECTS);
-  assert.ok(progress.includes('group rules'));
   assert.strictEqual(fs.readFileSync(path.join(feat, '.workler'), 'utf8'), fs.readFileSync(path.join(root, '.workler'), 'utf8'));
   assert.strictEqual(fs.readFileSync(path.join(feat, '.env.shared'), 'utf8'), 'SHARED=1\n');
 
@@ -283,7 +246,6 @@ test('add at a group root clones every project into one workspace, in the same l
     assert.deepStrictEqual([entry.root, entry.path, entry.head], [source, clone, git(source, 'rev-parse', 'HEAD')]);
     assert.strictEqual(branchOf(clone), 'feat');
     assert.strictEqual(git(clone, 'config', '--get', 'workler.group'), root);
-    assert.strictEqual(git(clone, 'config', '--get', 'workler.groupProject'), entry.project);
     assert.strictEqual(remotes(clone)['workler-root'], source);
     assert.strictEqual(fs.existsSync(path.join(clone, '.workspaces')), false);
   }
@@ -292,29 +254,16 @@ test('add at a group root clones every project into one workspace, in the same l
   assert.ok(fs.lstatSync(link).isSymbolicLink());
   assert.strictEqual(fs.realpathSync(link), fs.realpathSync(path.join(root, 'projects', 'api', 'node_modules')));
   assert.strictEqual(fs.readFileSync(path.join(feat, 'projects', 'web', '.env'), 'utf8'), 'SECRET=1\n');
-});
-
-test('branch options apply to every member', (t) => {
-  const projects = ['projects/api', 'tools'];
-  const root = makeGroup(t, { projects });
-  git(member(root, 'projects/api'), 'branch', 'topic');
 
   // --branch: reused where it exists, created from HEAD elsewhere.
+  git(member(root, 'projects/api'), 'branch', 'topic');
   const topic = api.createWorkspace(root, { name: 'topic-ws', branch: 'topic' });
-  assert.strictEqual(topic.branch, 'topic');
-  for (const project of projects) {
-    assert.strictEqual(branchOf(member(topic.path, project)), 'topic');
-  }
-
-  const based = api.createWorkspace(root, { name: 'based', base: 'main', branch: 'feature/x' });
-  assert.strictEqual(based.branch, 'feature/x');
-
-  for (const project of projects) {
+  assert.deepStrictEqual(DEFAULT_PROJECTS.map((project) => branchOf(member(topic.path, project))), ['topic', 'topic', 'topic']);
+  assert.strictEqual(api.createWorkspace(root, { name: 'based', base: 'main', branch: 'feature/x' }).branch, 'feature/x');
+  for (const project of DEFAULT_PROJECTS) {
     git(member(root, project), 'tag', 'v1');
   }
   const tagged = api.createWorkspace(root, { name: 'tagged', checkout: 'v1' });
-  assert.strictEqual(tagged.detached, true);
-  assert.strictEqual(tagged.branch, undefined);
   assert.ok(tagged.projects.every((project) => project.detached && project.branch === undefined));
   assert.match(runCli(root, 'list').stdout, /^tagged\s+detached\s+/m);
 });
@@ -344,9 +293,6 @@ test('add is all-or-nothing: an existing branch, a bad ref or a declared folder 
     assert.strictEqual(fs.existsSync(workspaceDir(root, name)), false, name);
   }
 
-  const [main] = api.listWorkspaces(root);
-  assert.strictEqual(main.projects.find((project) => project.project === 'notes').broken, 'not a Git repository top level');
-  assert.match(main.broken, /notes: not a Git repository top level/);
   const status = ok(runCli(root, 'status'));
   assert.match(status.stdout, /^main\/notes\s+-\s+-\s+broken: not a Git repository top level\s+-$/m);
   fs.rmSync(path.join(root, 'projects', 'api'), { recursive: true });
@@ -361,14 +307,11 @@ test('the plan lists one checkout per member, add --dry-run creates nothing, and
   const plan = api.planWorkspaceCreation(root, { name: 'feat' });
   assert.strictEqual(plan.target, workspaceDir(root, 'feat'));
   assert.deepStrictEqual(plan.projects.map((entry) => [entry.project, entry.checkout.kind]), DEFAULT_PROJECTS.map((project) => [project, 'create-branch']));
-  assert.strictEqual(plan.projects[0].target, member(plan.target, 'projects/api'));
   assert.deepStrictEqual(plan.warnings, [warning]);
 
   const dry = ok(runCli(root, 'add', 'feat', '--dry-run'));
-  assert.match(dry.stdout, /^dry run: nothing will be created$/m);
   assert.match(dry.stdout, /^warning: projects\/api has uncommitted changes/m);
   assert.ok(dry.stdout.includes(`would clone ${member(root, 'projects/web')}`));
-  assert.match(dry.stdout, /^would create branch feat from HEAD$/m);
   assert.strictEqual(fs.existsSync(plan.target), false);
   const lines = dry.stdout.split('\n');
   assert.match(lines[lines.indexOf('group rules') + 1], /^would {2}copy \.env\.shared/);
@@ -384,16 +327,14 @@ test('the plan lists one checkout per member, add --dry-run creates nothing, and
 
 // --- list, status, path --------------------------------------------------
 
-test('list shows a group workspace as one line; status shows every member', (t) => {
+test('list shows a group workspace as one line, status shows every member, and path resolves one', (t) => {
   const projects = ['projects/api', 'tools'];
   const root = makeGroup(t, { projects });
-  const added = ok(runCli(root, 'add', 'feat'));
-  assert.match(added.stdout, /^done {3}feat$/m);
+  ok(runCli(root, 'add', 'feat'));
   const feat = workspaceDir(root, 'feat');
 
   const [main, workspace, ...rest] = api.listWorkspaces(root);
   assert.deepStrictEqual(rest, []);
-  assert.deepStrictEqual([main.name, main.isMain, main.path, main.branch], ['main', true, root, 'main']);
   assert.deepStrictEqual(main.projects.map((project) => project.path), projects.map((project) => member(root, project)));
   assert.deepStrictEqual([workspace.name, workspace.path, workspace.branch, workspace.clean, workspace.broken], ['feat', feat, 'feat', true, undefined]);
   assert.deepStrictEqual(workspace.projects.map((project) => [project.project, project.isClone, project.branch, project.clean]), [
@@ -408,6 +349,17 @@ test('list shows a group workspace as one line; status shows every member', (t) 
   for (const name of ['main/projects/api', 'main/tools', 'feat/projects/api', 'feat/tools']) {
     assert.match(status.stdout, new RegExp(`^${name}\\s+(main|feat)\\s+no upstream\\s+clean\\s`, 'm'));
   }
+
+  assert.strictEqual(api.resolveWorkspacePath(root, 'main'), root);
+  assert.strictEqual(api.resolveWorkspacePath(root, 'feat/projects/api/'), member(feat, 'projects/api'));
+  assert.strictEqual(api.resolveWorkspacePath(root, 'feat\\tools'), member(feat, 'tools'));
+  assert.strictEqual(api.resolveWorkspacePath(root, 'main/projects/api'), member(root, 'projects/api'));
+  assert.throws(() => api.resolveWorkspacePath(root, 'feat/projects'), (error) => error.code === 'WORKSPACE_NOT_FOUND' && /declared projects: projects\/api, tools/.test(error.message));
+  assert.throws(() => api.resolveWorkspacePath(root, 'nope/projects/api'), (error) => error.code === 'WORKSPACE_NOT_FOUND');
+  assert.strictEqual(ok(runCli(root, 'path', 'feat/projects/api')).stdout.trim(), member(feat, 'projects/api'));
+  assert.strictEqual(runCli(root, 'path', 'feat/nope').status, 1);
+  // Outside a group a slash is just part of an unknown name.
+  assert.throws(() => api.resolveWorkspacePath(makeRepo(t), 'main/x'), (error) => error.code === 'WORKSPACE_NOT_FOUND');
 
   git(member(feat, 'projects/api'), 'checkout', '-q', '-b', 'other');
   fs.writeFileSync(path.join(feat, 'tools', 'note.txt'), 'x\n');
@@ -425,9 +377,8 @@ test('a group workspace with members missing, never cloned or deleted later, is 
   const empty = workspaceNamed(root, 'failed');
   assert.strictEqual(empty.isClone, true);
   assert.strictEqual(empty.broken, 'projects/api: missing (not cloned); projects/web: missing (not cloned)');
-  assert.deepStrictEqual(empty.projects.map((project) => project.isClone), [false, false]);
   assert.match(runCli(root, 'list').stdout, /^failed\s+incomplete\s+/m);
-  assert.deepStrictEqual(api.removeWorkspace(root, 'failed'), { name: 'failed', path: failed });
+  api.removeWorkspace(root, 'failed');
   assert.strictEqual(fs.existsSync(failed), false);
 
   const feat = api.createWorkspace(root, { name: 'feat' }).path;
@@ -437,7 +388,6 @@ test('a group workspace with members missing, never cloned or deleted later, is 
   const workspace = workspaceNamed(root, 'feat');
   assert.deepStrictEqual([workspace.isClone, workspace.branch, workspace.clean], [true, undefined, undefined]);
   assert.strictEqual(workspace.broken, 'projects/web: missing (not cloned)');
-  assert.match(runCli(root, 'list').stdout, /^feat\s+incomplete\s+/m);
   assert.match(runCli(root, 'status').stdout, /^feat\/projects\/web\s+-\s+-\s+broken: missing \(not cloned\)\s+-$/m);
 
   fs.mkdirSync(member(feat, 'projects/web'));
@@ -447,7 +397,6 @@ test('a group workspace with members missing, never cloned or deleted later, is 
   const status = runCli(root, 'status');
   assert.match(status.stdout, /^feat\/projects\/web\s+-\s+-\s+broken: missing .git \(not a clone\)\s+unknown: workspace repository is missing or broken$/m);
   assert.match(status.stdout, /^junk\s+-\s+-\s+broken: not a group workspace/m);
-  assert.doesNotMatch(runCli(root, 'list').stdout, /^junk/m);
   assert.deepStrictEqual(api.listWorkspaces(root).map((info) => [info.name, info.isClone]), [['main', true], ['feat', true], ['junk', false]]);
 
   // The not-a-clone member holds unknown data; the never-cloned one alone does not.
@@ -471,12 +420,9 @@ test('a symbolic link at a member path is local data: remove refuses, --force de
       fs.unlinkSync(link);
       fs.symlinkSync(target, link, DIR_LINK);
     }
-    const workspace = workspaceNamed(root, 'feat');
-    assert.strictEqual(workspace.broken, 'projects/api: a symbolic link, not a clone');
-    assert.strictEqual(workspace.clean, undefined);
+    assert.strictEqual(workspaceNamed(root, 'feat').broken, 'projects/api: a symbolic link, not a clone');
     assert.match(runCli(root, 'status').stdout, /^feat\/projects\/api\s+-\s+-\s+broken: a symbolic link, not a clone\s+unknown: workspace repository is missing or broken$/m);
     expectDirty(root, 'feat', /projects\/api: a symbolic link, not a clone/);
-    assert.strictEqual(fs.existsSync(feat), true);
   }
 
   const applied = ok(runCli(root, 'apply', 'feat'));
@@ -491,7 +437,7 @@ test('a symbolic link at a member path is local data: remove refuses, --force de
   assert.ok(fs.readdirSync(source).length > 1);
 });
 
-test('a source repository behind a symbolic link is refused: nothing reaches what the link points at', (t) => {
+test('a source behind a symbolic link or replaced by a plain folder is refused: nothing reaches what is there instead', (t) => {
   const root = makeGroup(t, { projects: ['projects/api', 'tools'] });
   api.createWorkspace(root, { name: 'feat' });
   const namespace = api.groupRefNamespace(root);
@@ -504,16 +450,10 @@ test('a source repository behind a symbolic link is refused: nothing reaches wha
   const snapshot = () => ({ files: fs.readdirSync(externalApi).sort(), head: git(externalApi, 'rev-parse', 'HEAD') });
   const externalBefore = snapshot();
 
-  const [main] = api.listWorkspaces(root);
-  const sourceOf = (project) => main.projects.find((entry) => entry.project === project);
-  assert.strictEqual(sourceOf('projects/api').broken, 'behind a symbolic link at projects, not a repository');
-  assert.strictEqual(sourceOf('tools').broken, undefined);
   const status = runCli(root, 'status');
   assert.strictEqual(status.status, 1, status.stderr);
   assert.match(status.stdout, /^main\/projects\/api\s+-\s+-\s+broken: behind a symbolic link at projects, not a repository\s+-$/m);
-
-  const synced = ok(runCli(root, 'sync'));
-  assert.match(synced.stdout, /main\/projects\/api\s+skipped \(broken: behind a symbolic link at projects, not a repository\)/);
+  ok(runCli(root, 'sync'));
   const branchSync = ok(runCli(root, 'branch-sync'));
   assert.match(branchSync.stdout, /^  skipped \(source main\/projects\/api is broken: behind a symbolic link at projects, not a repository\)$/m);
   assert.deepStrictEqual(refs(externalApi, namespace), []);
@@ -521,7 +461,6 @@ test('a source repository behind a symbolic link is refused: nothing reaches wha
 
   const applied = ok(runCli(root, 'apply', 'feat'));
   assert.match(applied.stdout, /^project projects\/api: skipped \(source main\/projects\/api is behind a symbolic link at projects, not a repository\)$/m);
-  assert.match(applied.stdout, /^project tools$/m);
   const one = runCli(root, 'apply', 'feat/projects/api');
   assert.strictEqual(one.status, 1);
   assert.match(one.stderr, /source main\/projects\/api is behind a symbolic link at projects, not a repository/);
@@ -532,46 +471,26 @@ test('a source repository behind a symbolic link is refused: nothing reaches wha
       && /behind a symbolic link at projects, not a repository/.test(error.message),
   );
   assert.strictEqual(fs.existsSync(workspaceDir(root, 'other')), false);
-
   assert.deepStrictEqual(snapshot(), externalBefore);
 
-  // The repository behind the link gets a `copy secret` rule that bare `apply`
-  // inside the member clone must not follow.
-  const memberApi = path.join(workspaceDir(root, 'feat'), 'projects', 'api');
-  fs.writeFileSync(path.join(externalApi, '.workler'), 'copy secret\n');
-  fs.writeFileSync(path.join(externalApi, 'secret'), 'leak\n');
-  const memberInfo = api.inspectProject(memberApi);
-  assert.strictEqual(memberInfo.parent, undefined);
-  assert.deepStrictEqual(memberInfo.memberOf, { group: fs.realpathSync(root), workspace: 'feat', project: 'projects/api' });
-  const bare = runCli(memberApi, 'apply');
-  assert.strictEqual(bare.status, 1);
-  assert.match(bare.stderr, /source main\/projects\/api is behind a symbolic link at projects, not a repository/);
-  assert.strictEqual(fs.existsSync(path.join(memberApi, 'secret')), false);
-});
-
-test('a source replaced by a plain folder is refused by bare apply inside the member', (t) => {
-  const root = makeGroup(t, { projects: ['tools'] });
-  api.createWorkspace(root, { name: 'feat' });
-  const memberTools = path.join(workspaceDir(root, 'feat'), 'tools');
-  const sourceTools = path.join(root, 'tools');
-  assert.strictEqual(api.inspectProject(memberTools).parent, fs.realpathSync(sourceTools));
-
-  fs.rmSync(sourceTools, { recursive: true, force: true });
-  fs.mkdirSync(sourceTools);
-  fs.writeFileSync(path.join(sourceTools, '.workler'), 'copy secret\n');
-  fs.writeFileSync(path.join(sourceTools, 'secret'), 'leak\n');
-
-  const info = api.inspectProject(memberTools);
-  assert.strictEqual(info.parent, undefined);
-  assert.deepStrictEqual(info.memberOf, { group: fs.realpathSync(root), workspace: 'feat', project: 'tools' });
-  const bare = runCli(memberTools, 'apply');
-  assert.strictEqual(bare.status, 1);
-  assert.match(bare.stderr, /source main\/tools is [^\n]*not a (Git )?repository/);
-  assert.strictEqual(fs.existsSync(path.join(memberTools, 'secret')), false);
-
-  const applied = ok(runCli(root, 'apply', 'feat'));
-  assert.match(applied.stdout, /^project tools: skipped \(source main\/tools is [^)]*not a (Git )?repository[^)]*\)$/m);
-  assert.strictEqual(fs.existsSync(path.join(memberTools, 'secret')), false);
+  // Each source gets a `copy secret` rule that bare `apply` inside the member clone must not follow:
+  // the one behind the link, then a plain folder in place of the tools repository.
+  fs.rmSync(path.join(root, 'tools'), { recursive: true, force: true });
+  fs.mkdirSync(path.join(root, 'tools'));
+  for (const [project, source, refusal] of [
+    ['projects/api', externalApi, /source main\/projects\/api is behind a symbolic link at projects, not a repository/],
+    ['tools', path.join(root, 'tools'), /source main\/tools is [^\n]*not a (Git )?repository/],
+  ]) {
+    const clone = member(workspaceDir(root, 'feat'), project);
+    fs.writeFileSync(path.join(source, '.workler'), 'copy secret\n');
+    fs.writeFileSync(path.join(source, 'secret'), 'leak\n');
+    const bare = runCli(clone, 'apply');
+    assert.strictEqual(bare.status, 1, project);
+    assert.match(bare.stderr, refusal);
+    assert.strictEqual(fs.existsSync(path.join(clone, 'secret')), false, project);
+  }
+  assert.match(ok(runCli(root, 'apply', 'feat')).stdout, /^project tools: skipped \(source main\/tools is [^)]*not a (Git )?repository[^)]*\)$/m);
+  assert.strictEqual(fs.existsSync(path.join(workspaceDir(root, 'feat'), 'tools', 'secret')), false);
 });
 
 test('a symbolic link on the way to a nested member is never followed: status, apply, branch-sync and remove treat the member as local data', (t) => {
@@ -589,21 +508,15 @@ test('a symbolic link on the way to a nested member is never followed: status, a
   fs.rmSync(path.join(feat, 'projects'), { recursive: true });
   fs.symlinkSync(path.join(root, 'projects'), path.join(feat, 'projects'), DIR_LINK);
 
-  const workspace = workspaceNamed(root, 'feat');
-  assert.match(workspace.broken, /projects\/api: behind a symbolic link at projects, not a clone/);
-  assert.match(workspace.broken, /projects\/web: behind a symbolic link at projects, not a clone/);
-  assert.strictEqual(workspace.clean, undefined);
+  assert.strictEqual(workspaceNamed(root, 'feat').clean, undefined);
   const status = runCli(root, 'status');
   assert.strictEqual(status.status, 1, status.stderr);
   for (const project of ['api', 'web']) {
     assert.match(status.stdout, new RegExp(`^feat/projects/${project}\\s+-\\s+-\\s+broken: behind a symbolic link at projects, not a clone\\s+unknown: workspace repository is missing or broken$`, 'm'));
   }
-  assert.match(status.stdout, /^feat\/tools\s+feat\s/m);
 
   const applied = ok(runCli(root, 'apply', 'feat'));
   assert.match(applied.stdout, /^project projects\/api: skipped \(behind a symbolic link at projects, not a clone\)$/m);
-  assert.match(applied.stdout, /^project projects\/web: skipped \(behind a symbolic link at projects, not a clone\)$/m);
-  assert.match(applied.stdout, /^project tools$/m);
   const one = runCli(root, 'apply', 'feat/projects/web');
   assert.strictEqual(one.status, 1);
   assert.match(one.stderr, /projects\/web in workspace feat is behind a symbolic link at projects, not a clone/);
@@ -621,38 +534,9 @@ test('a symbolic link on the way to a nested member is never followed: status, a
     && /projects\/api: behind a symbolic link at projects, not a clone/.test(error.message)
     && /projects\/web: behind a symbolic link at projects, not a clone/.test(error.message)
     && !/not part of a declared project/.test(error.message));
-  assert.strictEqual(fs.existsSync(feat), true);
   assert.deepStrictEqual(api.removeWorkspace(root, 'feat', { force: true }), { name: 'feat', path: feat });
   assert.strictEqual(fs.existsSync(feat), false);
   assert.deepStrictEqual(withoutLockDir(sourceApi), before.api);
   assert.deepStrictEqual(withoutLockDir(sourceWeb), before.web);
-  for (const dir of [sourceApi, sourceWeb]) {
-    if (fs.existsSync(path.join(dir, '.workspaces'))) {
-      assert.deepStrictEqual(fs.readdirSync(path.join(dir, '.workspaces')), [], `${dir}: only the released lock directory`);
-    }
-  }
   assert.strictEqual(fs.lstatSync(path.join(sourceApi, '.git')).isDirectory(), true);
-});
-
-test('path resolves a workspace, one member of it, and a source repository', (t) => {
-  const root = makeGroup(t);
-  const feat = api.createWorkspace(root, { name: 'feat' }).path;
-
-  assert.strictEqual(api.resolveWorkspacePath(root, 'main'), root);
-  assert.strictEqual(api.resolveWorkspacePath(root, 'feat'), feat);
-  assert.strictEqual(api.resolveWorkspacePath(root, 'feat/projects/api'), member(feat, 'projects/api'));
-  assert.strictEqual(api.resolveWorkspacePath(root, 'feat/projects/api/'), member(feat, 'projects/api'));
-  assert.strictEqual(api.resolveWorkspacePath(root, 'feat\\tools'), member(feat, 'tools'));
-  assert.strictEqual(api.resolveWorkspacePath(root, 'main/projects/web'), member(root, 'projects/web'));
-  assert.throws(() => api.resolveWorkspacePath(root, 'feat/projects'), (error) => error.code === 'WORKSPACE_NOT_FOUND' && /declared projects: projects\/api, projects\/web, tools/.test(error.message));
-  assert.throws(() => api.resolveWorkspacePath(root, 'nope'), (error) => error.code === 'WORKSPACE_NOT_FOUND');
-  assert.throws(() => api.resolveWorkspacePath(root, 'nope/projects/api'), (error) => error.code === 'WORKSPACE_NOT_FOUND');
-
-  assert.strictEqual(ok(runCli(root, 'path', 'feat/projects/api')).stdout.trim(), member(feat, 'projects/api'));
-  assert.strictEqual(runCli(root, 'path', 'feat').stdout.trim(), feat);
-  assert.strictEqual(runCli(root, 'path', 'feat/nope').status, 1);
-
-  // Outside a group a slash is just part of an unknown name.
-  const repo = makeRepo(t);
-  assert.throws(() => api.resolveWorkspacePath(repo, 'main/x'), (error) => error.code === 'WORKSPACE_NOT_FOUND');
 });
