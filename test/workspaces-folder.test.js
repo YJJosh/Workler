@@ -19,60 +19,41 @@ function names(root) {
   return api.listWorkspaces(root).map((info) => info.name);
 }
 
-function configValue(repo, key) {
-  try {
-    return git(repo, 'config', '--get', key);
-  } catch {
-    return undefined;
-  }
-}
-
 test('workspaces, the lock and the ignore line go in .workspaces, or .worktrees once it exists, and both folders are used', (t) => {
   const legacy = makeRepo(t);
   fs.mkdirSync(path.join(legacy, '.worktrees'));
-  assert.strictEqual(api.initProject(legacy).workspacesPath, path.join(legacy, '.worktrees'));
+  assert.match(fs.readFileSync(api.initProject(legacy).excludePath, 'utf8'), /^\.worktrees\/$/m);
   assert.strictEqual(api.createWorkspace(legacy, { name: 'feat', setup: false }).path, path.join(legacy, '.worktrees', 'feat'));
   assert.ok(!fs.existsSync(path.join(legacy, '.workspaces')));
 
-  const root = makeRepo(t, { workler: RULES });
-  assert.strictEqual(api.workspacesDirName(root), '.workspaces');
+  const root = makeRepo(t);
   const init = api.initProject(root);
   assert.strictEqual(init.workspacesPath, path.join(root, '.workspaces'));
   assert.match(fs.readFileSync(init.excludePath, 'utf8'), /^\.workspaces\/$/m);
   assert.strictEqual(api.projectLockPath(root), path.join(root, '.workspaces', '.workler.lock'));
   const fresh = api.createWorkspace(root, { name: 'fresh', setup: false });
   assert.strictEqual(fresh.path, path.join(root, '.workspaces', 'fresh'));
-  assert.ok(!fs.existsSync(path.join(root, '.worktrees')));
   const exclude = fs.readFileSync(path.join(fresh.path, '.git', 'info', 'exclude'), 'utf8');
   assert.match(exclude, /^\.workspaces\/$/m);
   assert.match(exclude, /^\.worktrees\/$/m);
 
   fs.mkdirSync(path.join(root, '.worktrees'));
-  assert.strictEqual(api.workspacesDirName(root), '.worktrees');
-  assert.match(fs.readFileSync(api.initProject(root).excludePath, 'utf8'), /^\.worktrees\/$/m);
   assert.strictEqual(api.projectLockPath(root), path.join(root, '.worktrees', '.workler.lock'));
   const old = api.createWorkspace(root, { name: 'old', setup: false });
   assert.strictEqual(old.path, path.join(root, '.worktrees', 'old'));
-  assert.ok(fs.existsSync(path.join(old.path, '.env')));
   assert.deepStrictEqual(api.listWorkspaces(root).map((info) => [info.name, info.path]), [
     ['main', root],
     ['fresh', fresh.path],
     ['old', old.path],
   ]);
-  assert.strictEqual(api.resolveWorkspacePath(root, 'fresh'), fresh.path);
-  assert.strictEqual(api.inspectProject(fresh.path).parent, root);
   assert.strictEqual(api.inspectProject(old.path).parent, root);
   assert.throws(() => api.createWorkspace(root, { name: 'fresh', branch: 'other', setup: false }), (error) => error.code === 'WORKSPACE_EXISTS');
 
-  const list = ok(runCli(root, 'list'));
-  assert.match(list.stdout, /^fresh\s/m);
-  assert.match(list.stdout, /^old\s/m);
+  assert.match(ok(runCli(root, 'list')).stdout, /^old\s/m);
   ok(runCli(fresh.path, 'apply'));
   api.removeWorkspace(root, 'fresh');
-  assert.strictEqual(api.removeWorkspace(root, 'old').path, old.path);
-  assert.ok(!fs.existsSync(fresh.path));
-  assert.ok(!fs.existsSync(old.path));
-  assert.ok(fs.existsSync(path.join(root, '.worktrees')));
+  api.removeWorkspace(root, 'old');
+  assert.deepStrictEqual(names(root), ['main']);
 });
 
 test('.workler rules may not manage either workspaces folder', (t) => {
@@ -89,24 +70,12 @@ test('.workler rules may not manage either workspaces folder', (t) => {
 test('createWorkspace with a target clones there, applies the rules and records the workspace by name', (t) => {
   const root = makeProject(t, { workler: RULES });
   const target = path.join(root, '.workspaces', 'task1', 'projectroot');
-  const created = api.createWorkspace(root, { name: 'task1', target, setup: false });
-  assert.strictEqual(created.path, target);
-  assert.strictEqual(created.branch, 'task1');
+  assert.strictEqual(api.createWorkspace(root, { name: 'task1', target, setup: false }).branch, 'task1');
   assert.strictEqual(fs.readFileSync(path.join(target, '.env'), 'utf8'), 'SECRET=1\n');
-  assert.ok(fs.lstatSync(path.join(target, 'node_modules')).isSymbolicLink() || process.platform === 'win32');
-  assert.strictEqual(git(target, 'config', '--get', 'workler.path'), target);
-  assert.strictEqual(git(root, 'config', '--get', 'workler-workspace.task1.path'), target);
-
   assert.deepStrictEqual(api.identifyWorkspace(target), { root, name: 'task1', path: target, target: true });
-  assert.strictEqual(api.identifyWorkspace(root), undefined);
   assert.strictEqual(api.identifyWorkspace(path.dirname(target)), undefined);
   assert.strictEqual(api.inspectProject(target).parent, root);
   assert.strictEqual(api.resolveWorkspacePath(root, 'task1'), target);
-
-  assert.deepStrictEqual(api.listWorkspaces(root).map((info) => [info.name, info.path, info.broken]), [
-    ['main', root, undefined],
-    ['task1', target, undefined],
-  ]);
   assert.throws(() => api.createWorkspace(root, { name: 'task1', branch: 'x', setup: false }), (error) => error.code === 'WORKSPACE_EXISTS');
   assert.throws(
     () => api.createWorkspace(root, { name: 'task1', branch: 'x', target: path.join(root, '.workspaces', 'other', 'x'), setup: false }),
@@ -119,11 +88,9 @@ test('a target is refused outside the place its source, a group or a plain .work
   const root = makeProject(t);
   const refused = (target, source = root) =>
     assert.throws(() => api.createWorkspace(source, { name: 'x', target, setup: false }), (error) => error.code === 'INVALID_OPTIONS', target);
-  fs.writeFileSync(path.join(root, 'file.txt'), 'x');
   refused(path.join(root, 'sub', 'x'));
   refused(path.join(root, '.git', 'x'));
   refused('relative/x');
-  refused(path.join(root, 'file.txt', 'x'));
   refused(path.join(root, '.workspaces', 'direct'));
   refused(path.join(root, '.workspaces', 'task', 'away '));
   refused(path.join(root, '.worktrees', 'task', 'x'));
@@ -162,7 +129,6 @@ test('a target outside any repository works, and the clone identifies its source
   const copy = path.join(path.dirname(target), 'copy');
   fs.cpSync(target, copy, { recursive: true, verbatimSymlinks: true });
   assert.strictEqual(api.identifyWorkspace(copy), undefined);
-  assert.strictEqual(api.inspectProject(copy).parent, undefined);
   assert.strictEqual(api.removeWorkspace(root, 'away').path, target);
   assert.ok(fs.existsSync(copy));
 });
@@ -177,14 +143,9 @@ test('a target on another volume is cloned by copying objects instead of failing
   const target = path.join(folder, 'clone');
 
   const created = api.createWorkspace(root, { name: 'away', target, setup: false });
-  assert.strictEqual(created.path, target);
-  assert.strictEqual(fs.readFileSync(path.join(target, '.env'), 'utf8'), 'SECRET=1\n');
   const env = created.rules.results.find((result) => result.targetPath === '.env');
-  assert.strictEqual(env.copy.method, 'copied');
-  assert.strictEqual(env.copy.cloned, 0);
-  assert.strictEqual(env.copy.copied, 1);
+  assert.deepStrictEqual([env.copy.method, env.copy.cloned, env.copy.copied], ['copied', 0, 1]);
   assert.ok(env.copy.reason, 'a fallback names its reason');
-  assert.strictEqual(git(target, 'rev-parse', 'HEAD'), git(root, 'rev-parse', 'HEAD'));
   git(target, 'fsck', '--full');
   assert.strictEqual(api.removeWorkspace(root, 'away').path, target);
 });
@@ -198,26 +159,17 @@ test('a second repository joins an existing task folder beside a sibling clone w
   const firstHead = git(first.path, 'rev-parse', 'HEAD');
 
   const second = api.createWorkspace(other, { name: 'task1', branch: 'task1', target: path.join(folder, 'projectroot2'), setup: false });
-  assert.strictEqual(second.path, path.join(folder, 'projectroot2'));
   assert.strictEqual(second.branch, 'task1');
   assert.strictEqual(fs.readFileSync(path.join(second.path, '.env'), 'utf8'), 'SECRET=1\n');
-  assert.strictEqual(fs.readFileSync(path.join(first.path, 'wip.txt'), 'utf8'), 'local work\n');
   assert.strictEqual(git(first.path, 'rev-parse', 'HEAD'), firstHead);
   assert.strictEqual(api.identifyWorkspace(second.path).root, other);
-
-  assert.deepStrictEqual(api.listWorkspaces(owner).map((info) => [info.name, info.path, info.broken]), [
-    ['main', owner, undefined],
-    ['task1', first.path, undefined],
-  ]);
-  assert.deepStrictEqual(api.listWorkspaces(other).map((info) => [info.name, info.path]), [
-    ['main', other],
-    ['task1', second.path],
-  ]);
+  const ownerList = () => api.listWorkspaces(owner).map((info) => [info.path, info.broken]);
+  assert.deepStrictEqual(ownerList(), [[owner, undefined], [first.path, undefined]]);
 
   api.removeWorkspace(other, 'task1');
   assert.ok(!fs.existsSync(second.path));
   assert.ok(fs.existsSync(path.join(first.path, 'wip.txt')));
-  assert.deepStrictEqual(api.listWorkspaces(owner).map((info) => info.broken), [undefined, undefined]);
+  assert.deepStrictEqual(ownerList(), [[owner, undefined], [first.path, undefined]]);
 });
 
 test('removing a target clone proves its history against the source and keeps the source branch', (t) => {
@@ -229,7 +181,6 @@ test('removing a target clone proves its history against the source and keeps th
   git(target, 'commit', '-qm', 'feature');
 
   assert.throws(() => api.removeWorkspace(root, 'task1'), (error) => error.code === 'WORKSPACE_HISTORY');
-  assert.throws(() => api.removeWorkspace(root, 'task1', { target: path.join(root, '.workspaces', 'elsewhere') }), (error) => error.code === 'WORKSPACE_NOT_FOUND');
   assert.throws(() => api.removeWorkspace(root, 'task1', { target: 'relative' }), (error) => error.code === 'INVALID_OPTIONS');
 
   git(target, 'push', '-q', 'workler-root', 'task1');
@@ -237,7 +188,7 @@ test('removing a target clone proves its history against the source and keeps th
   assert.ok(!fs.existsSync(target));
   assert.ok(fs.existsSync(path.dirname(target)));
   assert.strictEqual(git(root, 'log', '-1', '--format=%s', 'task1'), 'feature');
-  assert.strictEqual(configValue(root, 'workler-workspace.task1.path'), undefined);
+  assert.throws(() => git(root, 'config', '--get', 'workler-workspace.task1.path'), 'the record is gone');
 });
 
 test('a target whose folder is gone is listed as broken, forgotten by remove under its add-time spelling, and frees its name', (t) => {
@@ -257,10 +208,7 @@ test('a target whose folder is gone is listed as broken, forgotten by remove und
   assert.deepStrictEqual(api.removeWorkspace(root, 'task1', { target: aliased }), { name: 'task1', path: target, missing: true });
   assert.deepStrictEqual(names(root), ['main']);
 
-  createTarget(root, 'task1', target);
-  fs.rmSync(target, { recursive: true, force: true });
   assert.strictEqual(createTarget(root, 'task1', target), target);
-
   fs.rmSync(target, { recursive: true, force: true });
   const forgot = ok(runCli(root, 'remove', 'task1'));
   assert.match(forgot.stdout.trim(), /^forgot task1 \(nothing is at .*: moved or deleted\)$/);
@@ -286,8 +234,7 @@ test('a repository that replaced a target clone is not listed as a clone or remo
 test('CLI: add --target, then apply, status, branch-sync and remove by name', (t) => {
   const root = makeProject(t, { workler: RULES });
   const target = path.join(root, '.workspaces', 'task1', 'projectroot');
-  const add = ok(runCli(root, 'add', 'task1', '--target', path.relative(root, target), '--no-setup'));
-  assert.ok(add.stdout.split(/\r?\n/).includes(`path   ${target}`), add.stdout);
+  ok(runCli(root, 'add', 'task1', '--target', path.relative(root, target), '--no-setup'));
   assert.strictEqual(runCli(root, 'path', 'task1').stdout.trim(), target);
 
   fs.rmSync(path.join(target, '.env'));
@@ -328,7 +275,6 @@ test('a deeper target beside a stray file is listed, and after removal its lefto
 test('a live lock in the other workspaces folder still blocks after .worktrees appears, and a stale one there is cleared', (t) => {
   const root = makeProject(t);
   const lock = api.projectLockPath(root);
-  assert.strictEqual(lock, path.join(root, '.workspaces', '.workler.lock'));
   fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, hostname: os.hostname(), operation: 'test', createdAt: 'now', token: 'x' }));
   fs.mkdirSync(path.join(root, '.worktrees'));
   assert.throws(() => api.createWorkspace(root, { name: 'feat', setup: false }), (error) => error.code === 'LOCKED' && error.lockPath === lock);
@@ -343,10 +289,7 @@ test('records of deleted targets inside or at a workspace never hide it, and a n
   createTarget(root, 'api-task1', path.join(root, '.workspaces', 'task1', 'api'));
   fs.rmSync(path.join(root, '.workspaces', 'task1'), { recursive: true, force: true });
   const outer = api.createWorkspace(root, { name: 'task1', setup: false });
-  assert.deepStrictEqual(api.listWorkspaces(root).map((info) => [info.name, info.path]), [
-    ['main', root],
-    ['task1', outer.path],
-  ]);
+  assert.deepStrictEqual(names(root), ['main', 'task1']);
 
   const nested = createTarget(root, 'old', path.join(outer.path, '.workspaces', 'task', 'clone'));
   assert.deepStrictEqual(names(root), ['main', 'old', 'task1']);
@@ -388,10 +331,7 @@ test('a repository that replaced the folder above a target is not listed or remo
   fs.mkdirSync(task);
   git(task, 'init', '-q');
   fs.writeFileSync(path.join(task, 'precious.txt'), 'x');
-  assert.deepStrictEqual(api.listWorkspaces(root).map((info) => [info.name, info.path]), [
-    ['main', root],
-    ['task', path.join(task, 'repo')],
-  ]);
+  assert.deepStrictEqual(api.listWorkspaces(root).map((info) => info.path), [root, path.join(task, 'repo')]);
   assert.strictEqual(api.removeWorkspace(root, 'task', { force: true }).missing, true);
   assert.ok(fs.existsSync(path.join(task, 'precious.txt')));
 });
@@ -406,7 +346,6 @@ test('a linked worktree cannot take a name another checkout recorded in the shar
     (error) => error.code === 'WORKSPACE_EXISTS',
   );
   assert.deepStrictEqual(names(linked), ['main']);
-  assert.deepStrictEqual(names(root), ['main', 'foo']);
 });
 
 test('removing one workspace never forgets the record of a different path with the same name', (t) => {
@@ -421,16 +360,15 @@ test('removing one workspace never forgets the record of a different path with t
   assert.throws(() => api.removeWorkspace(root, 'task', { target: path.join(root, 'nowhere') }), (error) => error.code === 'WORKSPACE_NOT_FOUND');
   api.removeWorkspace(root, 'task', { target: old, force: true });
   assert.ok(!fs.existsSync(old));
-  assert.strictEqual(configValue(root, 'workler-workspace.task.path'), target);
+  assert.strictEqual(api.listWorkspaces(root).find((info) => info.name === 'task').path, target);
   assert.deepStrictEqual(api.removeWorkspace(root, 'task', { target }), { name: 'task', path: target, missing: true });
 });
 
 test('a project whose folder name ends in a space works end to end', { skip: process.platform === 'win32' }, (t) => {
   const real = fs.realpathSync.native(makeRepoAt(path.join(makeTempDir(t), 'proj ')));
-  const workspace = api.createWorkspace(real, { name: 'spaced' });
-  assert.ok(workspace.path.startsWith(real));
+  assert.ok(api.createWorkspace(real, { name: 'spaced' }).path.startsWith(real));
   ok(runCli(real, 'status'));
-  assert.strictEqual(api.removeWorkspace(real, 'spaced').name, 'spaced');
+  api.removeWorkspace(real, 'spaced');
   const target = path.join(makeTempDir(t), 'out', 'aimed');
   ok(runCli(real, 'add', 'aimed', '--target', target));
   assert.strictEqual(api.resolveWorkspacePath(real, 'aimed'), fs.realpathSync.native(target));

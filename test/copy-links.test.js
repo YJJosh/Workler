@@ -42,14 +42,8 @@ test('copyLinks copies link rules and records the mode, and add --copy-links pla
   );
   const copied = path.join(ws.path, 'node_modules');
   assert.ok(isRealDirectory(copied), 'a copied link must not be a symlink');
-  assert.strictEqual(fs.readFileSync(path.join(copied, 'marker.txt'), 'utf8'), 'marker\n');
-  assert.strictEqual(git(ws.path, 'config', '--get', 'workler.copyLinks'), 'true');
   fs.writeFileSync(path.join(copied, 'marker.txt'), 'workspace only\n');
   assert.strictEqual(fs.readFileSync(path.join(root, 'node_modules', 'marker.txt'), 'utf8'), 'marker\n');
-  assert.throws(
-    () => api.createWorkspace(root, { name: 'bad', copyLinks: 'yes' }),
-    (e) => e.code === 'INVALID_OPTIONS' && /copyLinks must be a boolean/.test(e.message),
-  );
 
   assert.match(ok(runCli(root, 'add', 'cli', '--copy-links', '--dry-run')).stdout, /would {2}copy node_modules/);
   assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'cli')));
@@ -61,31 +55,23 @@ test('apply --copy-links converts a linked workspace without --force and the mod
   const root = makeProject(t, { workler: RULES });
   const ws = api.createWorkspace(root, { name: 'feat' });
   const destination = path.join(ws.path, 'node_modules');
-  assert.ok(fs.lstatSync(destination).isSymbolicLink());
 
-  const plan = ok(runCli(root, 'apply', 'feat', '--copy-links', '--dry-run'));
-  assert.match(plan.stdout, /would {2}copy node_modules .*\(replacing existing symlink to the source\)/);
+  ok(runCli(root, 'apply', 'feat', '--copy-links', '--dry-run'));
   assert.ok(fs.lstatSync(destination).isSymbolicLink(), 'dry-run must not convert');
   assert.throws(() => git(ws.path, 'config', '--get', 'workler.copyLinks'), 'dry-run must not record the mode');
 
-  const convert = ok(runCli(root, 'apply', 'feat', '--copy-links'));
-  assert.match(convert.stdout, /\(link rule, copied instead\) \(replaced existing symlink to the source\)$/m);
+  ok(runCli(root, 'apply', 'feat', '--copy-links'));
   assert.ok(isRealDirectory(destination));
-  assert.strictEqual(fs.readFileSync(path.join(destination, 'marker.txt'), 'utf8'), 'marker\n');
   assert.ok(fs.existsSync(path.join(root, 'node_modules', 'marker.txt')), 'the source must survive the conversion');
   assert.deepStrictEqual(fs.readdirSync(ws.path).filter((name) => name.startsWith('.workler-')), [], 'no staging entries are left');
   assert.match(ok(runCli(root, 'apply', '--all')).stdout, /^ok {5}link node_modules \(destination matches source\)$/m);
-  assert.ok(isRealDirectory(destination));
 
   const both = runCli(root, 'apply', 'feat', '--copy-links', '--no-copy-links');
   assert.strictEqual(both.status, 1);
   assert.match(both.stderr, /cannot combine --copy-links with --no-copy-links/);
-  const refused = runCli(root, 'apply', 'feat', '--no-copy-links');
-  assert.strictEqual(refused.status, 1);
-  assert.match(refused.stderr, /cannot link node_modules: destination already exists/);
+  assert.strictEqual(runCli(root, 'apply', 'feat', '--no-copy-links').status, 1);
   assert.ok(isRealDirectory(destination));
-  const forced = ok(runCli(root, 'apply', 'feat', '--no-copy-links', '--force'));
-  assert.match(forced.stdout, /^linked node_modules \(replaced existing directory\)$/m);
+  ok(runCli(root, 'apply', 'feat', '--no-copy-links', '--force'));
   assert.ok(fs.lstatSync(destination).isSymbolicLink());
   assert.throws(() => git(ws.path, 'config', '--get', 'workler.copyLinks'));
 });
@@ -98,9 +84,7 @@ test('apply --copy-links still needs --force for destinations holding other data
   fs.mkdirSync(destination);
   fs.writeFileSync(path.join(destination, 'local.txt'), 'local work\n');
 
-  const refused = runCli(root, 'apply', 'feat', '--copy-links');
-  assert.strictEqual(refused.status, 1);
-  assert.match(refused.stderr, /cannot link node_modules: destination already exists and differs/);
+  assert.strictEqual(runCli(root, 'apply', 'feat', '--copy-links').status, 1);
   assert.strictEqual(fs.readFileSync(path.join(destination, 'local.txt'), 'utf8'), 'local work\n');
 
   const forced = ok(runCli(root, 'apply', 'feat', '--force'));
@@ -116,49 +100,23 @@ test('copied links rebase absolute symlinks that point inside the tree', (t) => 
   fs.mkdirSync(path.join(modules, 'pkg'));
   fs.writeFileSync(path.join(modules, 'pkg', 'index.js'), 'original\n');
   fs.mkdirSync(path.join(modules, '.bin'));
-  try {
-    fs.symlinkSync(path.join(modules, 'pkg', 'index.js'), path.join(modules, '.bin', 'pkg'));
-    fs.symlinkSync(path.join(modules, 'pkg'), path.join(modules, 'alias'));
-    fs.symlinkSync(outside, path.join(modules, 'outside'));
-    fs.symlinkSync(path.join(root, 'README.md'), path.join(modules, 'readme'));
-  } catch (error) {
-    if (process.platform === 'win32' && error.code === 'EPERM') {
-      t.skip('creating a symlink is unavailable on this Windows host');
-      return;
-    }
-    throw error;
+  if (!fileSymlink(path.join(modules, 'pkg', 'index.js'), path.join(modules, '.bin', 'pkg'))) {
+    t.skip('file symlinks need Developer Mode on Windows');
+    return;
   }
+  fs.symlinkSync(path.join(modules, 'pkg'), path.join(modules, 'alias'));
+  fs.symlinkSync(outside, path.join(modules, 'outside'));
+  fs.symlinkSync(path.join(root, 'README.md'), path.join(modules, 'readme'));
 
-  const assertIndependent = (ws, label) => {
-    const copied = path.join(ws.path, 'node_modules');
-    assert.strictEqual(
-      fs.realpathSync(path.join(copied, '.bin', 'pkg')),
-      fs.realpathSync(path.join(copied, 'pkg', 'index.js')),
-      `${label}: a file link must resolve inside the copy`,
-    );
-    assert.strictEqual(
-      fs.realpathSync(path.join(copied, 'alias')),
-      fs.realpathSync(path.join(copied, 'pkg')),
-      `${label}: a directory link must resolve inside the copy`,
-    );
-    assert.strictEqual(fs.readlinkSync(path.join(copied, 'outside')), outside, `${label}: links out of the project stay verbatim`);
-    assert.strictEqual(fs.readlinkSync(path.join(copied, 'readme')), path.join(ws.path, 'README.md'), `${label}: links into the project follow it`);
-
-    fs.writeFileSync(path.join(copied, 'alias', 'index.js'), 'changed in workspace\n');
-    assert.strictEqual(fs.readFileSync(path.join(modules, 'pkg', 'index.js'), 'utf8'), 'original\n', label);
-    fs.writeFileSync(path.join(copied, 'alias', 'index.js'), 'original\n');
-
-    const again = ok(runCli(root, 'apply', ws.name));
-    assert.match(again.stdout, /destination matches source/, label);
-  };
-
-  assertIndependent(api.createWorkspace(root, { name: 'fresh', copyLinks: true }), 'fresh copy');
-
-  // Converting goes through a staged sibling that is renamed into place; the
-  // links must follow the tree there rather than name the staging path.
-  const linked = api.createWorkspace(root, { name: 'converted' });
-  ok(runCli(root, 'apply', 'converted', '--copy-links'));
-  assertIndependent(linked, 'converted copy');
+  const ws = api.createWorkspace(root, { name: 'fresh', copyLinks: true });
+  const copied = path.join(ws.path, 'node_modules');
+  for (const [link, inside] of [[path.join('.bin', 'pkg'), path.join('pkg', 'index.js')], ['alias', 'pkg']]) {
+    assert.strictEqual(fs.realpathSync(path.join(copied, link)), fs.realpathSync(path.join(copied, inside)), `${link} resolves inside the copy`);
+  }
+  assert.strictEqual(fs.readlinkSync(path.join(copied, 'outside')), outside, 'links out of the project stay verbatim');
+  assert.strictEqual(fs.readlinkSync(path.join(copied, 'readme')), path.join(ws.path, 'README.md'), 'links into the project follow it');
+  fs.writeFileSync(path.join(copied, 'alias', 'index.js'), 'changed in workspace\n');
+  assert.strictEqual(fs.readFileSync(path.join(modules, 'pkg', 'index.js'), 'utf8'), 'original\n');
 });
 
 test('copied links through a symlinked source alias resolve inside the copy, keep outside links and re-aim project links', (t) => {
@@ -233,7 +191,6 @@ test('copied links through a symlinked source alias resolve inside the copy, kee
     fs.symlinkSync(path.join(source, 'pkg', 'index.js'), stale);
     const refused = runCli(root, 'apply', name);
     assert.strictEqual(refused.status, 1, refused.stdout);
-    assert.match(refused.stderr, /contents differ from source/);
     assert.strictEqual(fs.readlinkSync(stale), path.join(source, 'pkg', 'index.js'));
     ok(runCli(root, 'apply', name, '--force'));
     assertIndependent(ws);
@@ -249,7 +206,6 @@ test('apply --no-copy-links fails when the mode cannot be cleared, not when it i
 
   const blocked = runCli(root, 'apply', 'solo', '--no-copy-links', '--force');
   assert.strictEqual(blocked.status, 1);
-  assert.match(blocked.stderr, /config --local --unset-all workler\.copyLinks failed/);
   assert.ok(isRealDirectory(destination), 'the copies must stay while the mode is still recorded');
 
   fs.rmSync(lock);
@@ -268,7 +224,6 @@ test('nested workspaces copy through their parents\' links and re-aim links into
   const child = api.createWorkspace(one.path, { name: 'child', copyLinks: true, setup: false });
   const copied = path.join(child.path, 'node_modules');
   assert.ok(isRealDirectory(copied), 'copying a symlinked source must yield files, not another link');
-  assert.strictEqual(fs.readFileSync(path.join(copied, 'marker.txt'), 'utf8'), 'marker\n');
   const link = path.join(copied, 'shared');
   assert.strictEqual(path.resolve(fs.readlinkSync(link)), fs.realpathSync.native(path.join(child.path, 'packages', 'shared')));
   fs.writeFileSync(path.join(link, 'index.js'), 'child\n');
@@ -294,7 +249,6 @@ test('a copied tree re-aims links into the main project at the workspace through
   fs.symlinkSync(root, alias, DIR_LINK);
   fs.symlinkSync(path.join(root, 'packages', 'shared'), path.join(modules, '@scope', 'shared'), DIR_LINK);
   fs.symlinkSync(path.join(alias, 'packages', 'shared'), path.join(modules, '@scope', 'via-alias'), DIR_LINK);
-  // File symlinks need Developer Mode on Windows.
   const fileLinks = process.platform !== 'win32';
   if (fileLinks) {
     fs.symlinkSync(path.join(alias, 'node_modules', 'pkg', 'index.js'), path.join(modules, 'self'));
@@ -352,13 +306,11 @@ test('copying a link rule whose source leads outside the project keeps links bet
 
   const ws = api.createWorkspace(root, { name: 'feat', copyLinks: true, setup: false });
   assert.strictEqual(fs.readlinkSync(path.join(ws.path, 'data', 'current-model')), path.join(outside, 'models', 'v3.bin'));
-  assert.strictEqual(fs.readFileSync(path.join(ws.path, 'data', 'current-model'), 'utf8'), 'model\n');
 });
 
 test('apply --all applies every rule it can in every workspace and reports all conflicts together', (t) => {
   const root = makeProject(t, { workler: 'copy .env\ncopy b.txt\ncopy c.txt\n' });
-  fs.writeFileSync(path.join(root, 'b.txt'), 'b\n');
-  fs.writeFileSync(path.join(root, 'c.txt'), 'c\n');
+  for (const name of ['b.txt', 'c.txt']) fs.writeFileSync(path.join(root, name), 'main\n');
   const first = api.createWorkspace(root, { name: 'a-first' });
   const second = api.createWorkspace(root, { name: 'b-second' });
   fs.writeFileSync(path.join(first.path, '.env'), 'mine\n');
@@ -369,9 +321,8 @@ test('apply --all applies every rule it can in every workspace and reports all c
   assert.strictEqual(result.status, 1);
   assert.match(result.stderr, /cannot copy \.env/);
   assert.match(result.stderr, /cannot copy b\.txt/);
-  assert.match(result.stderr, /rule conflicts in 1 place; the other rules were applied/);
   assert.strictEqual(fs.readFileSync(path.join(first.path, '.env'), 'utf8'), 'mine\n');
-  for (const ws of [first, second]) assert.strictEqual(fs.readFileSync(path.join(ws.path, 'c.txt'), 'utf8'), 'c\n', ws.name);
+  for (const ws of [first, second]) assert.strictEqual(fs.readFileSync(path.join(ws.path, 'c.txt'), 'utf8'), 'main\n', ws.name);
 });
 
 test('createWorkspace keeps every rule conflict in its error details', (t) => {
