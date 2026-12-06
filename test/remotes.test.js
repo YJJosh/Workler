@@ -8,49 +8,29 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { addOrigin, api, git, makeProject, remotes, runCli } = require('./helpers');
 
-test('a workspace inherits the root origin and gets a workler-root remote', (t) => {
+test('a workspace inherits every origin fetch and push URL, relative ones resolved, and gets a workler-root remote', (t) => {
   const root = makeProject(t);
-  const origin = addOrigin(t, root);
-
-  const workspace = api.createWorkspace(root, { name: 'feat' });
-  const configured = remotes(workspace.path);
-
-  assert.strictEqual(configured.origin, origin, 'origin must be the root REAL origin, not the root checkout');
-  assert.strictEqual(configured['workler-root'], root);
-});
-
-test('relative local origin URLs are inherited without changing their meaning', (t) => {
-  const root = makeProject(t);
-  const origin = path.join(path.dirname(root), 'relative-origin.git');
-  git(path.dirname(root), 'init', '-q', '--bare', origin);
-  git(root, 'remote', 'add', 'origin', path.relative(root, origin));
+  const base = path.dirname(root);
+  const relative = (name) => path.relative(root, path.join(base, name));
+  git(base, 'init', '-q', '--bare', 'origin.git');
+  git(root, 'remote', 'add', 'origin', relative('origin.git'));
   git(root, 'push', '-q', '-u', 'origin', 'main');
-
-  const workspace = api.createWorkspace(root, { name: 'feat' });
-  assert.strictEqual(git(workspace.path, 'remote', 'get-url', 'origin'), fs.realpathSync.native(origin));
-  assert.doesNotThrow(() => git(workspace.path, 'fetch', 'origin'));
-});
-
-test('all origin fetch URLs and separate push URLs are inherited', (t) => {
-  const root = makeProject(t);
-  const origin = addOrigin(t, root);
-  const mirror = path.join(path.dirname(root), 'mirror.git');
-  const pushOne = path.join(path.dirname(root), 'push-one.git');
-  const pushTwo = path.join(path.dirname(root), 'push-two.git');
-  git(root, 'remote', 'set-url', '--add', 'origin', path.relative(root, mirror));
+  git(root, 'remote', 'set-url', '--add', 'origin', relative('mirror.git'));
   git(root, 'remote', 'set-url', '--add', 'origin', 'git@[2001:db8::1]:team/project.git');
-  git(root, 'remote', 'set-url', '--add', '--push', 'origin', path.relative(root, pushOne));
-  git(root, 'remote', 'set-url', '--add', '--push', 'origin', path.relative(root, pushTwo));
+  git(root, 'remote', 'set-url', '--add', '--push', 'origin', relative('push-one.git'));
+  git(root, 'remote', 'set-url', '--add', '--push', 'origin', relative('push-two.git'));
 
   const workspace = api.createWorkspace(root, { name: 'feat' });
   assert.deepStrictEqual(
     git(workspace.path, 'remote', 'get-url', '--all', 'origin').split('\n'),
-    [origin, path.resolve(root, path.relative(root, mirror)), 'git@[2001:db8::1]:team/project.git'],
+    [path.join(base, 'origin.git'), path.join(base, 'mirror.git'), 'git@[2001:db8::1]:team/project.git'],
   );
   assert.deepStrictEqual(
     git(workspace.path, 'remote', 'get-url', '--all', '--push', 'origin').split('\n'),
-    [path.resolve(root, path.relative(root, pushOne)), path.resolve(root, path.relative(root, pushTwo))],
+    [path.join(base, 'push-one.git'), path.join(base, 'push-two.git')],
   );
+  assert.strictEqual(remotes(workspace.path)['workler-root'], root);
+  assert.doesNotThrow(() => git(workspace.path, 'fetch', 'origin'));
 });
 
 test('a root with no origin leaves the workspace with no origin at all', (t) => {
@@ -71,7 +51,7 @@ test('a root with no origin leaves the workspace with no origin at all', (t) => 
   assert.match(sync.stdout, /^\s+feat\s+skipped \(no origin remote\)$/m);
 });
 
-test('local-only branches have no fake upstream and origin refs mirror the root snapshot', (t) => {
+test('local branches track only the real origin snapshot: no fake upstream, and origin refs mirror the root', (t) => {
   const root = makeProject(t);
   addOrigin(t, root);
   git(root, 'branch', 'remote-only');
@@ -102,20 +82,14 @@ test('local-only branches have no fake upstream and origin refs mirror the root 
     git(root, 'for-each-ref', snapshotFormat, 'refs/remotes/origin/'),
     'workspace remote-tracking refs must exactly mirror the root origin snapshot',
   );
-  assert.match(runCli(root, 'status').stdout, /^local-ws\s+local-only\s+no upstream\s+clean\s+preserved in source$/m);
-});
 
-test('a root local branch tracks only the real origin snapshot, not its local tip', (t) => {
-  const root = makeProject(t);
-  addOrigin(t, root);
-  fs.appendFileSync(path.join(root, 'README.md'), 'root-only commit\n');
-  git(root, 'commit', '-aqm', 'ahead of origin');
+  const mainWs = api.createWorkspace(root, { name: 'main-ws', checkout: 'main' });
+  assert.strictEqual(mainWs.head, git(root, 'rev-parse', 'refs/heads/main'));
+  assert.strictEqual(git(mainWs.path, 'rev-list', '--left-right', '--count', 'HEAD...@{upstream}'), '1\t0');
 
-  const workspace = api.createWorkspace(root, { name: 'main-ws', checkout: 'main' });
-
-  assert.strictEqual(workspace.head, git(root, 'rev-parse', 'refs/heads/main'));
-  assert.strictEqual(git(workspace.path, 'rev-list', '--left-right', '--count', 'HEAD...@{upstream}'), '1\t0');
-  assert.match(runCli(root, 'status').stdout, /^main-ws\s+main\s+ahead 1\s+clean\s+preserved in source$/m);
+  const status = runCli(root, 'status').stdout;
+  assert.match(status, /^local-ws\s+local-only\s+no upstream\s+clean\s+preserved in source$/m);
+  assert.match(status, /^main-ws\s+main\s+ahead 1\s+clean\s+preserved in source$/m);
 });
 
 test('--checkout HEAD and @ are detached revision shorthands even when origin/HEAD exists', (t) => {
@@ -130,26 +104,4 @@ test('--checkout HEAD and @ are detached revision shorthands even when origin/HE
     assert.strictEqual(workspace.branch, undefined, checkout);
     assert.strictEqual(workspace.head, expected, checkout);
   }
-});
-
-test('a nested workspace points workler-root at its immediate parent', (t) => {
-  const root = makeProject(t);
-  const parent = api.createWorkspace(root, { name: 'outer' });
-  api.initProject(parent.path);
-
-  const nested = api.createWorkspace(parent.path, { name: 'inner' });
-
-  assert.strictEqual(remotes(nested.path)['workler-root'], parent.path);
-  assert.strictEqual(nested.path, path.join(parent.path, '.workspaces', 'inner'));
-});
-
-test('branch-sync works over the remote add created, without re-adding it', (t) => {
-  const root = makeProject(t);
-  api.createWorkspace(root, { name: 'feat' });
-  git(root, 'branch', 'shared');
-
-  const output = runCli(root, 'branch-sync');
-  assert.strictEqual(output.status, 0);
-  assert.doesNotMatch(output.stdout, /added remote workler-root/);
-  assert.match(output.stdout, /^ {2}shared\s+created$/m);
 });

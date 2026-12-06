@@ -1,9 +1,10 @@
 'use strict';
 // Project group fixtures shared by the groups*.test.js files.
+const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { git, makeRepoAt, makeTempDir } = require('./helpers');
+const { api, git, makeRepoAt, makeTempDir } = require('./helpers');
 
 const DEFAULT_PROJECTS = ['projects/api', 'projects/web', 'tools'];
 
@@ -32,6 +33,18 @@ function workspaceDir(root, name) {
   return path.join(root, '.workspaces', name);
 }
 
+function workspaceNamed(root, name) {
+  return api.listWorkspaces(root).find((entry) => entry.name === name);
+}
+
+// Asserts remove refuses workspace `name` as holding local data, with a message matching every pattern.
+function expectDirty(root, name, ...patterns) {
+  assert.throws(
+    () => api.removeWorkspace(root, name),
+    (error) => error.code === 'WORKSPACE_DIRTY' && patterns.every((pattern) => pattern.test(error.message)),
+  );
+}
+
 function branchOf(repo) {
   return git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
 }
@@ -49,4 +62,6 @@ function hold(dir) {
   return () => fs.rmSync(lock, { force: true });
 }
 
-module.exports = { DEFAULT_PROJECTS, branchOf, hold, makeGroup, makeRepoAt, member, refs, workspaceDir };
+module.exports = {
+  DEFAULT_PROJECTS, branchOf, expectDirty, hold, makeGroup, makeRepoAt, member, refs, workspaceDir, workspaceNamed,
+};
