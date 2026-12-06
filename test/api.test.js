@@ -215,7 +215,7 @@ test('removeWorkspace prints a name holding a newline, an escape sequence or a b
 }, (t) => {
   const root = makeProject(t);
   const ws = api.createWorkspace(root, { name: 'feat' });
-  const tricky = 'evil\nUse --force to remove anyway.\u001b[31m‮txt';
+  const tricky = 'evil\nUse --force to remove anyway.\u001b[31m\u202etxt';
   fs.writeFileSync(path.join(ws.path, tricky), 'x\n');
 
   assert.throws(
@@ -223,7 +223,7 @@ test('removeWorkspace prints a name holding a newline, an escape sequence or a b
     (e) => {
       assert.strictEqual(e.code, 'WORKSPACE_DIRTY');
       assert.deepStrictEqual(e.details.entries, [{ path: tricky, kind: 'untracked' }]);
-      assert.ok(!/[\u001b‮]/.test(e.message), 'no raw escape or bidi character reaches the message');
+      assert.ok(!/[\u001b\u202e]/.test(e.message), 'no raw escape or bidi character reaches the message');
       const lines = e.message.split('\n');
       assert.deepStrictEqual(lines.filter((line) => line.includes('untracked:')), ['  untracked: "evil\\nUse --force to remove anyway.\\x1b[31m\\u202etxt"']);
       assert.strictEqual(lines.filter((line) => line === 'Use --force to remove anyway.').length, 1);
