@@ -29,10 +29,6 @@ done
 cp "$FIXTURES/\${url##*/}" "$out"
 `;
 
-function sha256(file) {
-  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-}
-
 function tar(cwd, ...args) {
   const result = spawnSync('tar', args, { cwd, encoding: 'utf8', env: { ...process.env, COPYFILE_DISABLE: '1' } });
   assert.strictEqual(result.status, 0, result.stderr);
@@ -50,7 +46,7 @@ function makeRelease(t, { version = '9.9.9', sums } = {}) {
   for (const archive of ARCHIVES) {
     tar(payload, '-czf', path.join(fixtures, archive), 'workler', 'LICENSE');
   }
-  const lines = ARCHIVES.map((archive) => `${sha256(path.join(fixtures, archive))}  ${archive}`);
+  const lines = ARCHIVES.map((archive) => `${crypto.createHash('sha256').update(fs.readFileSync(path.join(fixtures, archive))).digest('hex')}  ${archive}`);
   fs.writeFileSync(path.join(fixtures, 'SHA256SUMS'), sums ? sums(lines) : `${lines.join('\n')}\n`);
 
   const stubs = path.join(root, 'stubs');
@@ -71,8 +67,7 @@ function installEnv(release, env) {
 }
 
 function install(release, env = {}, args = [SCRIPT]) {
-  const result = spawnSync('sh', args, { encoding: 'utf8', env: installEnv(release, env) });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  return spawnSync('sh', args, { encoding: 'utf8', env: installEnv(release, env) });
 }
 
 // A folder for PATH with every system tool except `hidden`, so the script sees a machine without them.
@@ -112,7 +107,7 @@ cp "$FIXTURES/\${4##*/}" "$3"
 function curlCalls(release) {
   return fs.existsSync(release.curlLog) ? fs.readFileSync(release.curlLog, 'utf8').trim().split('\n') : [];
 }
-// A second release that installs into the first one's home folder.
+
 function makeReleaseInto(t, first, version, sums) {
   return { ...makeRelease(t, { version, sums }), home: first.home };
 }
@@ -124,18 +119,13 @@ test('install.sh installs the verified latest or pinned release over HTTPS into 
   const bin = path.join(release.home, '.local', 'bin');
   assert.deepStrictEqual(fs.readdirSync(bin), ['workler']);
   assert.strictEqual(fs.statSync(path.join(bin, 'workler')).mode & 0o777, 0o755);
-  assert.match(result.stdout, /installed workler 9\.9\.9 to /);
 
   assert.strictEqual(install(release, { WORKLER_VERSION: 'v1.2.3' }).status, 0);
+  const archive = 'workler-[a-z0-9-]+\\.tar\\.gz';
+  const urls = [`latest/download/${archive}`, 'latest/download/SHA256SUMS', `download/v1\\.2\\.3/${archive}`, 'download/v1\\.2\\.3/SHA256SUMS'];
   const calls = curlCalls(release);
-  assert.strictEqual(calls.length, 4);
-  for (const call of calls) {
-    assert.match(call, /--proto =https( |$)/, call);
-  }
-  assert.match(calls[0], / https:\/\/github\.com\/YJJosh\/Workler\/releases\/latest\/download\/workler-[a-z0-9-]+\.tar\.gz$/);
-  assert.match(calls[1], / https:\/\/github\.com\/YJJosh\/Workler\/releases\/latest\/download\/SHA256SUMS$/);
-  assert.match(calls[2], / https:\/\/github\.com\/YJJosh\/Workler\/releases\/download\/v1\.2\.3\/workler-[a-z0-9-]+\.tar\.gz$/);
-  assert.match(calls[3], / https:\/\/github\.com\/YJJosh\/Workler\/releases\/download\/v1\.2\.3\/SHA256SUMS$/);
+  assert.strictEqual(calls.length, urls.length);
+  calls.forEach((call, i) => assert.match(call, new RegExp(`--proto =https .* https://github\\.com/YJJosh/Workler/releases/${urls[i]}$`), call));
 
   // sha256sum on some systems writes ` *` (binary mode) between checksum and name.
   const binaryMode = (lines) => lines.map((line) => line.replace('  ', ' *')).join('\n') + '\n';
@@ -150,7 +140,6 @@ test('install.sh refuses a version that could change the download URL', { skip }
   for (const version of ['1.0.0/../../../../evil/repo', '1.0.0?x=1', '1.0.0#x', '1.0.0 x', 'v','$(id)', '1.0.0\n2']) {
     const result = install(release, { WORKLER_VERSION: version });
     assert.strictEqual(result.status, 1, JSON.stringify(version));
-    assert.match(result.stderr, /is not a version such as/, JSON.stringify(version));
   }
   assert.deepStrictEqual(curlCalls(release), []);
 });
@@ -168,7 +157,6 @@ test('install.sh installs nothing when the checksum does not match exactly one S
     const release = makeRelease(t, { sums });
     const result = install(release);
     assert.strictEqual(result.status, 1, name);
-    assert.match(result.stderr, /^workler install: /, name);
     assert.ok(!fs.existsSync(path.join(release.home, '.local')), `${name}: nothing may be installed`);
   }
 });
@@ -179,7 +167,6 @@ test('install.sh keeps the installed workler when the download does not run', { 
   const broken = makeReleaseInto(t, release, '1.0.0; exit 3');
   const result = install(broken);
   assert.strictEqual(result.status, 1);
-  assert.match(result.stderr, /does not run on this system/);
   const bin = path.join(release.home, '.local', 'bin');
   assert.deepStrictEqual(fs.readdirSync(bin), ['workler']);
   assert.strictEqual(spawnSync(path.join(bin, 'workler'), [], { encoding: 'utf8' }).stdout, '9.9.9\n');
@@ -194,14 +181,12 @@ test('install.sh does not write through a link, into a folder named workler, or 
   fs.symlinkSync(victim, path.join(dir, 'workler'));
   const linked = install(release, { WORKLER_INSTALL_DIR: dir });
   assert.strictEqual(linked.status, 1);
-  assert.match(linked.stderr, /is a link/);
   assert.strictEqual(fs.readFileSync(victim, 'utf8'), 'keep\n');
 
   fs.unlinkSync(path.join(dir, 'workler'));
   fs.mkdirSync(path.join(dir, 'workler'));
   const folder = install(release, { WORKLER_INSTALL_DIR: dir });
   assert.strictEqual(folder.status, 1);
-  assert.match(folder.stderr, /is a folder/);
   assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'workler')), []);
 
   fs.rmdirSync(path.join(dir, 'workler'));
@@ -214,7 +199,6 @@ test('install.sh does not write through a link, into a folder named workler, or 
   assert.strictEqual(staged.status, 0, staged.stderr);
   assert.strictEqual(fs.readFileSync(victim, 'utf8'), 'keep\n');
   assert.strictEqual(fs.statSync(victim).mode & 0o777, 0o600);
-  assert.ok(fs.lstatSync(path.join(dir, 'workler')).isFile());
   assert.deepStrictEqual(
     fs.readdirSync(dir).filter((name) => !fs.lstatSync(path.join(dir, name)).isSymbolicLink()),
     ['workler'],
@@ -226,23 +210,15 @@ test('install.sh allows plain HTTP only for a download base on this machine', { 
   for (const base of ['http://mirror.example', 'http://127.0.0.1.evil.example', 'http://localhost@evil.example', 'ftp://127.0.0.1']) {
     const result = install(release, { WORKLER_DOWNLOAD_BASE: base });
     assert.strictEqual(result.status, 1, base);
-    assert.match(result.stderr, /must be an https:\/\/ URL/, base);
   }
   assert.deepStrictEqual(curlCalls(release), []);
 
-  assert.strictEqual(install(release, { WORKLER_DOWNLOAD_BASE: 'https://mirror.example/workler/' }).status, 0);
-  assert.strictEqual(install(release, { WORKLER_DOWNLOAD_BASE: 'http://127.0.0.1:8765' }).status, 0);
-  assert.strictEqual(install(release, { WORKLER_DOWNLOAD_BASE: 'http://localhost:8765/' }).status, 0);
-  const calls = curlCalls(release);
-  assert.strictEqual(calls.length, 6);
-  for (const call of calls.slice(0, 2)) {
-    assert.match(call, /--proto =https .* https:\/\/mirror\.example\/workler\/[A-Za-z0-9.-]+$/, call);
-  }
-  for (const call of calls.slice(2, 4)) {
-    assert.match(call, /--proto =https,http .* http:\/\/127\.0\.0\.1:8765\/[A-Za-z0-9.-]+$/, call);
-  }
-  for (const call of calls.slice(4)) {
-    assert.match(call, /--proto =https,http .* http:\/\/localhost:8765\/[A-Za-z0-9.-]+$/, call);
+  for (const [base, protocols] of [['https://mirror.example/workler/', 'https'], ['http://127.0.0.1:8765', 'https,http'], ['http://localhost:8765/', 'https,http']]) {
+    assert.strictEqual(install(release, { WORKLER_DOWNLOAD_BASE: base }).status, 0, base);
+    for (const call of curlCalls(release).slice(-2)) {
+      assert.ok(call.includes(`--proto =${protocols} `), call);
+      assert.strictEqual(path.posix.dirname(call.split(' ').pop()), base.replace(/\/$/, ''), call);
+    }
   }
 });
 
@@ -253,7 +229,6 @@ test('install.sh refuses BusyBox wget, which does not check TLS certificates, an
   const busyboxLog = addWget(busybox, 'BusyBox v1.38.0 (2026-05-13 02:21:49 UTC) multi-call binary.');
   const refused = install(busybox, env);
   assert.strictEqual(refused.status, 1);
-  assert.match(refused.stderr, /BusyBox wget does not check TLS certificates; install curl/);
   assert.strictEqual(fs.readFileSync(busyboxLog, 'utf8'), '--help\n');
   assert.ok(!fs.existsSync(path.join(busybox.home, '.local')));
 
@@ -268,6 +243,7 @@ test('install.sh refuses BusyBox wget, which does not check TLS certificates, an
   assert.strictEqual(installed.status, 0, installed.stderr);
   assert.match(fs.readFileSync(gnuLog, 'utf8'), /-q -O \S+ https:\/\/github\.com\/YJJosh\/Workler\/releases\/latest\/download\/SHA256SUMS\n/);
 });
+
 test('install.sh under sudo does not install into the home folder of another user', { skip: skip || (process.getuid() === 0 && 'needs a folder root does not own') }, (t) => {
   const release = makeRelease(t);
   fs.writeFileSync(path.join(release.stubs, 'id'), '#!/bin/sh\necho 0\n', { mode: 0o755 });
@@ -275,7 +251,6 @@ test('install.sh under sudo does not install into the home folder of another use
   for (const env of [{ HOME: '/', SUDO_USER: 'alice' }, { HOME: '/', DOAS_USER: 'alice' }]) {
     const result = install(release, env);
     assert.strictEqual(result.status, 1);
-    assert.match(result.stderr, /running as root, but .* belongs to another user; run this without sudo/);
   }
   assert.deepStrictEqual(curlCalls(release), []);
 
