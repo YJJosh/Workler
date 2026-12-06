@@ -141,6 +141,14 @@ test('group and member guard paths are output only once their commands made them
   assert.ok(fs.existsSync(path.join(bare.path, 'shared.txt')));
   assert.strictEqual(fs.readFileSync(record, 'utf8'), handMade, 'the user\'s file is untouched');
   expectDirty(root, 'bare', /shared\.txt: not part/);
+
+  // So is a dangling link at that name, which existsSync would call absent.
+  fs.rmSync(record);
+  fs.rmSync(path.join(bare.path, 'shared.txt'));
+  fs.symlinkSync(path.join(bare.path, 'does-not-exist.json'), record);
+  api.setupWorkspace(root, 'bare');
+  assert.ok(fs.lstatSync(record).isSymbolicLink(), 'the dangling link is untouched');
+  expectDirty(root, 'bare', /shared\.txt: not part/);
 });
 
 test("a group guard path inside a member is that member's output once the group's command made it", (t) => {

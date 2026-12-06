@@ -162,6 +162,13 @@ test('install.sh installs nothing when the checksum does not match exactly one S
   }
 });
 
+test('install.sh installs nothing when no tool can compute the checksum', { skip }, (t) => {
+  const release = makeRelease(t);
+  const result = install(release, { PATH: `${release.stubs}:${toolsWithout(release, ['sha256sum', 'shasum'])}` });
+  assert.strictEqual(result.status, 1);
+  assert.ok(!fs.existsSync(path.join(release.home, '.local')));
+});
+
 test('install.sh keeps the installed workler when the download does not run', { skip }, (t) => {
   const release = makeRelease(t);
   assert.strictEqual(install(release).status, 0);
@@ -208,7 +215,7 @@ test('install.sh does not write through a link, into a folder named workler, or 
 
 test('install.sh allows plain HTTP only for a download base on this machine', { skip }, (t) => {
   const release = makeRelease(t);
-  for (const base of ['http://mirror.example', 'http://127.0.0.1.evil.example', 'http://localhost@evil.example', 'ftp://127.0.0.1']) {
+  for (const base of ['http://mirror.example', 'http://127.0.0.1.evil.example', 'http://localhost@evil.example', 'http://localhost:@evil.example', 'http://127.0.0.1:80@evil.example/', 'http://localhost#@evil.example', 'http://localhost:8765:1', 'ftp://127.0.0.1', '127.0.0.1:8765']) {
     const result = install(release, { WORKLER_DOWNLOAD_BASE: base });
     assert.strictEqual(result.status, 1, base);
   }

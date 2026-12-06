@@ -286,7 +286,7 @@ test('source Git refs or objects/pack linked into the workspace are unknown, not
   }));
 });
 
-test('a source reftable with external table paths is unknown, not durable preservation', { timeout: 30000 }, (t) => {
+test('a source reftable that is linked or uses external table paths is unknown, not durable preservation', { timeout: 30000 }, (t) => {
   const root = fs.realpathSync.native(makeTempDir(t));
   const initialized = spawnSync('git', ['init', '-q', '-b', 'main', '--ref-format=reftable'], {
     cwd: root, encoding: 'utf8', timeout: 10000,
@@ -304,6 +304,12 @@ test('a source reftable with external table paths is unknown, not durable preser
   safe(root, 'ordinary independent reftable storage is supported');
   const sourceTables = path.join(root, '.git', 'reftable');
   const stored = path.join(ws, '.git', 'source-reftable');
+  fs.renameSync(sourceTables, stored);
+  fs.symlinkSync(stored, sourceTables, DIR_LINK);
+  blocked(root, 'feat', 'unknown');
+  fs.unlinkSync(sourceTables);
+  fs.renameSync(stored, sourceTables);
+  safe(root, 'reftable directory restored');
   // Git accepts external table paths even without symbolic links.
   fs.mkdirSync(stored);
   const names = fs.readFileSync(path.join(sourceTables, 'tables.list'), 'utf8').trim().split('\n');
