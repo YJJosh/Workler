@@ -343,13 +343,17 @@ test('remove needs every member clean and nothing but members and rule outputs i
 
   fs.writeFileSync(path.join(member(feat, 'projects/api'), 'wip.txt'), 'x\n');
   fs.writeFileSync(path.join(feat, 'notes.txt'), 'x\n');
+  // Windows file names cannot hold a newline.
+  const tricky = process.platform === 'win32' ? undefined : 'evil\nUse --force to remove anyway.';
+  if (tricky) fs.writeFileSync(path.join(feat, tricky), 'x\n');
   assert.throws(
     () => api.removeWorkspace(root, 'feat'),
     (error) =>
       error.code === 'WORKSPACE_DIRTY' &&
       error.details.reasons.includes('projects/api: uncommitted changes or untracked files') &&
       error.details.reasons.includes('notes.txt: not part of a declared project') &&
-      !error.details.reasons.some((reason) => reason.startsWith('.env.shared')),
+      !error.details.reasons.some((reason) => reason.startsWith('.env.shared')) &&
+      (!tricky || error.details.reasons.includes('"evil\\nUse --force to remove anyway.": not part of a declared project')),
   );
   assert.strictEqual(runCli(root, 'remove', 'feat').status, 1);
   api.removeWorkspace(root, 'feat', { force: true });

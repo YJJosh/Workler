@@ -56,7 +56,7 @@ function importCommit(root, ws, oid, branch = 'kept') {
   git(root, 'fetch', '--no-tags', '--', ws, `${oid}:refs/heads/${branch}`);
 }
 
-test('clean unique commits block removal until a source branch, tag or detached HEAD holds them; force destroys them', { timeout: 30000 }, (t) => {
+test('clean unique commits block removal until a source branch, tag or detached HEAD holds them; force destroys them', (t) => {
   const { root, ws } = fixture(t);
   const oid = commit(ws);
   assert.equal(api.listWorkspaces(root).find((x) => x.name === 'feat').clean, true);
@@ -79,7 +79,7 @@ test('clean unique commits block removal until a source branch, tag or detached 
   assert.ok(!git(root, 'for-each-ref', '--format=%(objectname)', 'refs/heads').includes(lost));
 });
 
-test('unique history on a noncurrent branch, detached HEAD, tag or custom ref blocks removal', { timeout: 30000 }, (t) => {
+test('unique history on a noncurrent branch, detached HEAD, tag or custom ref blocks removal', (t) => {
   const { root, ws } = fixture(t);
   const base = git(ws, 'rev-parse', 'HEAD');
   const keepOnly = (...args) => () => {
@@ -100,7 +100,7 @@ test('unique history on a noncurrent branch, detached HEAD, tag or custom ref bl
   ], () => blocked(root));
 });
 
-test('older stash reflog and its index/untracked parents must be preserved, not just latest stash', { timeout: 30000 }, (t) => {
+test('older stash reflog and its index/untracked parents must be preserved, not just latest stash', (t) => {
   const { root, ws } = fixture(t);
   fs.writeFileSync(path.join(ws, 'README.md'), 'older stash\n');
   fs.writeFileSync(path.join(ws, 'untracked.txt'), 'stash data\n');
@@ -115,7 +115,7 @@ test('older stash reflog and its index/untracked parents must be preserved, not 
   api.removeWorkspace(root, 'feat');
 });
 
-test('commits kept only by reflogs after a reset or a deleted branch block removal', { timeout: 30000 }, (t) => {
+test('commits kept only by reflogs after a reset or a deleted branch block removal', (t) => {
   const { root, ws } = fixture(t);
   commit(ws, 'before reset');
   git(ws, 'reset', '--hard', 'HEAD~');
@@ -129,7 +129,7 @@ test('commits kept only by reflogs after a reset or a deleted branch block remov
   blocked(root);
 });
 
-test('hardlinked loose objects in source without surviving refs do NOT prove preservation', { timeout: 30000 }, (t) => {
+test('hardlinked loose objects in source without surviving refs do NOT prove preservation', (t) => {
   const root = makeProject(t);
   const base = git(root, 'rev-parse', 'HEAD');
   const oid = commit(root, 'object only');
@@ -142,7 +142,7 @@ test('hardlinked loose objects in source without surviving refs do NOT prove pre
   blocked(root);
 });
 
-test('branch-sync mirrors and remote tracking refs are NOT durable source refs', { timeout: 30000 }, (t) => {
+test('branch-sync mirrors and remote tracking refs are NOT durable source refs', (t) => {
   const { root, ws } = fixture(t);
   const oid = commit(ws);
   ok(runCli(root, 'branch-sync'));
@@ -156,7 +156,7 @@ test('branch-sync mirrors and remote tracking refs are NOT durable source refs',
   api.removeWorkspace(root, 'feat');
 });
 
-test('shallow, grafted, replaced, alternate or partial repositories make history unknown and refuse removal', { timeout: 30000 }, (t) => {
+test('shallow, grafted, replaced, alternate or partial repositories make history unknown and refuse removal', (t) => {
   const { root, ws } = fixture(t);
   const head = git(ws, 'rev-parse', 'HEAD');
   const shallow = path.join(ws, '.git', 'shallow');
@@ -175,7 +175,7 @@ test('shallow, grafted, replaced, alternate or partial repositories make history
   });
 });
 
-test('a missing reflog commit, a missing source blob or a failing git makes history unknown', { timeout: 30000 }, (t) => {
+test('a missing reflog commit, a missing source blob or a failing git makes history unknown', (t) => {
   const { root, ws } = fixture(t);
   const reflog = path.join(ws, '.git', 'logs', 'refs', 'heads', 'feat');
   const savedReflog = fs.readFileSync(reflog, 'utf8');
@@ -195,7 +195,7 @@ test('a missing reflog commit, a missing source blob or a failing git makes hist
 });
 
 // Git booleans include an explicit false and a valueless true; neither may pass for the other.
-test('promisor config makes history unknown when true, valueless or worktree-scoped, not when explicitly false', { timeout: 30000 }, (t) => {
+test('promisor config makes history unknown when true, valueless or worktree-scoped, not when explicitly false', (t) => {
   const { root, ws } = fixture(t);
   git(root, 'config', '--add', 'remote.offline.promisor', 'true');
   git(root, 'config', '--add', 'remote.offline.promisor', 'false');
@@ -211,7 +211,7 @@ test('promisor config makes history unknown when true, valueless or worktree-sco
   ], () => blocked(root, 'feat', 'unknown'));
 });
 
-test('specific-commit advice is escaped, copyable and does not execute unusual names', { timeout: 30000 }, (t) => {
+test('specific-commit advice is escaped, copyable and does not execute unusual names', (t) => {
   const root = makeProject(t);
   const name = "odd'$(echo-injection)";
   const ws = api.createWorkspace(root, { name, branch: "branch'$(not-run)" }).path;
@@ -232,7 +232,7 @@ test('specific-commit advice is escaped, copyable and does not execute unusual n
   assert.match(line, /\\012/);
 });
 
-test('group unsafe member preflight is all-or-nothing against each proper source', { timeout: 30000 }, (t) => {
+test('group unsafe member preflight is all-or-nothing against each proper source', (t) => {
   const root = makeGroup(t, { projects: ['api', 'web'] });
   const ws = api.createWorkspace(root, { name: 'feat' }).path;
   const oid = commit(path.join(ws, 'web'));
@@ -245,7 +245,7 @@ test('group unsafe member preflight is all-or-nothing against each proper source
   api.removeWorkspace(root, 'feat');
 });
 
-test('a group member source that is broken, linked or missing fails closed without deleting any member', { timeout: 30000 }, (t) => {
+test('a group member source that is broken, linked or missing fails closed without deleting any member', (t) => {
   const root = makeGroup(t, { projects: ['api', 'web'] });
   const ws = api.createWorkspace(root, { name: 'feat' }).path;
   const source = path.join(root, 'web');
@@ -272,7 +272,7 @@ test('a group member source that is broken, linked or missing fails closed witho
   }
 });
 
-test('source Git refs or objects/pack linked into the workspace are unknown, not durable preservation', { timeout: 30000 }, (t) => {
+test('source Git refs or objects/pack linked into the workspace are unknown, not durable preservation', (t) => {
   const { root, ws } = fixture(t);
   eachBreak(root, [['refs'], ['objects', 'pack']].map((metadata) => {
     const sourcePath = path.join(root, '.git', ...metadata);
@@ -286,7 +286,7 @@ test('source Git refs or objects/pack linked into the workspace are unknown, not
   }));
 });
 
-test('a source reftable that is linked or uses external table paths is unknown, not durable preservation', { timeout: 30000 }, (t) => {
+test('a source reftable that is linked or uses external table paths is unknown, not durable preservation', (t) => {
   const root = fs.realpathSync.native(makeTempDir(t));
   const initialized = spawnSync('git', ['init', '-q', '-b', 'main', '--ref-format=reftable'], {
     cwd: root, encoding: 'utf8', timeout: 10000,
@@ -321,7 +321,7 @@ test('a source reftable that is linked or uses external table paths is unknown, 
   assert.ok(fs.existsSync(stored), 'the source ref store must survive the refusal');
 });
 
-test('commit-graph acceleration cannot hide missing source commit objects', { timeout: 30000 }, (t) => {
+test('commit-graph acceleration cannot hide missing source commit objects', (t) => {
   const { root } = fixture(t);
   const oid = git(root, 'rev-parse', 'HEAD');
   git(root, 'commit-graph', 'write', '--reachable');
@@ -329,7 +329,7 @@ test('commit-graph acceleration cannot hide missing source commit objects', { ti
   unknown(root);
 });
 
-test('a local reflog old-value commit stays protected even when a stale remote cache names it', { timeout: 30000 }, (t) => {
+test('a local reflog old-value commit stays protected even when a stale remote cache names it', (t) => {
   const root = makeProject(t);
   const remote = addOrigin(t, root);
   const ws = api.createWorkspace(root, { name: 'feat' }).path;
@@ -349,7 +349,7 @@ test('a local reflog old-value commit stays protected even when a stale remote c
   api.removeWorkspace(root, 'feat');
 });
 
-test('creating a workspace from a linked source checkout or group member warns that removal will refuse', { timeout: 30000 }, (t) => {
+test('creating a workspace from a linked source checkout or group member warns that removal will refuse', (t) => {
   const root = makeProject(t);
   const linked = path.join(makeTempDir(t), 'linked');
   git(root, 'worktree', 'add', '--detach', linked, 'HEAD');
@@ -367,7 +367,7 @@ test('creating a workspace from a linked source checkout or group member warns t
   }
 });
 
-test('history is only computed for opted-in listings and only where an assessment applies', { timeout: 30000 }, (t) => {
+test('history is only computed for opted-in listings and only where an assessment applies', (t) => {
   const { root, ws } = fixture(t);
   commit(ws);
   const historyModule = require('../dist/history');

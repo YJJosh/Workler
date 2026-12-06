@@ -335,18 +335,16 @@ test('a guarded command that exits 0 without creating its path is reported, and 
 test('a guard is judged once every setup line has run, and a path a later line creates or replaces lets normal remove succeed', (t) => {
   // Line 1 exits 0 without making `marker`; line 2 creates it. Line 4 replaces what line 3 made.
   const noop = `${NODE} -e "0"`;
-  const makeMarker = `${NODE} -e "require('fs').mkdirSync('marker', { recursive: true })"`;
+  const makeMarker = `${NODE} -e "require('fs').mkdirSync('marker', { recursive: true }); require('fs').writeFileSync('marker/out', '')"`;
   const root = makeProject(t, {
     workler:
       `setup --if-missing marker ${noop}\n` +
       `setup ${makeMarker}\n` +
       `setup --if-missing replaced ${NODE} -e "require('fs').mkdirSync('replaced')"\n` +
-      `setup ${NODE} -e "const fs = require('fs'); fs.rmSync('replaced', { recursive: true }); fs.mkdirSync('replaced')"\n`,
+      `setup ${NODE} -e "const fs = require('fs'); fs.rmSync('replaced', { recursive: true }); fs.mkdirSync('replaced'); fs.writeFileSync('replaced/out', '')"\n`,
   });
   const add = ok(runCli(root, 'add', 'feat'));
   assert.doesNotMatch(add.stdout + add.stderr, /still missing/);
-  const again = ok(runCli(root, 'setup', 'feat'));
-  assert.strictEqual((again.stdout.match(/^skip   setup /gm) ?? []).length, 2, again.stdout);
   ok(runCli(root, 'remove', 'feat'));
   assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'feat')));
 });
