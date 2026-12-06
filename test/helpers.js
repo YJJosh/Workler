@@ -148,12 +148,21 @@ function otherVolume() {
   return undefined;
 }
 
+// A new folder on another file system, removed when the test ends; undefined when otherVolume finds none.
+function makeOtherVolumeDir(t) {
+  const volume = otherVolume();
+  if (volume === undefined) return undefined;
+  const dir = fs.mkdtempSync(path.join(volume, 'workler-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  return fs.realpathSync.native(dir);
+}
+
 function deadPid() {
   const result = spawnSync(process.execPath, ['-e', ''], { encoding: 'utf8' });
   return result.pid;
 }
 
 module.exports = {
-  addOrigin, api, BIN, caught, CLI, deadPid, git, identify, makeProject, makeRepo, makeRepoAt, makeTempDir, ok,
-  otherVolume, recordedPaths, remotes, runCli, runCliEnv, spawnCli, withEnv,
+  addOrigin, api, BIN, caught, CLI, deadPid, git, identify, makeOtherVolumeDir, makeProject, makeRepo, makeRepoAt, makeTempDir,
+  ok, otherVolume, recordedPaths, remotes, runCli, runCliEnv, spawnCli, withEnv,
 };
