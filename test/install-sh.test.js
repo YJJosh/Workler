@@ -149,7 +149,8 @@ test('install.sh installs nothing when the checksum does not match exactly one S
   const cases = {
     'a wrong checksum': (lines) => lines.map((line) => `${zeros}  ${line.split('  ')[1]}`).join('\n') + '\n',
     'no entry': () => `${zeros}  other-file.tar.gz\n`,
-    'only names that end in or start with the archive name': (lines) => lines.flatMap((line) => [line.replace('  ', '  x'), `${line}.sig`]).join('\n') + '\n',
+    'only a longer name ending in the archive name': (lines) => lines.map((line) => line.replace('  ', '  x')).join('\n') + '\n',
+    'only a name the archive name is the start of': (lines) => lines.map((line) => `${line}.sig`).join('\n') + '\n',
     'the name with its dots as wildcards': (lines) => lines.map((line) => line.replace(/\.tar\.gz$/, 'xtarxgz')).join('\n') + '\n',
     'the right entry twice': (lines) => [...lines, ...lines].join('\n') + '\n',
   };

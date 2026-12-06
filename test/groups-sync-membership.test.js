@@ -250,14 +250,14 @@ test('a workspace made before a membership change keeps its own members: list, p
 
   // The dropped member still counts for removal.
   fs.writeFileSync(path.join(web, 'draft.txt'), 'unsaved\n');
-  expectDirty(root, 'before');
+  expectDirty(root, 'before', /draft\.txt/);
   fs.rmSync(path.join(web, 'draft.txt'));
 
   // A copy edited into an invalid .workler is local data, not an older member list.
   const copy = path.join(before, '.workler');
   const written = fs.readFileSync(copy, 'utf8');
   fs.appendFileSync(copy, 'project ../outside\n');
-  expectDirty(root, 'before');
+  expectDirty(root, 'before', /\.workler: /);
   fs.writeFileSync(copy, written);
   api.removeWorkspace(root, 'before');
 });
