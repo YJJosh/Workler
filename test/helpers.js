@@ -1,5 +1,6 @@
 'use strict';
 
+const assert = require('node:assert');
 const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -22,32 +23,40 @@ function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 }
 
-// A repo on branch `main` with `workler` committed as .workler (no file with
+function identify(repo) {
+  git(repo, 'config', 'user.email', 'test@example.invalid');
+  git(repo, 'config', 'user.name', 'workler tests');
+}
+
+// A repo on branch `main` at `dir` with `workler` committed as .workler (no file with
 // includeWorkler: false). Untracked .env and node_modules/ exist only if `workler` names them.
-function makeRepo(t, { workler = '', includeWorkler = true } = {}) {
+function makeRepoAt(dir, { workler = '', includeWorkler = true } = {}) {
+  fs.mkdirSync(dir, { recursive: true });
+  git(dir, 'init', '-q', '-b', 'main');
+  identify(dir);
+  fs.writeFileSync(path.join(dir, 'README.md'), `${path.basename(dir)}\n`);
+  if (includeWorkler) {
+    fs.writeFileSync(path.join(dir, '.workler'), workler);
+  }
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'init');
+  if (workler.includes('.env')) {
+    fs.writeFileSync(path.join(dir, '.env'), 'SECRET=1\n');
+  }
+  if (workler.includes('node_modules')) {
+    fs.mkdirSync(path.join(dir, 'node_modules'));
+    fs.writeFileSync(path.join(dir, 'node_modules', 'marker.txt'), 'marker\n');
+  }
+  return dir;
+}
+
+// makeRepoAt in a fresh temp folder.
+function makeRepo(t, options) {
   const candidate = path.join(makeTempDir(t), 'proj');
   fs.mkdirSync(candidate);
   // Expands Windows 8.3 aliases and macOS's /var -> /private/var, so Git, process.cwd()
   // and API results use one spelling. It needs the path to exist.
-  const root = fs.realpathSync.native(candidate);
-  git(root, 'init', '-q', '-b', 'main');
-  git(root, 'config', 'user.email', 'test@example.invalid');
-  git(root, 'config', 'user.name', 'workler tests');
-  fs.writeFileSync(path.join(root, 'README.md'), 'hello\n');
-  if (includeWorkler) {
-    fs.writeFileSync(path.join(root, '.workler'), workler);
-  }
-  git(root, 'add', '-A');
-  git(root, 'commit', '-qm', 'init');
-
-  if (workler.includes('.env')) {
-    fs.writeFileSync(path.join(root, '.env'), 'SECRET=1\n');
-  }
-  if (workler.includes('node_modules')) {
-    fs.mkdirSync(path.join(root, 'node_modules'));
-    fs.writeFileSync(path.join(root, 'node_modules', 'marker.txt'), 'marker\n');
-  }
-  return root;
+  return makeRepoAt(fs.realpathSync.native(candidate), options);
 }
 
 function makeProject(t, opts) {
@@ -83,8 +92,40 @@ function spawnCli(args, options) {
 }
 
 function runCli(cwd, ...args) {
-  const result = spawnCli(args, { cwd, encoding: 'utf8' });
+  return runCliEnv(cwd, {}, ...args);
+}
+
+function runCliEnv(cwd, env, ...args) {
+  const result = spawnCli(args, { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+// Asserts a runCli result succeeded and returns it.
+function ok(result) {
+  assert.strictEqual(result.status, 0, result.stderr);
+  return result;
+}
+
+function caught(fn) {
+  try {
+    fn();
+  } catch (error) {
+    return error;
+  }
+  assert.fail('expected an error');
+}
+
+// Sets process.env until the test ends; the API and CLI children see the values.
+function withEnv(t, values) {
+  const saved = Object.fromEntries(Object.keys(values).map((name) => [name, process.env[name]]));
+  const assign = (name, value) => {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  for (const [name, value] of Object.entries(values)) assign(name, value);
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) assign(name, value);
+  });
 }
 
 // Strips the `<dev>:<ino>:<birth> ` identity Workler keeps in front of each recorded path.
@@ -112,4 +153,7 @@ function deadPid() {
   return result.pid;
 }
 
-module.exports = { addOrigin, api, BIN, CLI, git, makeTempDir, makeRepo, makeProject, otherVolume, recordedPaths, remotes, runCli, spawnCli, deadPid };
+module.exports = {
+  addOrigin, api, BIN, caught, CLI, deadPid, git, identify, makeProject, makeRepo, makeRepoAt, makeTempDir, ok,
+  otherVolume, recordedPaths, remotes, runCli, runCliEnv, spawnCli, withEnv,
+};

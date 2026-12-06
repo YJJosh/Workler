@@ -3,29 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { git, makeTempDir } = require('./helpers');
-
-// Like makeRepo from helpers, but at a given path.
-function makeRepoAt(dir, { workler = '', includeWorkler = true } = {}) {
-  fs.mkdirSync(dir, { recursive: true });
-  git(dir, 'init', '-q', '-b', 'main');
-  git(dir, 'config', 'user.email', 'test@example.invalid');
-  git(dir, 'config', 'user.name', 'workler tests');
-  fs.writeFileSync(path.join(dir, 'README.md'), `${path.basename(dir)}\n`);
-  if (includeWorkler) {
-    fs.writeFileSync(path.join(dir, '.workler'), workler);
-  }
-  git(dir, 'add', '-A');
-  git(dir, 'commit', '-qm', 'init');
-  if (workler.includes('.env')) {
-    fs.writeFileSync(path.join(dir, '.env'), 'SECRET=1\n');
-  }
-  if (workler.includes('node_modules')) {
-    fs.mkdirSync(path.join(dir, 'node_modules'));
-    fs.writeFileSync(path.join(dir, 'node_modules', 'marker.txt'), 'marker\n');
-  }
-  return dir;
-}
+const { git, makeRepoAt, makeTempDir } = require('./helpers');
 
 const DEFAULT_PROJECTS = ['projects/api', 'projects/web', 'tools'];
 
