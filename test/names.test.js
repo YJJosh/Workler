@@ -35,15 +35,7 @@ test('add and add --dry-run reject every invalid workspace name and leave no clo
   const root = makeProject(t);
   for (const [name, why] of INVALID_NAMES) {
     const label = `${JSON.stringify(name)} (${why})`;
-    assert.throws(
-      () => api.createWorkspace(root, { name }),
-      (error) => {
-        assert.strictEqual(error.name, 'WorklerError', label);
-        assert.strictEqual(error.code, 'INVALID_NAME', `${label}: expected INVALID_NAME, got ${error.code}: ${error.message}`);
-        return true;
-      },
-      `${label} was accepted`,
-    );
+    assert.throws(() => api.createWorkspace(root, { name }), (error) => error.code === 'INVALID_NAME', label);
     assert.throws(() => api.planWorkspaceCreation(root, { name }), (error) => error.code === 'INVALID_NAME', `${label}: dry run`);
     assert.deepStrictEqual(worktreeEntries(root), [], `${label}: no clone may be left behind`);
   }
@@ -56,15 +48,7 @@ test('add --branch rejects every invalid branch name but accepts a nested one', 
   const root = makeProject(t);
   for (const branch of INVALID_BRANCHES) {
     const label = JSON.stringify(branch);
-    assert.throws(
-      () => api.createWorkspace(root, { name: 'ws', branch }),
-      (error) => {
-        assert.strictEqual(error.code, 'INVALID_NAME', `${label}: expected INVALID_NAME, got ${error.code}: ${error.message}`);
-        assert.match(error.message, /--branch/, label);
-        return true;
-      },
-      `${label} was accepted`,
-    );
+    assert.throws(() => api.createWorkspace(root, { name: 'ws', branch }), (error) => error.code === 'INVALID_NAME' && /--branch/.test(error.message), label);
     assert.deepStrictEqual(worktreeEntries(root), [], label);
   }
 

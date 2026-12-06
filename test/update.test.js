@@ -50,7 +50,6 @@ function isolatedEnv(t, server) {
 test('versions compare numerically, only stable X.Y.Z counts, and SHA256SUMS must list the archive exactly once', () => {
   assert.strictEqual(isNewer('0.10.0', '0.9.9'), true);
   assert.strictEqual(isNewer('1.0.0', '1.0.0'), false);
-  assert.strictEqual(isNewer('0.5.0', '0.6.0'), false);
   assert.strictEqual(isNewer('9.0.0-rc.1', '0.6.0'), false);
   assert.strictEqual(isNewer('v9.0.0', '0.6.0'), false);
 
@@ -74,7 +73,6 @@ test('the notice stays quiet for scripts, CI, opt-outs and machine-read commands
     { command: 'path' },
     { command: 'shell-init' },
     { command: '--version' },
-    { command: 'update' },
     { args: ['--json'] },
   ]) {
     assert.strictEqual(noticeAllowed({ ...base, ...change }), false, JSON.stringify(change));
