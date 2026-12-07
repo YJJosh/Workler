@@ -66,7 +66,7 @@ sandbox: Git still runs with the workspace's own config and hooks. Add
     for (const warning of plan.warnings) {
       console.log(`warning: ${warning}`);
     }
-    printPlan(plan, options.force === true, options.copyLinks === true);
+    printPlan(plan, options.force === true, options.copyLinks === true, options.hardlinks !== false);
     if (skipSetup === undefined) {
       printSetupPlan(plan);
     } else {
@@ -102,8 +102,11 @@ sandbox: Git still runs with the workspace's own config and hooks. Add
 
 // Mirrors createWorkspace's progress lines, then dry-runs the rules against
 // the target that does not exist yet.
-function printPlan(plan: WorkspacePlan, force: boolean, copyLinks: boolean): void {
+function printPlan(plan: WorkspacePlan, force: boolean, copyLinks: boolean, hardlinks: boolean): void {
   console.log('dry run: nothing will be created');
+  if (!hardlinks) {
+    console.log('would copy Git objects instead of hardlinking them, and never share packs (--no-hardlinks)');
+  }
 
   if (!plan.projects) {
     printClonePlan(plan.root, plan.target, plan.checkout as CheckoutPlan);

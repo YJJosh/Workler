@@ -248,6 +248,6 @@ test('a copied folder that conflicts suggests a seed rule, a copied file does no
 
   const apply = runCli(root, 'apply', 'feat');
   assert.strictEqual(apply.status, 1);
-  assert.match(apply.stderr, /cannot copy deps: destination already exists and differs\n.*\n.*\nif the workspace is meant to change deps \(installing dependencies there, say\), make it a "seed deps" rule: /);
-  assert.strictEqual(apply.stderr.match(/make it a "seed/g).length, 1, 'no hint for the copied file');
+  assert.match(apply.stderr, /cannot copy deps: destination already exists and differs\n.*\n.*\nif the workspace is meant to change deps \(installing dependencies there, say\), change its rule from copy to seed in \.workler: /);
+  assert.strictEqual(apply.stderr.match(/from copy to seed/g).length, 1, 'no hint for the copied file');
 });

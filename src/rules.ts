@@ -432,8 +432,8 @@ function seedHint(rule: WorklerRule, source: string, existing: DestinationState)
   if (rule.action !== 'copy' || existing.kind !== 'dir' || !fs.lstatSync(source).isDirectory()) {
     return undefined;
   }
-  return `if the workspace is meant to change ${rule.targetPath} (installing dependencies there, say), make it a ` +
-    `"seed ${rule.targetPath}" rule: a seed is copied once and never compared, and remove deletes it without asking`;
+  return `if the workspace is meant to change ${rule.targetPath} (installing dependencies there, say), change its rule ` +
+    'from copy to seed in .workler: a seed is copied once and never compared, and remove deletes it without asking';
 }
 
 // Once filled, the path is the workspace's: apply never compares, replaces or re-seeds it, even with --force.
