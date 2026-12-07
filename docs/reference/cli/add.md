@@ -3,7 +3,7 @@
 Create a workspace: clone the project, set up a branch, apply the rules, run the setup commands.
 
 ```bash
-workler add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>] [--copy-links] [--force] [--no-setup] [--dry-run]
+workler add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>] [--copy-links] [--no-hardlinks] [--force] [--no-setup] [--dry-run]
 ```
 
 ## Behavior

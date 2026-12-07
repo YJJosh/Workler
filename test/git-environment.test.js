@@ -24,6 +24,29 @@ test('GIT_DIR and GIT_WORK_TREE from a calling hook do not redirect Workler', (t
   assert.ok(fs.existsSync(path.join(workspace.path, 'notes.txt')));
 });
 
+test('GIT_CONFIG pointing elsewhere does not hide a repository\'s own config from Workler', (t) => {
+  const root = makeProject(t);
+  git(root, 'gc', '-q');
+  const workspace = api.createWorkspace(root, { name: 'partial', setup: false });
+  git(workspace.path, 'config', 'extensions.partialclone', 'origin');
+  const packDir = path.join(workspace.path, '.git', 'objects', 'pack');
+  const keeps = () => fs.readdirSync(packDir).filter((name) => name.endsWith('.keep'));
+  assert.ok(keeps().length > 0);
+  for (const keep of keeps()) fs.rmSync(path.join(packDir, keep));
+  const empty = path.join(makeTempDir(t), 'empty-config');
+  fs.writeFileSync(empty, '');
+  const { markClonePacks } = require('../dist/packs.js');
+  const previous = process.env.GIT_CONFIG;
+  process.env.GIT_CONFIG = empty;
+  try {
+    markClonePacks(root, workspace.path);
+  } finally {
+    if (previous === undefined) delete process.env.GIT_CONFIG;
+    else process.env.GIT_CONFIG = previous;
+  }
+  assert.deepStrictEqual(keeps(), [], 'nothing is marked in a partial clone');
+});
+
 test('a global clone.defaultRemoteName still gives a workspace its origin', (t) => {
   const root = makeProject(t);
   addOrigin(t, root);
