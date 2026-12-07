@@ -33,7 +33,7 @@ Blank lines are ignored. A `#` at the start of a line or preceded by whitespace 
 | Disk cost | None — one shared copy | Little while [cloned](#clones-and-copies), else a full copy per workspace |
 | Independence | Changes are shared with the main project | Each workspace has its own |
 
-A linked `node_modules` means a new workspace runs instantly with zero extra disk — but an `npm install` in any workspace changes the shared directory for everyone. Copy instead if workspaces need different dependency states.
+A linked `node_modules` means a new workspace runs instantly with zero extra disk — but an `npm install` in any workspace changes the shared directory for everyone. If workspaces need different dependency states, [seed](#seeding-a-folder-the-workspace-then-owns) the folder rather than copy it: `apply` and `remove` compare a copy byte for byte, so a `node_modules` that a workspace installs into conflicts on every `apply`, and such a conflict suggests `seed`.
 
 ## Seeding a folder the workspace then owns
 

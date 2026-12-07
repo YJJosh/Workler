@@ -257,10 +257,12 @@ function ruleConflictError(
   destination: string,
   description: string,
   reason: string,
+  hint?: string,
 ): WorklerError {
   return new WorklerError(
     'RULE_CONFLICT',
     `cannot ${rule.action} ${rule.targetPath}: ${reason}\n${conflictDetails(source, destination, description)}\n` +
+      (hint === undefined ? '' : `${hint}\n`) +
       're-run with --force to replace the destination',
     { action: rule.action, targetPath: rule.targetPath, source, destination, existing: description },
   );
@@ -410,7 +412,7 @@ function applyCopy(
       if (options.dryRun) {
         return { ...base, status: 'conflict', existing: description };
       }
-      throw ruleConflictError(rule, source, destination, description, 'destination already exists and differs');
+      throw ruleConflictError(rule, source, destination, description, 'destination already exists and differs', seedHint(rule, source, existing));
     }
     replaced = existing.kind === 'correct-link' ? 'symlink to the source' : existing.description;
   }
@@ -423,6 +425,15 @@ function applyCopy(
   const copy = copyBuilder(content, destination, source, pair);
   const copied = replaced ? replaceDestination(destination, copy) : installStaged(destination, copy);
   return { ...base, status: 'applied', replaced, ...copyOutcome(rule, copied) };
+}
+
+// A copied folder the workspace changes on purpose (dependencies it installs) conflicts on every apply.
+function seedHint(rule: WorklerRule, source: string, existing: DestinationState): string | undefined {
+  if (rule.action !== 'copy' || existing.kind !== 'dir' || !fs.lstatSync(source).isDirectory()) {
+    return undefined;
+  }
+  return `if the workspace is meant to change ${rule.targetPath} (installing dependencies there, say), make it a ` +
+    `"seed ${rule.targetPath}" rule: a seed is copied once and never compared, and remove deletes it without asking`;
 }
 
 // Once filled, the path is the workspace's: apply never compares, replaces or re-seeds it, even with --force.

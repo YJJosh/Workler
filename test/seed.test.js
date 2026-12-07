@@ -235,3 +235,19 @@ test('a seeded folder keeps a folder link (a Windows junction) pointing where it
   assert.ok(fs.lstatSync(link).isSymbolicLink());
   assert.strictEqual(fs.readFileSync(path.join(link, 'shared.txt'), 'utf8'), 'shared\n');
 });
+
+test('a copied folder that conflicts suggests a seed rule, a copied file does not', (t) => {
+  const root = makeProject(t, { workler: 'copy deps\ncopy notes.txt\n' });
+  fs.mkdirSync(path.join(root, 'deps'));
+  fs.writeFileSync(path.join(root, 'deps', 'pkg.js'), 'v1\n');
+  fs.writeFileSync(path.join(root, 'notes.txt'), 'main\n');
+  api.createWorkspace(root, { name: 'feat', setup: false });
+  const ws = path.join(root, '.workspaces', 'feat');
+  fs.writeFileSync(path.join(ws, 'deps', 'pkg.js'), 'v2\n');
+  fs.writeFileSync(path.join(ws, 'notes.txt'), 'edited\n');
+
+  const apply = runCli(root, 'apply', 'feat');
+  assert.strictEqual(apply.status, 1);
+  assert.match(apply.stderr, /cannot copy deps: destination already exists and differs\n.*\n.*\nif the workspace is meant to change deps \(installing dependencies there, say\), make it a "seed deps" rule: /);
+  assert.strictEqual(apply.stderr.match(/make it a "seed/g).length, 1, 'no hint for the copied file');
+});
