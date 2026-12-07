@@ -74,13 +74,14 @@ Where the file system supports it, the files are **cloned** rather than copied: 
 
 ```text
 copied node_modules (cloned)
-copied .env (copied: another volume, or a file system without clones)
+copied .env (copied: small file)
+copied data.db (copied: another volume, or a file system without clones)
 copied cache (mixed: 41,233 cloned, 12 copied)
 ```
 
 | Platform | What happens |
 | --- | --- |
-| macOS (APFS) | One `clonefile` call clones the whole file or folder, reached through `osascript`, so Workler stays free of dependencies. Folder times are then set back to the source's. On another volume, on HFS+ or when `osascript` fails, Workler makes an ordinary copy and names the reason. |
+| macOS (APFS) | One `clonefile` call clones the whole file or folder, reached through `osascript`, so Workler stays free of dependencies. Folder times are then set back to the source's. A single file of up to 1 MiB is copied instead (`copied: small file`), since starting `osascript` takes longer than copying it, and like any ordinary copy that drops its extended attributes. On another volume, on HFS+ or when `osascript` fails, Workler makes an ordinary copy and names the reason. |
 | Linux (Btrfs, XFS and other file systems with reflinks) | Each file is cloned on its own. When the file system refuses (ext4, tmpfs, another file system), the rest of the rule is copied instead, and a rule that cloned some files first reports `mixed` with both counts. |
 | Windows | Always an ordinary copy; a folder link with an absolute target (every junction) is copied as a junction, other links as symlinks, and a relative folder link becomes a junction where Windows refuses symlinks (no Developer Mode or elevated shell). |
 

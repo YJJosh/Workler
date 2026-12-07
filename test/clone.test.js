@@ -150,6 +150,27 @@ test('a copy rule on a file system that can clone reports cloned files, and the 
   assert.strictEqual(copyBig.subarray(0, 19).toString(), 'workspace overwrite');
 });
 
+test('on macOS a small single file and a symlink are copied without osascript, and a larger file is cloned', (t) => {
+  const dir = makeTempDir(t);
+  if (process.platform !== 'darwin' || !canCloneIn(dir)) {
+    t.skip('macOS with clones only');
+    return;
+  }
+  const { copyTree } = require('../dist/clone.js');
+  fs.writeFileSync(path.join(dir, 'small'), Buffer.alloc(1024 * 1024, 1));
+  fs.writeFileSync(path.join(dir, 'large'), Buffer.alloc(1024 * 1024 + 1, 2));
+  fs.symlinkSync('small', path.join(dir, 'link'));
+
+  assert.deepStrictEqual(copyTree(path.join(dir, 'small'), path.join(dir, 'small-copy')).result,
+    { method: 'copied', cloned: 0, copied: 1, reason: 'small file' });
+  assert.deepStrictEqual(copyTree(path.join(dir, 'large'), path.join(dir, 'large-copy')).result, { method: 'cloned', cloned: 1, copied: 0 });
+  assert.deepStrictEqual(copyTree(path.join(dir, 'link'), path.join(dir, 'link-copy')).result,
+    { method: 'copied', cloned: 0, copied: 0, reason: 'no files to clone' });
+  assert.strictEqual(fs.readlinkSync(path.join(dir, 'link-copy')), 'small');
+  assert.ok(fs.readFileSync(path.join(dir, 'small-copy')).equals(fs.readFileSync(path.join(dir, 'small'))));
+  assert.ok(Math.abs(fs.statSync(path.join(dir, 'small-copy')).mtimeMs - fs.statSync(path.join(dir, 'small')).mtimeMs) < 1);
+});
+
 test('a copy into another volume falls back to an ordinary copy and never claims a clone', (t) => {
   const volume = otherVolume();
   if (volume === undefined || process.platform === 'win32') {
