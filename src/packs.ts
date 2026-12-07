@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathsReferToSameLocation } from './fs-utils';
-import { git, gitConfigPath, gitConfigUnset, gitMaybe } from './git';
+import { git, gitConfigPath, gitConfigRead, gitConfigUnset, gitMaybe } from './git';
 
 // What Workler writes into its .keep files; Git ignores a .keep's content. Other .keep files are never touched.
 const KEEP_MARKER = 'workler: shared with the main project\n';
@@ -60,14 +60,31 @@ function cannotShare(repo: string, objects: string): string | undefined {
   if (gitMaybe(repo, ['rev-parse', '--is-shallow-repository']) !== 'false') {
     return 'is shallow';
   }
-  if (gitMaybe(repo, ['config', '--get', 'extensions.partialclone'])) {
+  return partialClone(repo, objects);
+}
+
+// Git reads `extensions.*` only from repository config, and a global promisor flag alone drops no object; a partial-clone
+// filter at any scope makes the next fetch partial. Like Git, any true promisor value counts; unreadable config refuses.
+function partialClone(repo: string, objects: string): string | undefined {
+  let packNames: string[];
+  try {
+    packNames = fs.readdirSync(path.join(objects, 'pack'));
+  } catch (_) {
+    packNames = [];
+  }
+  if (packNames.some((name) => /^pack-[0-9a-f]+\.promisor$/.test(name))) {
     return 'is a partial clone';
   }
-  const promisors = gitMaybe(repo, ['config', '--bool', '--get-regexp', '^remote\\..*\\.promisor$']) ?? '';
-  if (promisors.split('\n').some((line) => line.endsWith(' true'))) {
+  const extension = gitConfigRead(repo, ['--null', '--get-all', 'extensions.partialclone'], true);
+  const promisors = gitConfigRead(repo, ['--null', '--bool', '--get-regexp', '^remote\\..*\\.promisor$'], true);
+  const filters = gitConfigRead(repo, ['--null', '--get-regexp', '^remote\\..*\\.partialclonefilter$']);
+  if ([extension, promisors, filters].some((read) => read.status !== 0 && read.status !== 1)) {
+    return 'has Git config that cannot be read';
+  }
+  if (extension.status === 0 || promisors.stdout.split('\0').some((record) => record.endsWith('\ntrue'))) {
     return 'is a partial clone';
   }
-  return undefined;
+  return filters.status === 0 ? 'fetches with a partial-clone filter' : undefined;
 }
 
 function isWorklerKeep(file: string): boolean {

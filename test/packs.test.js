@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { addOrigin, api, git, makeProject, makeTempDir, otherVolume, runCli } = require('./helpers');
+const { addOrigin, api, git, makeProject, makeTempDir, otherVolume, runCli, spawnCli } = require('./helpers');
 
 const MARKER = 'workler: shared with the main project\n';
 
@@ -286,4 +286,47 @@ test('a fetch keeps unmarked clone-time hardlinks shared', (t) => {
   assert.match(fetch.stdout, /^feat\s+fetched origin; shared 1 pack, /m);
   assert.strictEqual(inode(path.join(packDir(ws.path), clonePack)), inode(path.join(packDir(root), clonePack)));
   git(ws.path, 'fsck', '--full');
+});
+
+test('only repository config, a partial-clone filter or a promisor pack makes a repository partial', (t) => {
+  const { root, remote } = projectWithOrigin(t);
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  noAutoMaintenance(ws.path);
+  const globalConfig = path.join(makeTempDir(t), 'gitconfig');
+  // A config Git cannot read also fails the workspace's own fetch, so the status is only checked where it must pass.
+  const fetchWithGlobal = (content, mustPass = true) => {
+    fs.writeFileSync(globalConfig, content);
+    const result = spawnCli(['fetch'], { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: globalConfig } });
+    assert.ok(!mustPass || result.status === 0, result.stderr);
+    return result.stdout;
+  };
+
+  pushManyObjects(t, remote, 'batch1');
+  assert.match(fetchWithGlobal('[extensions]\n\tpartialclone = origin\n[remote "origin"]\n\tpromisor\n'), /^feat\s+fetched origin; shared 1 pack, /m);
+  assert.match(fetchWithGlobal('[remote "origin"]\n\tpartialclonefilter = blob:none\n'),
+    /^feat\s+fetched origin; packs not shared: main fetches with a partial-clone filter$/m);
+
+  const workspaceLine = (setup) => {
+    const configFile = path.join(ws.path, '.git', 'config');
+    const saved = fs.readFileSync(configFile);
+    const undo = setup();
+    try {
+      return /^feat\s+(.*)$/m.exec(fetchWithGlobal('', false))[1];
+    } finally {
+      fs.writeFileSync(configFile, saved);
+      if (typeof undo === 'function') undo();
+    }
+  };
+  assert.match(workspaceLine(() => git(ws.path, 'config', 'extensions.partialclone', '')), /packs not shared: the workspace is a partial clone$/);
+  assert.match(workspaceLine(() => {
+    git(ws.path, 'config', '--add', 'remote.origin.promisor', 'true');
+    git(ws.path, 'config', '--add', 'remote.origin.promisor', 'false');
+  }), /packs not shared: the workspace is a partial clone$/);
+  assert.match(workspaceLine(() => git(ws.path, 'config', 'remote.elsewhere.promisor', 'maybe')),
+    /packs not shared: the workspace has Git config that cannot be read/);
+  const promisorFile = path.join(packDir(ws.path), `pack-${'c'.repeat(40)}.promisor`);
+  assert.match(workspaceLine(() => {
+    fs.writeFileSync(promisorFile, '');
+    return () => fs.rmSync(promisorFile);
+  }), /packs not shared: the workspace is a partial clone$/);
 });
