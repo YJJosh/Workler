@@ -8,7 +8,7 @@ import { findGitTopLevel, git, gitConfigUnset, isGitTopLevel, isIncompleteAdd, g
 import { CONFIG_COPY_HASH_KEY, configCopyHash, forProject, memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
 import { validateBranchName, validateNewWorkspaceName, validateStartRef, validateWorkspaceRefName } from '../names';
-import { dropCopiedKeeps, forgetOwnObjects, markClonePacks, recordOwnObjects } from '../packs';
+import { dropCopiedKeeps, forgetOwnObjects, markClonePacks, OWN_OBJECTS_KEY, recordOwnObjects } from '../packs';
 import { applyRules } from '../rules';
 import type { ApplyRulesOutcome, RuleApplyResult } from '../rules';
 import type { SetupOutcome } from '../setup';
@@ -485,6 +485,7 @@ function createSingleLocked(
       (record.name === options.name || isAtOrBelow(record.path, newPath) || isAtOrBelow(newPath, record.path))
     ) {
       forgetTargetWorkspace(root, record.name);
+      forgetOwnObjects(root, canonicalPathOfMaybeMissing(record.path).path);
     }
   }
 
@@ -579,7 +580,8 @@ function unfinishedMessage(error: unknown, target: string, name: string): string
 // link"); a plain path still hardlinks objects where it can and copies them otherwise.
 function cloneFromPath(source: string, target: string, hardlinks: boolean, options: string[] = []): void {
   // --origin: a global clone.defaultRemoteName would otherwise name the source remote something else.
-  git(null, ['clone', '--origin', 'origin', '-c', `${INCOMPLETE_ADD_KEY}=true`, ...(hardlinks ? [] : ['--no-hardlinks']), ...options, source, target]);
+  const ownObjects = hardlinks ? [] : ['--no-hardlinks', '-c', `${OWN_OBJECTS_KEY}=false`];
+  git(null, ['clone', '--origin', 'origin', '-c', `${INCOMPLETE_ADD_KEY}=true`, ...ownObjects, ...options, source, target]);
   if (hardlinks) {
     markClonePacks(source, target);
   } else {
@@ -686,10 +688,14 @@ function createMember(
   progress(`cloning ${member.root}`);
   progress(`     to ${member.target}`);
   const hardlinks = options.hardlinks !== false;
+  const ownPath = canonicalPathOfMaybeMissing(member.target).path;
   try {
-    setOwnObjects(member.root, canonicalPathOfMaybeMissing(member.target).path, hardlinks);
+    setOwnObjects(member.root, ownPath, hardlinks);
     cloneFromPath(member.root, member.target, hardlinks);
   } catch (error) {
+    if (!fs.existsSync(member.target)) {
+      forgetOwnObjects(member.root, ownPath);
+    }
     throw new WorklerError(
       'SETUP_FAILED',
       `${member.project}: clone failed for ${member.target}: ${(error as Error).message}\n${leftInPlace}`,

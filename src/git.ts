@@ -30,19 +30,13 @@ export function withoutRepositoryVariables(env: NodeJS.ProcessEnv): NodeJS.Proce
   return result;
 }
 
-function runGit(
-  repo: string | null,
-  args: string[],
-  stdio: 'pipe' | 'quiet' | 'inherit',
-  input?: string,
-  env: NodeJS.ProcessEnv = withoutRepositoryVariables(process.env),
-): SpawnSyncReturns<string> {
+function runGit(repo: string | null, args: string[], stdio: 'pipe' | 'quiet' | 'inherit', input?: string): SpawnSyncReturns<string> {
   const stdin = input === undefined ? 'ignore' : 'pipe';
   // cwd, not `git -C`: Git for Windows can treat an 8.3 short path and the
   // long-form cwd as different working trees.
   return spawnSync('git', args, {
     cwd: repo ?? undefined,
-    env,
+    env: withoutRepositoryVariables(process.env),
     encoding: 'utf8',
     input,
     // Node's default is too small for large repositories (ls-files of 500,000 paths passes 64 MiB); ENOBUFS is a failure.
@@ -86,22 +80,9 @@ export function gitMaybe(repo: string | null, args: string[]): string | undefine
   return result.stdout?.trim() ?? '';
 }
 
-// Git reads no global or system config with these (GIT_CONFIG_GLOBAL='' needs Git 2.32; older Git still reads it), and
-// none from `git -c` passed down by a parent Git.
-const CONFIG_SCOPE_VARIABLES = new Set(['GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM']);
-
-/**
- * Runs a `git config` read and returns its exit status with the output: 1 means the key is not set. `repositoryOnly`
- * reads only the repository's own config files and their includes.
- */
-export function gitConfigRead(repo: string, args: string[], repositoryOnly = false): { status: number | null; stdout: string } {
-  let env = withoutRepositoryVariables(process.env);
-  if (repositoryOnly) {
-    env = Object.fromEntries(Object.entries(env).filter(([name]) => !CONFIG_SCOPE_VARIABLES.has(process.platform === 'win32' ? name.toUpperCase() : name)));
-    env.GIT_CONFIG_NOSYSTEM = '1';
-    env.GIT_CONFIG_GLOBAL = '';
-  }
-  const result = runGit(repo, ['config', ...args], 'quiet', undefined, env);
+/** Runs a `git config` read and returns its exit status with the output: 1 means the key is not set. */
+export function gitConfigRead(repo: string, args: string[]): { status: number | null; stdout: string } {
+  const result = runGit(repo, ['config', ...args], 'quiet');
   return { status: result.error ? null : result.status, stdout: result.stdout ?? '' };
 }
 

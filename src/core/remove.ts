@@ -187,7 +187,7 @@ export function removeWorkspace(
     const removedPath = canonicalPath(workspace.path);
     // A copy or seed keeps read-only folders (a Go module cache) read-only.
     removeTree(workspace.path);
-    for (const source of info.isGroup ? info.projects.map((project) => memberPath(info.root, project)) : [info.root]) {
+    for (const source of info.isGroup ? projects.map((project) => memberPath(info.root, project)) : [info.root]) {
       forgetOwnObjects(source, removedPath);
     }
     // Only the record of the path just removed; one for another path keeps protecting it.

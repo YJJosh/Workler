@@ -76,16 +76,29 @@ function partialClone(repo: string, objects: string): string | undefined {
   if (packNames.some((name) => /^pack-[0-9a-f]+\.promisor$/.test(name))) {
     return 'is a partial clone';
   }
-  const extension = gitConfigRead(repo, ['--null', '--get-all', 'extensions.partialclone'], true);
-  const promisors = gitConfigRead(repo, ['--null', '--bool', '--get-regexp', '^remote\\..*\\.promisor$'], true);
+  // --show-scope (Git 2.26) rather than hiding global config, which would also hide its safe.directory.
+  const extension = gitConfigRead(repo, ['--show-scope', '--null', '--get-all', 'extensions.partialclone']);
+  const promisors = gitConfigRead(repo, ['--show-scope', '--null', '--bool', '--get-regexp', '^remote\\..*\\.promisor$']);
   const filters = gitConfigRead(repo, ['--null', '--get-regexp', '^remote\\..*\\.partialclonefilter$']);
   if ([extension, promisors, filters].some((read) => read.status !== 0 && read.status !== 1)) {
     return 'has Git config that cannot be read';
   }
-  if (extension.status === 0 || promisors.stdout.split('\0').some((record) => record.endsWith('\ntrue'))) {
+  if (repositoryValues(extension.stdout).length > 0 || repositoryValues(promisors.stdout).some((entry) => entry.endsWith('\ntrue'))) {
     return 'is a partial clone';
   }
   return filters.status === 0 ? 'fetches with a partial-clone filter' : undefined;
+}
+
+// `--show-scope --null` output is scope, entry, scope, entry; the repository's own config is `local` or `worktree`.
+function repositoryValues(output: string): string[] {
+  const fields = output.split('\0');
+  const values: string[] = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    if (fields[index] === 'local' || fields[index] === 'worktree') {
+      values.push(fields[index + 1]);
+    }
+  }
+  return values;
 }
 
 function isWorklerKeep(file: string): boolean {
@@ -146,9 +159,11 @@ export function markClonePacks(main: string, workspace: string): void {
   }
 }
 
-// One `[workler-objects "<canonical workspace path>"]` section per `add --no-hardlinks` workspace, in the source's config:
-// an agent in the workspace can rewrite the workspace's own config, never turning sharing back on through it.
+// An `add --no-hardlinks` workspace is recorded in the source's config, which nothing in the workspace can change, and
+// marked in its own, which survives a renamed folder. Either one keeps packs unshared.
 const OWN_OBJECTS_SECTION = 'workler-objects';
+/** The workspace's own mark of `add --no-hardlinks`. */
+export const OWN_OBJECTS_KEY = 'workler.hardlinks';
 
 function ownObjectsRecords(source: string): string[] {
   const listed = gitMaybeUntrimmed(source, ['config', '--local', '--null', '--get-regexp', `^${OWN_OBJECTS_SECTION}\\..*\\.hardlinks$`]);
@@ -299,7 +314,8 @@ interface ShareTarget {
 function shareTarget(main: string, workspace: string): ShareTarget | string {
   const recordedRoot = gitConfigPath(workspace, 'workler.root');
   if (recordedRoot === undefined || !pathsReferToSameLocation(recordedRoot, main) ||
-      ownObjectsRecords(main).some((recorded) => pathsReferToSameLocation(recorded, workspace))) {
+      ownObjectsRecords(main).some((recorded) => pathsReferToSameLocation(recorded, workspace)) ||
+      gitMaybe(workspace, ['config', '--local', '--get', OWN_OBJECTS_KEY]) === 'false') {
     return '';
   }
   const mainObjects = objectsDir(main);

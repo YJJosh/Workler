@@ -236,16 +236,19 @@ test('add --no-hardlinks gives a workspace its own objects, which fetch never sh
   assert.ok(mainInodes().every((id) => !ownInodes().has(id)), 'no pack file is hardlinked with main');
   assert.deepStrictEqual(fs.readdirSync(packDir(ws)).filter((name) => name.endsWith('.keep')), []);
 
+  const moved = api.createWorkspace(root, { name: 'moved', hardlinks: false, setup: false });
+  fs.renameSync(moved.path, path.join(root, '.workspaces', 'renamed'));
   pushManyObjects(t, remote, 'batch1');
   const fetch = runCli(root, 'fetch');
   assert.strictEqual(fetch.status, 0, fetch.stderr);
   assert.match(fetch.stdout, /^own\s+fetched origin$/m);
+  assert.match(fetch.stdout, /^renamed\s+fetched origin$/m);
   assert.ok(mainInodes().every((id) => !ownInodes().has(id)), 'fetch shared nothing');
   git(ws, 'fsck', '--full');
 
   const removed = runCli(root, 'remove', 'own', '--force');
   assert.strictEqual(removed.status, 0, removed.stderr);
-  assert.deepStrictEqual(ownObjectsRecords(root), []);
+  assert.deepStrictEqual(ownObjectsRecords(root), [fs.realpathSync.native(path.join(root, '.workspaces')) + path.sep + 'moved']);
   api.createWorkspace(root, { name: 'own', setup: false });
   pushManyObjects(t, remote, 'batch2');
   assert.match(runCli(root, 'fetch').stdout, /^own\s+fetched origin; shared 1 pack, /m);
