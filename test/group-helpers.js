@@ -1,31 +1,10 @@
 'use strict';
 // Project group fixtures shared by the groups*.test.js files.
+const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { git, makeTempDir } = require('./helpers');
-
-// Like makeRepo from helpers, but at a given path.
-function makeRepoAt(dir, { workler = '', includeWorkler = true } = {}) {
-  fs.mkdirSync(dir, { recursive: true });
-  git(dir, 'init', '-q', '-b', 'main');
-  git(dir, 'config', 'user.email', 'test@example.invalid');
-  git(dir, 'config', 'user.name', 'workler tests');
-  fs.writeFileSync(path.join(dir, 'README.md'), `${path.basename(dir)}\n`);
-  if (includeWorkler) {
-    fs.writeFileSync(path.join(dir, '.workler'), workler);
-  }
-  git(dir, 'add', '-A');
-  git(dir, 'commit', '-qm', 'init');
-  if (workler.includes('.env')) {
-    fs.writeFileSync(path.join(dir, '.env'), 'SECRET=1\n');
-  }
-  if (workler.includes('node_modules')) {
-    fs.mkdirSync(path.join(dir, 'node_modules'));
-    fs.writeFileSync(path.join(dir, 'node_modules', 'marker.txt'), 'marker\n');
-  }
-  return dir;
-}
+const { api, git, makeRepoAt, makeTempDir } = require('./helpers');
 
 const DEFAULT_PROJECTS = ['projects/api', 'projects/web', 'tools'];
 
@@ -54,6 +33,18 @@ function workspaceDir(root, name) {
   return path.join(root, '.workspaces', name);
 }
 
+function workspaceNamed(root, name) {
+  return api.listWorkspaces(root).find((entry) => entry.name === name);
+}
+
+// Asserts remove refuses workspace `name` as holding local data, with a message matching every pattern.
+function expectDirty(root, name, ...patterns) {
+  assert.throws(
+    () => api.removeWorkspace(root, name),
+    (error) => error.code === 'WORKSPACE_DIRTY' && patterns.every((pattern) => pattern.test(error.message)),
+  );
+}
+
 function branchOf(repo) {
   return git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
 }
@@ -71,4 +62,6 @@ function hold(dir) {
   return () => fs.rmSync(lock, { force: true });
 }
 
-module.exports = { DEFAULT_PROJECTS, branchOf, hold, makeGroup, makeRepoAt, member, refs, workspaceDir };
+module.exports = {
+  DEFAULT_PROJECTS, branchOf, expectDirty, hold, makeGroup, makeRepoAt, member, refs, workspaceDir, workspaceNamed,
+};
