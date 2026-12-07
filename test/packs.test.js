@@ -249,6 +249,11 @@ test('add --no-hardlinks gives a workspace its own objects, which fetch never sh
   const removed = runCli(root, 'remove', 'own', '--force');
   assert.strictEqual(removed.status, 0, removed.stderr);
   assert.deepStrictEqual(ownObjectsRecords(root), [fs.realpathSync.native(path.join(root, '.workspaces')) + path.sep + 'moved']);
+  const far = api.createWorkspace(root, { name: 'far', target: path.join(root, '.workspaces', 'away', 'far'), hardlinks: false, setup: false });
+  assert.ok(ownObjectsRecords(root).includes(far.path));
+  fs.rmSync(far.path, { recursive: true, force: true });
+  api.removeWorkspace(root, 'far');
+  assert.ok(!ownObjectsRecords(root).includes(far.path), 'removing a missing --target workspace drops its record');
   api.createWorkspace(root, { name: 'own', setup: false });
   pushManyObjects(t, remote, 'batch2');
   assert.match(runCli(root, 'fetch').stdout, /^own\s+fetched origin; shared 1 pack, /m);
