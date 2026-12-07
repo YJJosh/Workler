@@ -545,8 +545,6 @@ function createSingleLocked(
   };
 }
 
-// No --local: with it Git fails when hardlinks are impossible (another volume, "Invalid cross-device
-// link"); a plain path still hardlinks objects where it can and copies them otherwise.
 // The RULE_CONFLICT details, kept for API callers when the error is wrapped.
 function conflictDetails(error: unknown): { conflicts?: unknown[] } {
   if (!(error instanceof WorklerError) || error.code !== 'RULE_CONFLICT' || error.details === undefined) {
@@ -566,6 +564,8 @@ function unfinishedMessage(error: unknown, target: string, name: string): string
   return `could not finish ${target}: ${message}\nthe partial clone was left in place; \`${PACKAGE_NAME} remove ${name}\` deletes it`;
 }
 
+// No --local: with it Git fails when hardlinks are impossible (another volume, "Invalid cross-device
+// link"); a plain path still hardlinks objects where it can and copies them otherwise.
 function cloneFromPath(source: string, target: string, options: string[] = []): void {
   // --origin: a global clone.defaultRemoteName would otherwise name the source remote something else.
   git(null, ['clone', '--origin', 'origin', '-c', `${INCOMPLETE_ADD_KEY}=true`, ...options, source, target]);
