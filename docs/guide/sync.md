@@ -49,9 +49,19 @@ How it stays safe:
 - Only clones Workler made from this project share its packs; another repository in the workspaces folder is left alone. Nothing is shared, with a note such as `packs not shared: the workspace is on another volume`, when hardlinks are impossible, when either repository is a partial clone (its own config says so, or it holds a promisor pack), fetches with a partial-clone filter (set at any level, even globally) or uses alternates, when Git cannot read its config, when main is a shallow clone (its packs can hold commits whose parents it lacks), when main's pack folder cannot be read, or on any other error. Sharing never makes the fetch fail.
 - The workspace stays an independent repository: `remove`'s [history check](/reference/cli/remove#history-preservation-policy) and `git fsck` see a normal object store, and deleting the main project or the workspace leaves the other intact. A shared pack is one file on disk, though: Git never changes a pack in place, but a tool that writes into one changes both copies ([What Workler trusts](/guide/safety#what-workler-trusts)). A plain `git clone` of a workspace hardlinks Workler's `.keep` files along with the packs; nothing releases them there, so that clone keeps those packs whole.
 
+To keep a workspace's objects apart from main's, create it with [`workler add --no-hardlinks`](#workspaces-with-their-own-objects).
+
 The repack reads the workspace's whole history, so on a very large repository a fetch that brings new packs takes a little longer in each workspace.
 
 Git stores a fetch of fewer than 100 objects as loose objects, not as a pack, so small fetches have nothing to share until the main project's next `git gc` packs them. `du` counts a hardlinked file once per run: `du -sk main/.git workspace/.git` shows the shared total, separate runs count each pack in both.
+
+### Workspaces with their own objects
+
+`workler add <name> --no-hardlinks` clones with `git clone --no-hardlinks`, so the workspace gets its own copy of every Git object, and `fetch` and `sync` never share packs with it. Nothing written into its `.git/objects` can then reach main's. Use it when a process in the workspace should not be able to damage main's history, such as a coding agent whose sandbox only lets it write inside the workspace folder. It costs a full copy of the history, and every fetch downloads into each such workspace on its own.
+
+Workler records the choice in the main project's Git config (`[workler-objects "<workspace path>"]`), not in the workspace's, so nothing in the workspace can turn sharing back on. `remove` drops the record, and an `add` at the same path sets it afresh. In a [project group](/guide/project-groups) each member's source holds the record for its clone.
+
+This protects main's object store only; it is no sandbox. Git still runs the workspace's own config and hooks when Workler fetches there ([What Workler trusts](/guide/safety#what-workler-trusts)), `link` rules still point into main unless you add `--copy-links`, and a main project that borrows objects through Git alternates lends them to the clone as well. An existing workspace keeps its hardlinks: remove it and add it again.
 
 ## `workler sync` — fetch, then fast-forward
 

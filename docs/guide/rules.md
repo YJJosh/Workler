@@ -56,7 +56,7 @@ Seed only what the workspace can rebuild, as with `setup --if-missing`: removing
 The choice above is made once, in `.workler`, for every workspace. When a single workspace needs to be fully independent — it will upgrade dependencies, or an agent in it must not touch shared state — pass `--copy-links` and its `link` rules are applied as copies instead:
 
 ```bash
-workler add isolated --copy-links        # new workspace, nothing shared
+workler add isolated --copy-links        # new workspace, no link back into main
 workler apply feature-a --copy-links     # convert an existing workspace
 ```
 

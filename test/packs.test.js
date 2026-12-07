@@ -204,6 +204,51 @@ test('a project group shares each member source\'s packs with that member', (t) 
     assert.strictEqual(inode(path.join(packDir(member), pack)), inode(path.join(packDir(source), pack)));
   }
   git(member, 'fsck', '--full');
+
+  const own = api.createWorkspace(group, { name: 'own', hardlinks: false, setup: false });
+  assert.deepStrictEqual(ownObjectsRecords(source), [fs.realpathSync.native(path.join(own.path, 'api'))]);
+  pushManyObjects(t, remote, 'batch2');
+  const second = runCli(group, 'fetch');
+  assert.strictEqual(second.status, 0, second.stderr);
+  assert.match(second.stdout, /^own\/api\s+fetched origin$/m);
+  api.removeWorkspace(group, 'own', { force: true });
+  assert.deepStrictEqual(ownObjectsRecords(source), []);
+});
+
+function ownObjectsRecords(source) {
+  const config = fs.readFileSync(path.join(source, '.git', 'config'), 'utf8');
+  return [...config.matchAll(/^\[workler-objects "(.*)"\]$/gm)].map((match) => match[1].replace(/\\(.)/g, '$1'));
+}
+
+test('add --no-hardlinks gives a workspace its own objects, which fetch never shares, until remove', (t) => {
+  const { root, remote } = projectWithOrigin(t);
+  // A Workler .keep in the source, as a nested workspace's source has, must not reach the clone.
+  const [firstPack] = packs(root);
+  fs.writeFileSync(path.join(packDir(root), firstPack.replace(/\.pack$/, '.keep')), MARKER);
+
+  const added = runCli(root, 'add', 'own', '--no-hardlinks', '--no-setup');
+  assert.strictEqual(added.status, 0, added.stderr);
+  fs.rmSync(path.join(packDir(root), firstPack.replace(/\.pack$/, '.keep')));
+  const ws = path.join(root, '.workspaces', 'own');
+  assert.deepStrictEqual(ownObjectsRecords(root), [fs.realpathSync.native(ws)]);
+  const ownInodes = () => new Set(fs.readdirSync(packDir(ws)).map((name) => inode(path.join(packDir(ws), name))));
+  const mainInodes = () => fs.readdirSync(packDir(root)).map((name) => inode(path.join(packDir(root), name)));
+  assert.ok(mainInodes().every((id) => !ownInodes().has(id)), 'no pack file is hardlinked with main');
+  assert.deepStrictEqual(fs.readdirSync(packDir(ws)).filter((name) => name.endsWith('.keep')), []);
+
+  pushManyObjects(t, remote, 'batch1');
+  const fetch = runCli(root, 'fetch');
+  assert.strictEqual(fetch.status, 0, fetch.stderr);
+  assert.match(fetch.stdout, /^own\s+fetched origin$/m);
+  assert.ok(mainInodes().every((id) => !ownInodes().has(id)), 'fetch shared nothing');
+  git(ws, 'fsck', '--full');
+
+  const removed = runCli(root, 'remove', 'own', '--force');
+  assert.strictEqual(removed.status, 0, removed.stderr);
+  assert.deepStrictEqual(ownObjectsRecords(root), []);
+  api.createWorkspace(root, { name: 'own', setup: false });
+  pushManyObjects(t, remote, 'batch2');
+  assert.match(runCli(root, 'fetch').stdout, /^own\s+fetched origin; shared 1 pack, /m);
 });
 
 test('add marks clone-time packs, and fetch repairs, retries and holds back as needed', (t) => {

@@ -9,7 +9,8 @@ import { ancestorReason, foreignMemberReason, groupWorkspaceExtras, inspectMembe
 import { assessHistory, describeHistory, historyAdvice, historyLabel } from '../history';
 import { withProjectLocks } from '../lock';
 import { recordedOutputs } from '../setup';
-import { didYouMean, forgetTargetWorkspace, insideWorkspaceHint, listWorkspaces, namesRecordedPath, sameWorkspaceName, targetWorkspaces, validateWorkspaceName } from '../workspaces';
+import { canonicalPathOfMaybeMissing, didYouMean, forgetTargetWorkspace, insideWorkspaceHint, listWorkspaces, namesRecordedPath, sameWorkspaceName, targetWorkspaces, validateWorkspaceName } from '../workspaces';
+import { forgetOwnObjects } from '../packs';
 import { lockRootsOf, requireProject } from './project';
 
 export interface RemoveWorkspaceOptions {
@@ -76,6 +77,7 @@ export function removeWorkspace(
     if (recorded !== undefined && recordAsked) {
       if (recorded.state === 'missing') {
         forgetTargetWorkspace(info.root, recorded.name);
+        forgetOwnObjects(info.root, canonicalPathOfMaybeMissing(recorded.path).path);
         return { name, path: recorded.path, missing: true };
       }
       // Never deleted, even with --force: the recorded path holds something Workler did not make.
@@ -182,8 +184,12 @@ export function removeWorkspace(
     if (!targeted && !WORKSPACES_DIR_NAMES.some((dir) => isInside(path.join(info.root, dir), workspace.path))) {
       throw new Error(`refusing to remove path outside the workspaces folder: ${workspace.path}`);
     }
+    const removedPath = canonicalPath(workspace.path);
     // A copy or seed keeps read-only folders (a Go module cache) read-only.
     removeTree(workspace.path);
+    for (const source of info.isGroup ? info.projects.map((project) => memberPath(info.root, project)) : [info.root]) {
+      forgetOwnObjects(source, removedPath);
+    }
     // Only the record of the path just removed; one for another path keeps protecting it.
     if (targeted) {
       forgetTargetWorkspace(info.root, recorded.name);

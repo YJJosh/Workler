@@ -13,11 +13,11 @@ import { findWorklerRoot } from '../workspaces';
 import { printRuleResult, printRuleSummary, setupCallbacks } from './rule-output';
 
 export function addCommand(args: string[]): void {
-  const usage = `${PACKAGE_NAME} add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>] [--copy-links] [--force] [--no-setup] [--dry-run]`;
+  const usage = `${PACKAGE_NAME} add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>] [--copy-links] [--no-hardlinks] [--force] [--no-setup] [--dry-run]`;
   const parsed = parseCommandArgs(args, {
     command: 'add',
     usage,
-    booleanFlags: ['--copy-links', '--force', '--no-setup', '--dry-run'],
+    booleanFlags: ['--copy-links', '--no-hardlinks', '--force', '--no-setup', '--dry-run'],
     valueFlags: ['--branch', '--checkout', '--target'],
     minPositionals: 1,
     maxPositionals: 2,
@@ -31,7 +31,13 @@ as they are. Inside a Git repository, <path> must be at least two folders
 below the workspaces folder that repository uses (.workspaces/<folder>/<clone>,
 or .worktrees/... where that exists). Folder names cannot end with a dot or
 a space. The workspace keeps <name>: list, path, apply,
-setup, status, branch-sync and remove <name> find it at <path>.`);
+setup, status, branch-sync and remove <name> find it at <path>.
+
+--no-hardlinks gives the workspace its own copy of every Git object instead
+of hardlinks to the main project's, and fetch and sync never share packs
+with it, so a write into its .git/objects cannot reach main's. It is no
+sandbox: Git still runs with the workspace's own config and hooks. Add
+--copy-links so no "link" rule points back into main either.`);
     return;
   }
 
@@ -46,6 +52,7 @@ setup, status, branch-sync and remove <name> find it at <path>.`);
     checkout: parsed.flags.checkout as string | undefined,
     force: parsed.flags.force === true,
     copyLinks: parsed.flags['copy-links'] === true,
+    ...(parsed.flags['no-hardlinks'] === true ? { hardlinks: false } : {}),
     ...(target === undefined ? {} : { target: path.resolve(target) }),
   };
   const dryRun = parsed.flags['dry-run'] === true;

@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathsReferToSameLocation } from './fs-utils';
-import { git, gitConfigPath, gitConfigRead, gitConfigUnset, gitMaybe } from './git';
+import { git, gitConfigPath, gitConfigRead, gitConfigUnset, gitMaybe, gitMaybeUntrimmed } from './git';
+import { isAtOrBelow } from './workspaces';
 
 // What Workler writes into its .keep files; Git ignores a .keep's content. Other .keep files are never touched.
 const KEEP_MARKER = 'workler: shared with the main project\n';
@@ -145,6 +146,53 @@ export function markClonePacks(main: string, workspace: string): void {
   }
 }
 
+// One `[workler-objects "<canonical workspace path>"]` section per `add --no-hardlinks` workspace, in the source's config:
+// an agent in the workspace can rewrite the workspace's own config, never turning sharing back on through it.
+const OWN_OBJECTS_SECTION = 'workler-objects';
+
+function ownObjectsRecords(source: string): string[] {
+  const listed = gitMaybeUntrimmed(source, ['config', '--local', '--null', '--get-regexp', `^${OWN_OBJECTS_SECTION}\\..*\\.hardlinks$`]);
+  return (listed ?? '').split('\0')
+    .map((record) => record.slice(0, record.includes('\n') ? record.indexOf('\n') : record.length))
+    .filter((key) => key.length > `${OWN_OBJECTS_SECTION}..hardlinks`.length)
+    .map((key) => key.slice(OWN_OBJECTS_SECTION.length + 1, -'.hardlinks'.length));
+}
+
+/**
+ * Records in `source` that the workspace at `workspacePath` (canonical; it may not exist yet) keeps its own objects:
+ * `fetch` and `sync` then never hardlink the source's packs into it. Throws when Git cannot write the config.
+ */
+export function recordOwnObjects(source: string, workspacePath: string): void {
+  git(source, ['config', '--local', `${OWN_OBJECTS_SECTION}.${workspacePath}.hardlinks`, 'false']);
+}
+
+/** Drops the records for `workspacePath` (canonical) and every path below it. Never throws. */
+export function forgetOwnObjects(source: string, workspacePath: string): void {
+  for (const recorded of ownObjectsRecords(source)) {
+    if (isAtOrBelow(recorded, workspacePath)) {
+      gitMaybe(source, ['config', '--local', '--remove-section', `${OWN_OBJECTS_SECTION}.${recorded}`]);
+    }
+  }
+}
+
+/** Drops the Workler .keep files `git clone --no-hardlinks` copied, so the clone may repack its own copies. Never throws. */
+export function dropCopiedKeeps(workspace: string): void {
+  try {
+    const objects = objectsDir(workspace);
+    if (objects === undefined) {
+      return;
+    }
+    const packDir = path.join(objects, 'pack');
+    for (const name of fs.readdirSync(packDir)) {
+      if (/^pack-[0-9a-f]+\.keep$/.test(name) && isWorklerKeep(path.join(packDir, name))) {
+        fs.unlinkSync(path.join(packDir, name));
+      }
+    }
+  } catch (_) {
+    // A kept pack only stays whole in the clone; nothing is shared through it.
+  }
+}
+
 const PENDING_REPACK_KEY = 'workler.repackPending';
 const WORKLER_LOCK_PREFIX = 'workler ';
 // Git ignores a gc.pid older than this (builtin/gc.c); Workler treats a lock it cannot check the same way.
@@ -250,7 +298,8 @@ interface ShareTarget {
 // The checks before anything is linked; a string says why not ('' for a repository that is no workspace of `main`).
 function shareTarget(main: string, workspace: string): ShareTarget | string {
   const recordedRoot = gitConfigPath(workspace, 'workler.root');
-  if (recordedRoot === undefined || !pathsReferToSameLocation(recordedRoot, main)) {
+  if (recordedRoot === undefined || !pathsReferToSameLocation(recordedRoot, main) ||
+      ownObjectsRecords(main).some((recorded) => pathsReferToSameLocation(recorded, workspace))) {
     return '';
   }
   const mainObjects = objectsDir(main);
