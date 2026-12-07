@@ -213,7 +213,8 @@ test('a project group shares each member source\'s packs with that member', (t) 
   assert.strictEqual(second.status, 0, second.stderr);
   assert.match(second.stdout, /^own\/api\s+fetched origin$/m);
   api.removeWorkspace(group, 'own', { force: true });
-  assert.deepStrictEqual(ownObjectsRecords(source), []);
+  api.createWorkspace(group, { name: 'own', setup: false });
+  assert.deepStrictEqual(ownObjectsRecords(source), [], 'a new add at the path resets the record remove left in the source');
 });
 
 function ownObjectsRecords(source) {
