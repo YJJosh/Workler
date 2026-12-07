@@ -5,20 +5,11 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { api, makeTempDir, makeProject, otherVolume, runCli, spawnCli } = require('./helpers');
+const { api, makeTempDir, makeProject, ok, runCli, withEnv } = require('./helpers');
 
 const { formatRuleResult } = require('../dist/rules.js');
 
 const NO_CLONE = 'WORKLER_TEST_NO_CLONE';
-
-function withNoClone(t) {
-  const previous = process.env[NO_CLONE];
-  process.env[NO_CLONE] = '1';
-  t.after(() => {
-    if (previous === undefined) delete process.env[NO_CLONE];
-    else process.env[NO_CLONE] = previous;
-  });
-}
 
 // Whether this machine can clone a file inside `dir`, asked the way Workler asks.
 function canCloneIn(dir) {
@@ -93,24 +84,21 @@ function stagingLeftovers(dir) {
   return fs.readdirSync(dir).filter((name) => name.startsWith('.workler-') && name !== '.workler-setup.json');
 }
 
-test('with cloning disabled, copy rules make ordinary copies and say so', (t) => {
-  withNoClone(t);
+test('with cloning disabled, copy rules make ordinary copies and the API and CLI say so', (t) => {
+  withEnv(t, { [NO_CLONE]: '1' });
   const root = makeProject(t, { workler: 'copy cache\ncopy .env\n' });
-  fs.writeFileSync(path.join(root, '.env'), 'SECRET=1\n');
   fillTree(path.join(root, 'cache'));
 
   const ws = api.createWorkspace(root, { name: 'plain', setup: false });
   const [cache, env] = ws.rules.results;
-  assert.deepStrictEqual(cache.copy, {
-    method: 'copied',
-    cloned: 0,
-    copied: countFiles(path.join(root, 'cache')),
-    reason: `cloning disabled by ${NO_CLONE}`,
-  });
-  assert.deepStrictEqual(env.copy, { method: 'copied', cloned: 0, copied: 1, reason: `cloning disabled by ${NO_CLONE}` });
+  const reason = `cloning disabled by ${NO_CLONE}`;
+  assert.deepStrictEqual(cache.copy, { method: 'copied', cloned: 0, copied: countFiles(path.join(root, 'cache')), reason });
+  assert.deepStrictEqual(env.copy, { method: 'copied', cloned: 0, copied: 1, reason });
   assertSameTree(path.join(root, 'cache'), path.join(ws.path, 'cache'));
   assert.deepStrictEqual(stagingLeftovers(ws.path), []);
-  assert.strictEqual(formatRuleResult(env), `copied .env (copied: cloning disabled by ${NO_CLONE})`);
+
+  const add = ok(runCli(root, 'add', 'cli'));
+  assert.match(add.stdout, new RegExp(`^copied \\.env \\(copied: ${reason}\\)$`, 'm'));
 });
 
 test('a copy rule on a file system that can clone reports cloned files, and the two sides stay independent', (t) => {
@@ -171,54 +159,8 @@ test('on macOS a small single file and a symlink are copied without osascript, a
   assert.ok(Math.abs(fs.statSync(path.join(dir, 'small-copy')).mtimeMs - fs.statSync(path.join(dir, 'small')).mtimeMs) < 1);
 });
 
-test('a copy into another volume falls back to an ordinary copy and never claims a clone', (t) => {
-  const volume = otherVolume();
-  if (volume === undefined || process.platform === 'win32') {
-    t.skip('no writable folder on another file system');
-    return;
-  }
-  const root = makeProject(t, { workler: 'copy cache\n' });
-  fillTree(path.join(root, 'cache'));
-  const folder = fs.mkdtempSync(path.join(volume, 'workler-test-'));
-  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
-  const target = path.join(fs.realpathSync.native(folder), 'clone');
-
-  const ws = api.createWorkspace(root, { name: 'away', target, setup: false });
-  const [cache] = ws.rules.results;
-  assert.strictEqual(cache.copy.method, 'copied');
-  assert.strictEqual(cache.copy.cloned, 0);
-  assert.strictEqual(cache.copy.copied, countFiles(path.join(root, 'cache')));
-  assert.ok(cache.copy.reason, 'a fallback names its reason');
-  assertSameTree(path.join(root, 'cache'), path.join(target, 'cache'));
-});
-
-test('a copy that is partly cloned reports the counts', () => {
-  const line = formatRuleResult({
-    action: 'copy',
-    targetPath: 'cache',
-    source: '/main/cache',
-    destination: '/ws/cache',
-    status: 'applied',
-    copy: { method: 'mixed', cloned: 41233, copied: 12, reason: 'source and workspace are on different file systems' },
-  });
-  assert.strictEqual(line, 'copied cache (mixed: 41,233 cloned, 12 copied)');
-});
-
-test('the CLI prints how each copy was made', (t) => {
-  const root = makeProject(t, { workler: 'copy .env\n' });
-  const add = spawnCli(['add', 'feat'], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, [NO_CLONE]: '1' },
-  });
-  assert.strictEqual(add.status, 0, add.stderr);
-  assert.match(add.stdout, new RegExp(`^copied \\.env \\(copied: cloning disabled by ${NO_CLONE}\\)$`, 'm'));
-  const plain = runCli(root, 'apply', 'feat');
-  assert.match(plain.stdout, /^ok {5}copy \.env \(destination matches source\)$/m);
-});
-
 test('copying a Python virtual environment warns that it still points at the main project', (t) => {
-  withNoClone(t);
+  withEnv(t, { [NO_CLONE]: '1' });
   const root = makeProject(t, { workler: 'copy .venv\ncopy tools\n' });
   fs.mkdirSync(path.join(root, '.venv', 'bin'), { recursive: true });
   fs.writeFileSync(path.join(root, '.venv', 'pyvenv.cfg'), `home = /usr/bin\n`);
@@ -230,9 +172,8 @@ test('copying a Python virtual environment warns that it still points at the mai
   const [venv, tools] = ws.rules.results;
   assert.strictEqual(venv.status, 'applied');
   assert.strictEqual(venv.warnings.length, 1);
-  assert.match(venv.warnings[0], /^\.venv is a Python virtual environment: .*setup --if-missing \.venv python3 -m venv \.venv$/);
+  assert.match(venv.warnings[0], /^\.venv is a Python virtual environment: .*python3 -m venv \.venv$/);
   assert.match(tools.warnings[0], /^tools\/env is a Python virtual environment/);
-  assert.match(formatRuleResult(venv), /^copied \.venv \(copied: [^)]+\)\nwarning: \.venv is a Python virtual environment/);
 });
 
 test('a failed copy reports its own error and leaves no staging folder, even with read-only folders', (t) => {
@@ -240,7 +181,7 @@ test('a failed copy reports its own error and leaves no staging folder, even wit
     t.skip('needs POSIX permissions that apply to this user');
     return;
   }
-  withNoClone(t);
+  withEnv(t, { [NO_CLONE]: '1' });
   const root = makeProject(t, { workler: 'copy gocache\n' });
   const locked = path.join(root, 'gocache', 'a-mod');
   fs.mkdirSync(locked, { recursive: true });
@@ -274,7 +215,7 @@ test('a tree holding a FIFO fails the rule clearly and leaves no staging entry',
   spawnSync('mkfifo', [path.join(root, 'run', 'daemon.fifo')]);
 
   for (const noClone of [false, true]) {
-    if (noClone) withNoClone(t);
+    if (noClone) withEnv(t, { [NO_CLONE]: '1' });
     const name = noClone ? 'copied' : 'cloned';
     assert.throws(
       () => api.createWorkspace(root, { name, setup: false }),

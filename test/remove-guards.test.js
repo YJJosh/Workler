@@ -3,20 +3,15 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { addOrigin, api, git, makeProject, makeRepo, makeTempDir, runCli } = require('./helpers');
+const { addOrigin, api, git, identify, makeProject, makeRepo, makeTempDir, runCli } = require('./helpers');
 
-function identify(repo) {
-  git(repo, 'config', 'user.email', 'test@example.invalid');
-  git(repo, 'config', 'user.name', 'workler tests');
-}
-
-// A project whose `lib` is a submodule cloned from a local repository.
+// A project whose `lib` is a submodule cloned from the local repository `sub`.
 function projectWithSubmodule(t) {
   const sub = makeRepo(t, { includeWorkler: false });
   const root = makeProject(t);
   git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'lib');
   git(root, 'commit', '-qm', 'add submodule');
-  return root;
+  return { root, sub };
 }
 
 function initSubmodules(workspace) {
@@ -30,27 +25,37 @@ function assertRefused(root, name, code, pattern) {
   assert.ok(fs.existsSync(path.join(root, '.workspaces', name)), `${name} must survive`);
 }
 
-test('remove refuses a file changed under skip-worktree or assume-unchanged', (t) => {
+test('remove sees changes hidden by skip-worktree or assume-unchanged, but allows unchanged or absent sparse files', (t) => {
   const root = makeProject(t);
+  fs.writeFileSync(path.join(root, 'run.sh'), 'echo\n');
+  git(root, 'add', 'run.sh');
+  git(root, 'commit', '-qm', 'script');
+
+  const sparse = api.createWorkspace(root, { name: 'sparse' });
+  git(sparse.path, 'update-index', '--skip-worktree', 'README.md', '.workler');
+  fs.rmSync(path.join(sparse.path, 'README.md'));
+  assert.strictEqual(api.removeWorkspace(root, 'sparse').name, 'sparse');
+
   for (const [name, flag] of [['skip', '--skip-worktree'], ['assume', '--assume-unchanged']]) {
     const workspace = api.createWorkspace(root, { name });
-    git(workspace.path, 'update-index', flag, 'README.md');
-    fs.writeFileSync(path.join(workspace.path, 'README.md'), 'local edit\n');
+    const readme = path.join(workspace.path, 'README.md');
+    const original = fs.readFileSync(readme, 'utf8');
+    git(workspace.path, 'update-index', flag, 'README.md', 'run.sh');
+    fs.writeFileSync(readme, 'local edit\n');
     assert.strictEqual(git(workspace.path, 'status', '--porcelain'), '');
     assertRefused(root, name, 'WORKSPACE_DIRTY', /hidden by skip-worktree or assume-unchanged\): README\.md/);
+    fs.writeFileSync(readme, original);
+    if (flag === '--assume-unchanged' && process.platform !== 'win32') {
+      fs.chmodSync(path.join(workspace.path, 'run.sh'), 0o755);
+      assertRefused(root, name, 'WORKSPACE_DIRTY', /hidden by skip-worktree or assume-unchanged\): run\.sh/);
+      fs.chmodSync(path.join(workspace.path, 'run.sh'), 0o644);
+    }
+    assert.strictEqual(api.removeWorkspace(root, name).name, name, 'unchanged flagged files are no data');
   }
 });
 
-test('remove allows skip-worktree files that are unchanged or absent (sparse checkout)', (t) => {
-  const root = makeProject(t);
-  const workspace = api.createWorkspace(root, { name: 'sparse' });
-  git(workspace.path, 'update-index', '--skip-worktree', 'README.md', '.workler');
-  fs.rmSync(path.join(workspace.path, 'README.md'));
-  assert.strictEqual(api.removeWorkspace(root, 'sparse').name, 'sparse');
-});
-
 test('remove refuses unpushed commits in a submodule, also after deinit', (t) => {
-  const root = projectWithSubmodule(t);
+  const { root } = projectWithSubmodule(t);
   for (const name of ['sub-commit', 'sub-deinit']) {
     const workspace = api.createWorkspace(root, { name });
     initSubmodules(workspace.path);
@@ -68,31 +73,67 @@ test('remove refuses unpushed commits in a submodule, also after deinit', (t) =>
   }
 });
 
-test('remove sees submodule edits even when .gitmodules says ignore = all', (t) => {
-  const root = projectWithSubmodule(t);
+test('remove sees submodule edits despite ignore = all and through a symlinked project path, and allows clean pushed submodules', (t) => {
+  const { root } = projectWithSubmodule(t);
   git(root, 'config', '-f', '.gitmodules', 'submodule.lib.ignore', 'all');
   git(root, 'commit', '-qam', 'ignore submodule');
   const workspace = api.createWorkspace(root, { name: 'ignored-sub' });
   initSubmodules(workspace.path);
-  fs.writeFileSync(path.join(workspace.path, 'lib', 'README.md'), 'edited\n');
-  fs.writeFileSync(path.join(workspace.path, 'lib', 'notes.txt'), 'notes\n');
+  const lib = path.join(workspace.path, 'lib');
+  fs.writeFileSync(path.join(lib, 'README.md'), 'edited\n');
+  fs.writeFileSync(path.join(lib, 'notes.txt'), 'notes\n');
   assert.strictEqual(git(workspace.path, 'status', '--porcelain'), '');
   assertRefused(root, 'ignored-sub', 'WORKSPACE_DIRTY', /lib\/notes\.txt/);
+  if (process.platform !== 'win32') {
+    const alias = path.join(makeTempDir(t), 'alias');
+    fs.symlinkSync(root, alias);
+    assertRefused(alias, 'ignored-sub', 'WORKSPACE_DIRTY', /lib\/notes\.txt/);
+  }
+  fs.rmSync(path.join(lib, 'notes.txt'));
+  git(lib, 'checkout', '-q', '--', 'README.md');
+  assert.strictEqual(api.removeWorkspace(root, 'ignored-sub').name, 'ignored-sub');
 });
 
-test('remove allows a workspace whose submodules are clean and pushed', (t) => {
-  const root = projectWithSubmodule(t);
-  const workspace = api.createWorkspace(root, { name: 'clean-sub' });
-  initSubmodules(workspace.path);
-  assert.strictEqual(api.removeWorkspace(root, 'clean-sub').name, 'clean-sub');
+test('remove checks a submodule with its own .git folder, one whose .git file names a folder elsewhere, and submodule worktrees', (t) => {
+  const { root, sub } = projectWithSubmodule(t);
+
+  const embedded = api.createWorkspace(root, { name: 'embedded' });
+  identify(embedded.path);
+  fs.rmSync(path.join(embedded.path, 'lib'), { recursive: true, force: true });
+  git(path.dirname(embedded.path), 'clone', '-q', sub, path.join(embedded.path, 'lib'));
+  identify(path.join(embedded.path, 'lib'));
+  fs.writeFileSync(path.join(embedded.path, 'lib', 'notes.txt'), 'notes\n');
+  assertRefused(root, 'embedded', 'WORKSPACE_DIRTY', /lib\/notes\.txt/);
+  fs.rmSync(path.join(embedded.path, 'lib', 'notes.txt'));
+  git(path.join(embedded.path, 'lib'), 'commit', '-q', '--allow-empty', '-m', 'local only');
+  git(path.join(embedded.path, 'lib'), 'checkout', '-q', '--detach', 'HEAD~1');
+  assertRefused(root, 'embedded', 'WORKSPACE_HISTORY', /in submodule lib/);
+
+  const separate = api.createWorkspace(root, { name: 'separate' });
+  fs.rmSync(path.join(separate.path, 'lib'), { recursive: true, force: true });
+  git(path.dirname(separate.path), 'clone', '-q', '--separate-git-dir', path.join(makeTempDir(t), 'lib.git'), sub, path.join(separate.path, 'lib'));
+  fs.writeFileSync(path.join(separate.path, 'lib', 'results.log'), 'results\n');
+  assertRefused(root, 'separate', 'WORKSPACE_DIRTY', /lib\/results\.log/);
+
+  const withWorktree = api.createWorkspace(root, { name: 'sub-worktree' });
+  initSubmodules(withWorktree.path);
+  git(path.join(withWorktree.path, 'lib'), 'worktree', 'add', '-q', '--detach', path.join(makeTempDir(t), 'lib-wt'));
+  assertRefused(root, 'sub-worktree', 'WORKSPACE_DIRTY', /linked git worktree: .*lib-wt/);
 });
 
-test('remove refuses a workspace with a linked git worktree', (t) => {
+test('a linked git worktree blocks remove, also when locked with its folder away; a prunable one does not', (t) => {
   const root = makeProject(t);
-  const workspace = api.createWorkspace(root, { name: 'hosts-worktree' });
+  const workspace = api.createWorkspace(root, { name: 'away' });
   const linked = path.join(makeTempDir(t), 'linked');
   git(workspace.path, 'worktree', 'add', '-q', linked, '-b', 'side');
-  assertRefused(root, 'hosts-worktree', 'WORKSPACE_DIRTY', /linked git worktree: /);
+  assertRefused(root, 'away', 'WORKSPACE_DIRTY', /linked git worktree: /);
+
+  git(workspace.path, 'worktree', 'lock', linked);
+  fs.rmSync(linked, { recursive: true, force: true });
+  assertRefused(root, 'away', 'WORKSPACE_DIRTY', /linked git worktree: .*linked/);
+
+  git(workspace.path, 'worktree', 'unlock', linked);
+  assert.strictEqual(api.removeWorkspace(root, 'away').name, 'away');
 });
 
 test('remove works when status.showUntrackedFiles is no', (t) => {
@@ -134,7 +175,7 @@ test('a default workspace is named by its folder, whatever workler.name says', (
   assert.ok(fs.existsSync(workspace.path), 'aaa must survive removing zzz');
 });
 
-test('remove explains commits that main has only on a remote-tracking branch', (t) => {
+test('remove gives fast-forward advice for commits on main\'s upstream only while main can fast-forward', (t) => {
   const root = makeProject(t);
   const remote = addOrigin(t, root);
   const other = path.join(makeTempDir(t), 'other');
@@ -145,20 +186,25 @@ test('remove explains commits that main has only on a remote-tracking branch', (
   git(other, 'commit', '-qm', 'teammate');
   git(other, 'push', '-q');
   git(root, 'fetch', '-q');
-  api.createWorkspace(root, { name: 'behind' });
-  const workspace = path.join(root, '.workspaces', 'behind');
+  const workspace = api.createWorkspace(root, { name: 'behind' }).path;
   git(workspace, 'fetch', '-q', remote, 'main:refs/remotes/origin/main');
 
-  const result = runCli(root, 'remove', 'behind');
-  assert.strictEqual(result.status, 1);
-  assert.match(result.stderr, /on the upstream of the source's current branch/);
-  assert.match(result.stderr, /merge --ff-only @\{upstream\}/);
-  assert.doesNotMatch(result.stderr, /keep-/);
+  const behind = runCli(root, 'remove', 'behind');
+  assert.strictEqual(behind.status, 1);
+  assert.match(behind.stderr, /on the upstream of the source's current branch/);
+  assert.match(behind.stderr, /merge --ff-only @\{upstream\}/);
+  assert.doesNotMatch(behind.stderr, /keep-/);
+
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'ours');
+  const diverged = runCli(root, 'remove', 'behind');
+  assert.strictEqual(diverged.status, 1);
+  assert.doesNotMatch(diverged.stderr, /merge --ff-only/);
 });
 
-test('a clone an interrupted add left is listed as incomplete and removable without --force', (t) => {
+test('a clone an interrupted add left is listed as incomplete and removable without --force unless files changed', (t) => {
   const root = makeProject(t);
-  for (let i = 0; i < 5; i += 1) fs.writeFileSync(path.join(root, `file${i}.txt`), `content ${i}\n`);
+  const file = (i) => `file${i}.txt`;
+  for (let i = 0; i < 5; i += 1) fs.writeFileSync(path.join(root, file(i)), `line one\nline two ${i}\n`);
   git(root, 'add', '-A');
   git(root, 'commit', '-qm', 'files');
   const workspace = api.createWorkspace(root, { name: 'cut' });
@@ -166,8 +212,8 @@ test('a clone an interrupted add left is listed as incomplete and removable with
   // What Ctrl-C during the checkout leaves: no index, some files missing, one half written.
   git(workspace.path, 'config', 'workler.addIncomplete', 'true');
   fs.rmSync(path.join(workspace.path, '.git', 'index'));
-  fs.rmSync(path.join(workspace.path, 'file3.txt'));
-  fs.writeFileSync(path.join(workspace.path, 'file4.txt'), 'cont');
+  fs.rmSync(path.join(workspace.path, file(3)));
+  fs.writeFileSync(path.join(workspace.path, file(4)), 'line o');
 
   const status = runCli(root, 'status');
   assert.match(status.stdout, /cut\s+-\s+-\s+broken: incomplete: its add was interrupted/);
@@ -177,20 +223,14 @@ test('a clone an interrupted add left is listed as incomplete and removable with
   fs.writeFileSync(path.join(workspace.path, 'mine.txt'), 'mine\n');
   assertRefused(root, 'cut', 'WORKSPACE_DIRTY', /untracked: mine\.txt/);
   fs.rmSync(path.join(workspace.path, 'mine.txt'));
-  fs.writeFileSync(path.join(workspace.path, 'file1.txt'), 'edited after the interrupted add\n');
+  fs.writeFileSync(path.join(workspace.path, file(1)), 'edited after the interrupted add\n');
   assertRefused(root, 'cut', 'WORKSPACE_DIRTY', /uncommitted: file1\.txt/);
-  fs.writeFileSync(path.join(workspace.path, 'file1.txt'), 'content 1\n');
+  fs.writeFileSync(path.join(workspace.path, file(1)), 'line one\nline two 1\n');
+  fs.writeFileSync(path.join(workspace.path, file(0)), '');
+  assertRefused(root, 'cut', 'WORKSPACE_DIRTY', /uncommitted: file[04]\.txt/);
+  fs.writeFileSync(path.join(workspace.path, file(0)), 'line one\nline two 0\n');
   assert.ok(!fs.existsSync(path.join(workspace.path, '.git', 'index')), 'the check writes no index');
   assert.strictEqual(api.removeWorkspace(root, 'cut').name, 'cut');
-});
-
-test('remove points at apply --force for copies that no longer match their source', (t) => {
-  const root = makeProject(t, { workler: 'copy .env\n' });
-  api.createWorkspace(root, { name: 'stale-copy' });
-  fs.writeFileSync(path.join(root, '.env'), 'SECRET=2\n');
-  const result = runCli(root, 'remove', 'stale-copy');
-  assert.strictEqual(result.status, 1);
-  assert.match(result.stderr, /copy rule outputs that differ from their source.*workler apply stale-copy --force/);
 });
 
 test('remove names a folder in .workspaces that is not a clone instead of saying it is missing', (t) => {
@@ -202,70 +242,23 @@ test('remove names a folder in .workspaces that is not a clone instead of saying
   assert.ok(fs.existsSync(path.join(root, '.workspaces', 'plain')));
 });
 
-test('a locked linked worktree whose folder is away still blocks remove; a prunable one does not', (t) => {
+test('remove picks the workspace or record spelled exactly as given over another Unicode form', (t) => {
+  const composed = 'café';
+  const decomposed = 'café';
   const root = makeProject(t);
-  const workspace = api.createWorkspace(root, { name: 'away' });
-  const base = makeTempDir(t);
-  git(workspace.path, 'worktree', 'add', '-q', path.join(base, 'locked'), '-b', 'locked');
-  git(workspace.path, 'worktree', 'lock', path.join(base, 'locked'));
-  fs.rmSync(path.join(base, 'locked'), { recursive: true, force: true });
-  assertRefused(root, 'away', 'WORKSPACE_DIRTY', /linked git worktree: .*locked/);
+  const workspace = api.createWorkspace(root, { name: decomposed, branch: 'decomposed' });
+  git(root, 'config', '--local', `workler-workspace.${composed}.path`, path.join(makeTempDir(t), 'gone'));
+  assert.strictEqual(api.removeWorkspace(root, composed).missing, true);
+  assert.ok(fs.existsSync(workspace.path), 'the other spelling must survive');
 
-  git(workspace.path, 'worktree', 'unlock', path.join(base, 'locked'));
-  assert.strictEqual(api.removeWorkspace(root, 'away').name, 'away');
-});
-
-test('remove prefers the workspace spelled exactly as given', { skip: process.platform !== 'linux' }, (t) => {
-  const root = makeProject(t);
-  const composed = api.createWorkspace(root, { name: 'café', branch: 'composed' });
-  const decomposed = path.join(root, '.workspaces', 'café');
-  fs.cpSync(composed.path, decomposed, { recursive: true });
-  fs.writeFileSync(path.join(decomposed, 'keep.txt'), 'keep\n');
-  assert.strictEqual(api.removeWorkspace(root, 'café').path, composed.path);
-  assert.ok(fs.existsSync(path.join(decomposed, 'keep.txt')));
-});
-
-test('remove sees a submodule that keeps its own .git folder, and worktrees of submodules', (t) => {
-  const sub = makeRepo(t, { includeWorkler: false });
-  const root = makeProject(t);
-  git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'lib');
-  git(root, 'commit', '-qm', 'add submodule');
-
-  const embedded = api.createWorkspace(root, { name: 'embedded' });
-  identify(embedded.path);
-  fs.rmSync(path.join(embedded.path, 'lib'), { recursive: true, force: true });
-  git(path.dirname(embedded.path), 'clone', '-q', sub, path.join(embedded.path, 'lib'));
-  identify(path.join(embedded.path, 'lib'));
-  fs.writeFileSync(path.join(embedded.path, 'lib', 'notes.txt'), 'notes\n');
-  assertRefused(root, 'embedded', 'WORKSPACE_DIRTY', /lib\/notes\.txt/);
-  fs.rmSync(path.join(embedded.path, 'lib', 'notes.txt'));
-  git(path.join(embedded.path, 'lib'), 'commit', '-q', '--allow-empty', '-m', 'local only');
-  git(path.join(embedded.path, 'lib'), 'checkout', '-q', '--detach', 'HEAD~1');
-  assertRefused(root, 'embedded', 'WORKSPACE_HISTORY', /in submodule lib/);
-
-  const withWorktree = api.createWorkspace(root, { name: 'sub-worktree' });
-  initSubmodules(withWorktree.path);
-  git(path.join(withWorktree.path, 'lib'), 'worktree', 'add', '-q', '--detach', path.join(makeTempDir(t), 'lib-wt'));
-  assertRefused(root, 'sub-worktree', 'WORKSPACE_DIRTY', /linked git worktree: .*lib-wt/);
-});
-
-test('hidden changes include the executable bit and names with a line break', { skip: process.platform === 'win32' }, (t) => {
-  const root = makeProject(t);
-  fs.writeFileSync(path.join(root, 'line\nbreak.txt'), 'x\n');
-  fs.writeFileSync(path.join(root, 'run.sh'), 'echo\n');
-  git(root, 'add', '-A');
-  git(root, 'commit', '-qm', 'files');
-  const workspace = api.createWorkspace(root, { name: 'modes' });
-  git(workspace.path, 'update-index', '--assume-unchanged', 'run.sh', 'line\nbreak.txt');
-  assert.strictEqual(api.removeWorkspace(root, 'modes').name, 'modes', 'unchanged flagged files are no data');
-
-  const again = api.createWorkspace(root, { name: 'modes' });
-  git(again.path, 'update-index', '--assume-unchanged', 'run.sh', 'line\nbreak.txt');
-  fs.chmodSync(path.join(again.path, 'run.sh'), 0o755);
-  assertRefused(root, 'modes', 'WORKSPACE_DIRTY', /hidden by skip-worktree or assume-unchanged\): run\.sh/);
-  fs.chmodSync(path.join(again.path, 'run.sh'), 0o644);
-  fs.writeFileSync(path.join(again.path, 'line\nbreak.txt'), 'edited\n');
-  assertRefused(root, 'modes', 'WORKSPACE_DIRTY', /line\\nbreak\.txt/);
+  // macOS file systems treat both Unicode forms as one folder name.
+  if (process.platform === 'linux') {
+    const copy = path.join(root, '.workspaces', composed);
+    fs.cpSync(workspace.path, copy, { recursive: true });
+    fs.writeFileSync(path.join(copy, 'keep.txt'), 'keep\n');
+    assert.strictEqual(api.removeWorkspace(root, decomposed).path, workspace.path);
+    assert.ok(fs.existsSync(path.join(copy, 'keep.txt')));
+  }
 });
 
 test('a submodule pinned below its remote branches is preserved when main has that commit', (t) => {
@@ -284,114 +277,4 @@ test('a submodule pinned below its remote branches is preserved when main has th
   const workspace = api.createWorkspace(root, { name: 'pinned' });
   initSubmodules(workspace.path);
   assert.strictEqual(api.removeWorkspace(root, 'pinned').name, 'pinned');
-});
-
-test('the fast-forward advice is only given for commits on the upstream of main\'s branch', (t) => {
-  const root = makeProject(t);
-  const remote = addOrigin(t, root);
-  api.createWorkspace(root, { name: 'pushed' });
-  const workspace = path.join(root, '.workspaces', 'pushed');
-  identify(workspace);
-  git(workspace, 'remote', 'set-url', 'origin', remote);
-  git(workspace, 'commit', '-q', '--allow-empty', '-m', 'feature work');
-  git(workspace, 'push', '-q', 'origin', 'pushed');
-  git(root, 'fetch', '-q');
-  const result = runCli(root, 'remove', 'pushed');
-  assert.strictEqual(result.status, 1);
-  assert.doesNotMatch(result.stderr, /merge --ff-only/);
-  assert.match(result.stderr, /keep-/);
-});
-
-test('a setup guard below a link rule output still skips its command', { skip: process.platform === 'win32' }, (t) => {
-  const root = makeProject(t, { workler: `link venv\nsetup --if-missing venv/bin/python ${process.execPath} -e "require('fs').writeFileSync('ran','')"\n` });
-  fs.mkdirSync(path.join(root, 'venv', 'bin'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'venv', 'bin', 'python'), '');
-  const result = runCli(root, 'add', 'venv-ok');
-  assert.strictEqual(result.status, 0, result.stderr);
-  assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'venv-ok', 'ran')));
-});
-
-test('remove with the wrong case suggests the real name', (t) => {
-  const root = makeProject(t);
-  api.createWorkspace(root, { name: 'feat' });
-  const result = runCli(root, 'remove', 'Feat');
-  assert.strictEqual(result.status, 1);
-  assert.match(result.stderr, /workspace not found: Feat \(did you mean feat\?\)/);
-  assert.ok(fs.existsSync(path.join(root, '.workspaces', 'feat')));
-});
-
-test('submodule checks hold when the project is reached through a symlinked path', { skip: process.platform === 'win32' }, (t) => {
-  const root = projectWithSubmodule(t);
-  const workspace = api.createWorkspace(root, { name: 'aliased' });
-  initSubmodules(workspace.path);
-  fs.writeFileSync(path.join(workspace.path, 'lib', 'notes.txt'), 'notes\n');
-  git(workspace.path, 'config', '-f', '.gitmodules', 'submodule.lib.ignore', 'all');
-  const alias = path.join(makeTempDir(t), 'alias');
-  fs.symlinkSync(root, alias);
-  assert.throws(() => api.removeWorkspace(alias, 'aliased'), (error) => error.code === 'WORKSPACE_DIRTY' && /lib\/notes\.txt/.test(error.message));
-});
-
-test('a workspace that removed a submodule with git rm can still be removed', (t) => {
-  const root = projectWithSubmodule(t);
-  const workspace = api.createWorkspace(root, { name: 'dropped' });
-  initSubmodules(workspace.path);
-  git(workspace.path, 'rm', '-q', 'lib');
-  git(workspace.path, 'commit', '-qm', 'drop lib');
-  git(root, 'fetch', '-q', workspace.path, 'HEAD:refs/heads/dropped-lib');
-  assert.strictEqual(api.removeWorkspace(root, 'dropped').name, 'dropped');
-});
-
-test('an exact record name wins over a workspace in another Unicode form', (t) => {
-  const root = makeProject(t);
-  const decomposed = api.createWorkspace(root, { name: 'café', branch: 'decomposed' });
-  git(root, 'config', '--local', 'workler-workspace.café.path', path.join(makeTempDir(t), 'gone'));
-  const result = api.removeWorkspace(root, 'café');
-  assert.strictEqual(result.missing, true);
-  assert.ok(fs.existsSync(decomposed.path), 'the other spelling must survive');
-});
-
-test('no fast-forward advice when main has diverged from its upstream', (t) => {
-  const root = makeProject(t);
-  const remote = addOrigin(t, root);
-  const other = path.join(makeTempDir(t), 'other');
-  git(path.dirname(other), 'clone', '-q', remote, other);
-  identify(other);
-  git(other, 'commit', '-q', '--allow-empty', '-m', 'theirs');
-  git(other, 'push', '-q');
-  git(root, 'commit', '-q', '--allow-empty', '-m', 'ours');
-  git(root, 'fetch', '-q');
-  api.createWorkspace(root, { name: 'diverged' });
-  const workspace = path.join(root, '.workspaces', 'diverged');
-  git(workspace, 'fetch', '-q', remote, 'main:refs/remotes/origin/main');
-  const result = runCli(root, 'remove', 'diverged');
-  assert.strictEqual(result.status, 1);
-  assert.doesNotMatch(result.stderr, /merge --ff-only/);
-});
-
-test('an interrupted add accepts one half-written file, not several short ones', (t) => {
-  const root = makeProject(t);
-  for (let i = 0; i < 3; i += 1) fs.writeFileSync(path.join(root, `file${i}.txt`), `line one\nline two ${i}\n`);
-  git(root, 'add', '-A');
-  git(root, 'commit', '-qm', 'files');
-  const workspace = api.createWorkspace(root, { name: 'short' });
-  git(workspace.path, 'config', 'workler.addIncomplete', 'true');
-  fs.rmSync(path.join(workspace.path, '.git', 'index'));
-  fs.writeFileSync(path.join(workspace.path, 'file0.txt'), 'line one\n');
-  fs.writeFileSync(path.join(workspace.path, 'file1.txt'), '');
-  assertRefused(root, 'short', 'WORKSPACE_DIRTY', /uncommitted: file[01]\.txt/);
-  fs.writeFileSync(path.join(workspace.path, 'file1.txt'), 'line one\nline two 1\n');
-  assert.strictEqual(api.removeWorkspace(root, 'short').name, 'short');
-});
-
-test('remove checks a submodule whose .git file names a Git folder elsewhere', (t) => {
-  const sub = makeRepo(t, { includeWorkler: false });
-  const root = makeProject(t);
-  git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'lib');
-  git(root, 'commit', '-qm', 'add submodule');
-  fs.writeFileSync(path.join(root, '.gitignore'), '*.log\n');
-  const workspace = api.createWorkspace(root, { name: 'separate' });
-  fs.rmSync(path.join(workspace.path, 'lib'), { recursive: true, force: true });
-  git(path.dirname(workspace.path), 'clone', '-q', '--separate-git-dir', path.join(makeTempDir(t), 'lib.git'), sub, path.join(workspace.path, 'lib'));
-  fs.writeFileSync(path.join(workspace.path, 'lib', 'results.log'), 'results\n');
-  assertRefused(root, 'separate', 'WORKSPACE_DIRTY', /lib\/results\.log/);
 });

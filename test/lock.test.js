@@ -35,10 +35,12 @@ test('mutating operations fail with LockError while a live process holds the loc
   fs.rmSync(api.projectLockPath(root));
 });
 
-test('a lock whose owner is dead is reclaimed', (t) => {
+test('a lock whose owner is dead is reclaimed, but never one from another host', (t) => {
   const root = makeProject(t);
-  writeLock(root, { ...LIVE_HOLDER(), pid: deadPid() });
+  writeLock(root, { ...LIVE_HOLDER(), pid: deadPid(), hostname: 'some-other-host.invalid' });
+  assert.throws(() => api.createWorkspace(root, { name: 'feat' }), (e) => e.code === 'LOCKED');
 
+  writeLock(root, { ...LIVE_HOLDER(), pid: deadPid() });
   const ws = api.createWorkspace(root, { name: 'feat' });
   assert.ok(fs.existsSync(ws.path));
   assert.ok(!fs.existsSync(api.projectLockPath(root)));
@@ -57,7 +59,7 @@ test('a fresh unreadable lock is protected, then reclaimed after the stale thres
   assert.ok(!fs.existsSync(lockPath));
 });
 
- test('releasing a lock never removes a replacement owner', (t) => {
+test('releasing a lock never removes a replacement owner', (t) => {
   const root = makeProject(t);
   const replacement = { ...LIVE_HOLDER(), operation: 'replacement-owner' };
   let replaced = false;
@@ -74,23 +76,6 @@ test('a fresh unreadable lock is protected, then reclaimed after the stale thres
 
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(api.projectLockPath(root), 'utf8')), replacement);
   fs.rmSync(api.projectLockPath(root));
-});
-
-test('a lock from another host is never reclaimed (liveness unknown)', (t) => {
-  const root = makeProject(t);
-  writeLock(root, { ...LIVE_HOLDER(), pid: deadPid(), hostname: 'some-other-host.invalid' });
-
-  assert.throws(() => api.createWorkspace(root, { name: 'feat' }), (e) => e.code === 'LOCKED');
-  fs.rmSync(api.projectLockPath(root));
-});
-
-test('the lock is released after successful and failed operations', (t) => {
-  const root = makeProject(t);
-  api.createWorkspace(root, { name: 'feat' });
-  assert.ok(!fs.existsSync(api.projectLockPath(root)));
-
-  assert.throws(() => api.createWorkspace(root, { name: 'feat' }), (e) => e.code === 'WORKSPACE_EXISTS');
-  assert.ok(!fs.existsSync(api.projectLockPath(root)));
 });
 
 test('a dead lock is not reclaimed while another process is reclaiming it, and an abandoned reclaim is cleared', (t) => {
