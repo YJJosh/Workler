@@ -206,6 +206,7 @@ test('a project group shares each member source\'s packs with that member', (t) 
   git(member, 'fsck', '--full');
 
   const own = api.createWorkspace(group, { name: 'own', hardlinks: false, setup: false });
+  noAutoMaintenance(path.join(own.path, 'api'));
   assert.deepStrictEqual(ownObjectsRecords(source), [fs.realpathSync.native(path.join(own.path, 'api'))]);
   pushManyObjects(t, remote, 'batch2');
   const second = runCli(group, 'fetch');
@@ -230,6 +231,7 @@ test('add --no-hardlinks gives a workspace its own objects, which fetch never sh
   assert.strictEqual(added.status, 0, added.stderr);
   fs.rmSync(path.join(packDir(root), firstPack.replace(/\.pack$/, '.keep')));
   const ws = path.join(root, '.workspaces', 'own');
+  noAutoMaintenance(ws);
   assert.deepStrictEqual(ownObjectsRecords(root), [fs.realpathSync.native(ws)]);
   const ownInodes = () => new Set(fs.readdirSync(packDir(ws)).map((name) => inode(path.join(packDir(ws), name))));
   const mainInodes = () => fs.readdirSync(packDir(root)).map((name) => inode(path.join(packDir(root), name)));
@@ -237,6 +239,7 @@ test('add --no-hardlinks gives a workspace its own objects, which fetch never sh
   assert.deepStrictEqual(fs.readdirSync(packDir(ws)).filter((name) => name.endsWith('.keep')), []);
 
   const moved = api.createWorkspace(root, { name: 'moved', hardlinks: false, setup: false });
+  noAutoMaintenance(moved.path);
   fs.renameSync(moved.path, path.join(root, '.workspaces', 'renamed'));
   pushManyObjects(t, remote, 'batch1');
   const fetch = runCli(root, 'fetch');
