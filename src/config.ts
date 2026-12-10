@@ -417,8 +417,7 @@ function validateRulePath(targetPath: string, lineNumber: number, column: number
   if (first === '.git' || /^git~\d+$/.test(first)) {
     parseError(lineNumber, column, rawLine, 'managing .git is not allowed', 'a path outside .git');
   }
-  // WORKSP~1 and WORKTR~1 can be the 8.3 aliases of .workspaces and .worktrees.
-  const workspacesDir = WORKSPACES_DIR_NAMES.find((name) => name === first || new RegExp(`^${name.slice(1, 7)}~\\d+$`).test(first));
+  const workspacesDir = workspacesDirNamed(first);
   if (workspacesDir !== undefined) {
     parseError(lineNumber, column, rawLine, `managing ${workspacesDir} is not allowed`, `a path outside ${workspacesDir}`);
   }
@@ -427,10 +426,16 @@ function validateRulePath(targetPath: string, lineNumber: number, column: number
   return parts.join('/');
 }
 
+// `first` is lowercase. WORKSP~1 and WORKTR~1 can be the 8.3 aliases of .workspaces and .worktrees.
+function workspacesDirNamed(first: string): string | undefined {
+  return WORKSPACES_DIR_NAMES.find((name) => name === first || new RegExp(`^${name.slice(1, 7)}~\\d+$`).test(first));
+}
+
 /** False when the parser, which has no escapes, cannot read the path back: line breaks, backslashes, both quote kinds. */
 export function canWriteConfigPath(value: string): boolean {
   return !/[\r\n\\]/.test(value) && !(value.includes('"') && value.includes("'")) &&
-    !value.split('/').some((part) => /[. ]$/.test(part) || part.includes(':')) && !/^git~\d+$/i.test(value.split('/')[0]);
+    !value.split('/').some((part) => /[. ]$/.test(part) || part.includes(':')) && !/^git~\d+$/i.test(value.split('/')[0]) &&
+    workspacesDirNamed(value.split('/')[0].toLowerCase()) === undefined;
 }
 
 /** Quotes with whichever quote the path lacks, when it needs quoting. */

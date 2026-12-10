@@ -42,6 +42,14 @@ test('initProject never writes through a dangling .workler link', { skip: proces
   assert.strictEqual(fs.existsSync(ignoreTarget), false);
 });
 
+test('initProject leaves out a repository whose name reads as a workspaces folder alias, so the file still parses', (t) => {
+  const group = makeTempDir(t);
+  makeRepoAt(path.join(group, 'a'));
+  makeRepoAt(path.join(group, 'worksp~1'));
+  assert.deepStrictEqual(api.initProject(group).projects, ['a']);
+  assert.doesNotThrow(() => api.listWorkspaces(group));
+});
+
 test('inspectProject and the operations treat every Git repository as usable without .workler or init', (t) => {
   const plainRepo = makeRepo(t, { includeWorkler: false });
   const plainInfo = api.inspectProject(plainRepo);
