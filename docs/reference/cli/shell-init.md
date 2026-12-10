@@ -8,7 +8,7 @@ workler shell-init
 
 ## Behavior
 
-Writes a POSIX shell function to stdout and does nothing else. Evaluate it to get `wcd`:
+Writes a shell function for bash and zsh to stdout and does nothing else. Evaluate it to get `wcd`:
 
 ```sh
 eval "$(workler shell-init)"
