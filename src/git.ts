@@ -332,6 +332,10 @@ function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
     try {
       stat = fs.lstatSync(path.join(repo, ...entry.path.split('/')));
     } catch (_) {
+      // A name that is not UTF-8 comes back from Git with U+FFFD and cannot be looked up: unknown, not missing.
+      if (entry.path.includes('\uFFFD')) {
+        return undefined;
+      }
       continue;
     }
     if (fileModes && stat.isFile() && (entry.mode === '100755') !== ((stat.mode & 0o100) !== 0)) {
