@@ -234,6 +234,18 @@ test('add marks clone-time packs, and fetch repairs, retries and holds back as n
   assert.ok(fs.existsSync(lock), 'Git\'s lock is left alone');
 });
 
+test('a failed repack says why', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, (t) => {
+  const root = makeProject(t);
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  noAutoMaintenance(ws.path);
+  git(ws.path, 'config', 'workler.repackPending', 'true');
+  fs.mkdirSync(packDir(ws.path), { recursive: true });
+  fs.chmodSync(packDir(ws.path), 0o555);
+  const result = runCli(root, 'fetch');
+  fs.chmodSync(packDir(ws.path), 0o755);
+  assert.match(result.stdout, /^feat\s+.*repack failed \(\S.*\)/m);
+});
+
 test('an unreadable pack folder in main releases nothing', (t) => {
   if (process.platform === 'win32' || process.getuid?.() === 0) {
     t.skip('needs POSIX permissions that apply to this user');

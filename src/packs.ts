@@ -359,8 +359,10 @@ function repackShared(workspace: string, keep: string[]): string | undefined {
     git(workspace, ['repack', '-A', '-d', '-q', '--no-write-bitmap-index', '--no-pack-kept-objects', ...keep.map((name) => `--keep-pack=${name}`)]);
     gitConfigUnset(workspace, PENDING_REPACK_KEY);
     return undefined;
-  } catch (_) {
-    return 'repack failed';
+  } catch (error) {
+    // The first line of Git's own error, without the command line in front of it.
+    const reason = (error as Error).message.split('\n')[0].replace(/^git repack\b.*? failed:? ?/, '').trim();
+    return reason ? `repack failed (${reason})` : 'repack failed';
   }
 }
 
