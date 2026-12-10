@@ -227,9 +227,9 @@ function ensureRootRemote(repo: string, root: string): void {
   }
 }
 
-// Git's errors repeat the workspace folder's name, which may hold control characters: never printed raw.
+// Git's errors repeat the workspace folder's name, which may hold control characters or line breaks: one line, never raw.
 function printable(text: string): string {
-  return text.replace(/(?!\n)[\p{Cc}\p{Bidi_Control}]/gu, (char) => `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`);
+  return text.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, (char) => `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`);
 }
 
 function checkedOutBranches(repo: string): Set<string> {

@@ -178,4 +178,8 @@ test('fetch, sync and branch-sync never print a folder name with control charact
     assert.match(result.stdout, /"esc\\x1b\[31mred"/, command);
   }
   assert.match(runCli(root, 'branch-sync').stdout, /failed: .*esc\\u001b\[31mred/);
+
+  // A line break in the name cannot forge another output line.
+  fs.renameSync(path.join(root, '.workspaces', 'esc\x1b[31mred'), path.join(root, '.workspaces', 'x\n  forged  fast-forwarded'));
+  assert.doesNotMatch(runCli(root, 'branch-sync').stdout, /^ {2}forged/m);
 });
