@@ -8,7 +8,7 @@ import { findGitTopLevel, git, gitConfigUnset, isGitTopLevel, isIncompleteAdd, g
 import { CONFIG_COPY_HASH_KEY, configCopyHash, forProject, memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
 import { validateBranchName, validateNewWorkspaceName, validateStartRef, validateWorkspaceRefName } from '../names';
-import { markClonePacks } from '../packs';
+import { dropCopiedKeeps, forgetOwnObjects, markClonePacks, OWN_OBJECTS_KEY, recordOwnObjects } from '../packs';
 import { applyRules } from '../rules';
 import type { ApplyRulesOutcome, RuleApplyResult } from '../rules';
 import type { SetupOutcome } from '../setup';
@@ -51,6 +51,12 @@ export interface CreateWorkspaceOptions extends WorkspaceSetupOptions {
   force?: boolean;
   /** Copy what `link` rules would symlink; remembered for later `apply` runs. */
   copyLinks?: boolean;
+  /**
+   * Hardlink Git objects with the source (default true). False clones with `git clone --no-hardlinks` and records in
+   * the source that `fetch` and `sync` never share its packs with this workspace, so nothing written in the
+   * workspace's `.git/objects` reaches the source's.
+   */
+  hardlinks?: boolean;
   /** Run the .workler `setup` commands at the end (default true). A failure throws SETUP_COMMAND_FAILED and keeps the workspace. */
   setup?: boolean;
   /** Human-readable progress lines. */
@@ -152,7 +158,7 @@ function validateOptions(options: CreateWorkspaceOptions): void {
       throw new WorklerError('INVALID_OPTIONS', `${key} must be a string when provided`);
     }
   }
-  for (const key of ['force', 'copyLinks', 'setup'] as const) {
+  for (const key of ['force', 'copyLinks', 'hardlinks', 'setup'] as const) {
     if (options[key] !== undefined && typeof options[key] !== 'boolean') {
       throw new WorklerError('INVALID_OPTIONS', `${key} must be a boolean when provided`);
     }
@@ -479,10 +485,13 @@ function createSingleLocked(
       (record.name === options.name || isAtOrBelow(record.path, newPath) || isAtOrBelow(newPath, record.path))
     ) {
       forgetTargetWorkspace(root, record.name);
+      forgetOwnObjects(root, canonicalPathOfMaybeMissing(record.path).path);
     }
   }
 
   fs.mkdirSync(path.dirname(plan.target), { recursive: true });
+  const hardlinks = options.hardlinks !== false;
+  setOwnObjects(root, newPath, hardlinks);
   // Recorded first, and the clone marked by `git clone -c` from its first config write, so whatever
   // a failed clone leaves is still this workspace for `remove`.
   const marks: string[] = [];
@@ -496,11 +505,14 @@ function createSingleLocked(
   progress(`cloning ${root}`);
   progress(`     to ${plan.target}`);
   try {
-    cloneFromPath(root, plan.target, marks);
+    cloneFromPath(root, plan.target, hardlinks, marks);
   } catch (error) {
     const left = fs.existsSync(plan.target);
     if (placed !== undefined && !left) {
       forgetTargetWorkspace(root, options.name);
+    }
+    if (!left) {
+      forgetOwnObjects(root, newPath);
     }
     const partial = left
       ? `\nthe partial clone was left in place; \`${PACKAGE_NAME} remove ${options.name}\` deletes it`
@@ -545,8 +557,6 @@ function createSingleLocked(
   };
 }
 
-// No --local: with it Git fails when hardlinks are impossible (another volume, "Invalid cross-device
-// link"); a plain path still hardlinks objects where it can and copies them otherwise.
 // The RULE_CONFLICT details, kept for API callers when the error is wrapped.
 function conflictDetails(error: unknown): { conflicts?: unknown[] } {
   if (!(error instanceof WorklerError) || error.code !== 'RULE_CONFLICT' || error.details === undefined) {
@@ -566,10 +576,25 @@ function unfinishedMessage(error: unknown, target: string, name: string): string
   return `could not finish ${target}: ${message}\nthe partial clone was left in place; \`${PACKAGE_NAME} remove ${name}\` deletes it`;
 }
 
-function cloneFromPath(source: string, target: string, options: string[] = []): void {
+// No --local: with it Git fails when hardlinks are impossible (another volume, "Invalid cross-device
+// link"); a plain path still hardlinks objects where it can and copies them otherwise.
+function cloneFromPath(source: string, target: string, hardlinks: boolean, options: string[] = []): void {
   // --origin: a global clone.defaultRemoteName would otherwise name the source remote something else.
-  git(null, ['clone', '--origin', 'origin', '-c', `${INCOMPLETE_ADD_KEY}=true`, ...options, source, target]);
-  markClonePacks(source, target);
+  const ownObjects = hardlinks ? [] : ['--no-hardlinks', '-c', `${OWN_OBJECTS_KEY}=false`];
+  git(null, ['clone', '--origin', 'origin', '-c', `${INCOMPLETE_ADD_KEY}=true`, ...ownObjects, ...options, source, target]);
+  if (hardlinks) {
+    markClonePacks(source, target);
+  } else {
+    dropCopiedKeeps(target);
+  }
+}
+
+// Before the clone, so a clone left by a failed add never shares the source's packs; a new add at the path resets it.
+function setOwnObjects(source: string, target: string, hardlinks: boolean): void {
+  forgetOwnObjects(source, target);
+  if (!hardlinks) {
+    recordOwnObjects(source, target);
+  }
 }
 
 function headState(repo: string): { branch?: string; head?: string; detached: boolean } {
@@ -662,9 +687,15 @@ function createMember(
   progress(`project ${member.project}`);
   progress(`cloning ${member.root}`);
   progress(`     to ${member.target}`);
+  const hardlinks = options.hardlinks !== false;
+  const ownPath = canonicalPathOfMaybeMissing(member.target).path;
   try {
-    cloneFromPath(member.root, member.target);
+    setOwnObjects(member.root, ownPath, hardlinks);
+    cloneFromPath(member.root, member.target, hardlinks);
   } catch (error) {
+    if (!fs.existsSync(member.target)) {
+      forgetOwnObjects(member.root, ownPath);
+    }
     throw new WorklerError(
       'SETUP_FAILED',
       `${member.project}: clone failed for ${member.target}: ${(error as Error).message}\n${leftInPlace}`,

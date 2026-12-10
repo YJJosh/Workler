@@ -10,7 +10,7 @@ Workler creates full local clones under `.workspaces/<name>` (`.worktrees/<name>
 An optional `.workler` at the project root holds `copy`/`link`/`seed` rules (quote paths with spaces or `#`; `seed` copies once, then the workspace owns it) and `setup` commands (e.g. `setup --if-missing node_modules pnpm install`); neither `workler init` nor `.workler` is required.
 
 ```
-workler add <name> [base] [--branch <b>] [--checkout <ref>] [--target <path>] [--no-setup] [--copy-links] [--force] [--dry-run]
+workler add <name> [base] [--branch <b>] [--checkout <ref>] [--target <path>] [--no-setup] [--copy-links] [--no-hardlinks] [--force] [--dry-run]
 workler path <name>[/<project>]                      # print workspace path
 workler list                                         # workspaces with branch and path
 workler apply [name[/<project>]] [--all] [--copy-links | --no-copy-links] [--force] [--dry-run]   # re-apply copy/link/seed rules
@@ -37,6 +37,7 @@ Multi-workspace commands (main project + every workspace):
 
 - Flow: `workler add my-task`, `cd "$(workler path my-task)"`, commit locally, review with `git diff <base>`. Never push unless asked.
 - One workspace per task or agent; `add` clones committed work only. `workler add` inside a workspace nests one under its own `.workspaces/`.
+- For an untrusted or sandboxed agent, `workler add <name> --no-hardlinks --copy-links` keeps main's Git objects and files out of reach of writes in the workspace (no hardlinked packs, no links back). It is no sandbox: Git still runs the workspace's config and hooks.
 - Unfamiliar repos: inspect `.workler` (and every member's in a group) before `setup` shell commands run, or add with `--no-setup`, inspect them, then run `workler setup <name>`. Failed setup keeps the workspace — fix and re-run `workler setup <name>`.
 - Copy/link rules never overwrite a differing destination without `--force` (`--dry-run` previews). Setup commands aren't covered by this and can edit any file they reach (through a `link`, even files in the main checkout); `--dry-run` only lists them.
 

@@ -3,7 +3,7 @@
 Create a workspace: clone the project, set up a branch, apply the rules, run the setup commands.
 
 ```bash
-workler add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>] [--copy-links] [--force] [--no-setup] [--dry-run]
+workler add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>] [--copy-links] [--no-hardlinks] [--force] [--no-setup] [--dry-run]
 ```
 
 ## Behavior
@@ -39,7 +39,8 @@ If a setup command fails, the workspace is complete and is **kept**. `add` print
 | `--branch <branch>` | Use this branch name instead of the workspace name; create from `HEAD`, or from positional `[base]` when supplied |
 | `--checkout <ref>` | Check out an existing branch/tag/commit; never creates a branch |
 | `--target <path>` | Clone to `<path>` instead of `.workspaces/<name>`. See [Clones at a path you choose](#clones-at-a-path-you-choose) |
-| `--copy-links` | Copy what `link` rules would symlink, so the workspace shares nothing with the main project; remembered for later `apply` runs. See [Copying instead of linking](/guide/rules#copying-instead-of-linking) |
+| `--copy-links` | Copy what `link` rules would symlink, so no link points back into the main project; remembered for later `apply` runs. See [Copying instead of linking](/guide/rules#copying-instead-of-linking) |
+| `--no-hardlinks` | Give the workspace its own copy of every Git object instead of hardlinks to the main project's, and never share packs with it on `fetch` or `sync`. See [Workspaces with their own objects](/guide/sync#workspaces-with-their-own-objects) |
 | `--force` | Replace rule destinations that already exist and differ |
 | `--no-setup` | Skip the `setup` commands; run them later with `workler setup <name>`. `WORKLER_NO_SETUP=1` in the environment does the same for every `add` |
 | `--dry-run` | Print the whole plan (clone, branch, rules, setup commands) without creating anything |
