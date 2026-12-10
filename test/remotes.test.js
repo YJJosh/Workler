@@ -40,6 +40,7 @@ test('a workspace inherits origin\'s fetch refspecs and tag setting, so fetch --
   git(root, 'remote', 'add', 'origin', path.join(base, 'origin.git'));
   git(root, 'push', '-q', 'origin', 'main', 'main:refs/pull/7/head');
   git(root, 'config', '--add', 'remote.origin.fetch', '+refs/pull/*/head:refs/remotes/origin/pr/*');
+  git(root, 'config', '--add', 'remote.origin.fetch', '+refs/tags/*:refs/heads/*');
   git(root, 'config', 'remote.origin.tagOpt', '--no-tags');
   git(root, 'fetch', '-q', 'origin');
 
