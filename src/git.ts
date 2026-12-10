@@ -331,12 +331,14 @@ function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
     let stat: fs.Stats;
     try {
       stat = fs.lstatSync(path.join(repo, ...entry.path.split('/')));
-    } catch (_) {
-      // A name that is not UTF-8 comes back from Git with U+FFFD and cannot be looked up: unknown, not missing.
-      if (entry.path.includes('\uFFFD')) {
-        return undefined;
+    } catch (error) {
+      // Only a file that is really gone is missing. A name that is not UTF-8 comes back from Git with U+FFFD and
+      // cannot be looked up, and an unreadable folder hides the file: unknown.
+      const code = (error as NodeJS.ErrnoException).code;
+      if ((code === 'ENOENT' || code === 'ENOTDIR') && !entry.path.includes('\uFFFD')) {
+        continue;
       }
-      continue;
+      return undefined;
     }
     if (fileModes && stat.isFile() && (entry.mode === '100755') !== ((stat.mode & 0o100) !== 0)) {
       entries.push({ path: entry.path, kind: 'hidden' });
