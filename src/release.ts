@@ -19,16 +19,21 @@ const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 /**
  * `standalone`: the binary from GitHub Releases, which `workler update` replaces.
- * `npm`: a global npm install. `project`: a dependency in a project's node_modules, which that project pins.
- * `npx`: a throwaway npx copy. `source`: a build from a Git checkout.
+ * `npm`, `pnpm`, `yarn`, `bun`: a global install by that package manager. `project`: a dependency in a project's
+ * node_modules, which that project pins. `npx`: a throwaway npx copy. `source`: a build from a Git checkout.
  */
-export type InstallKind = 'standalone' | 'npm' | 'project' | 'npx' | 'source';
+export type InstallKind = 'standalone' | 'npm' | 'pnpm' | 'yarn' | 'bun' | 'project' | 'npx' | 'source';
 
 export function installKind(): InstallKind {
   if (typeof __WORKLER_STANDALONE__ !== 'undefined' && __WORKLER_STANDALONE__) {
     return 'standalone';
   }
-  const parts = __dirname.split(path.sep);
+  return installKindAt(__dirname);
+}
+
+/** The kind of a JavaScript install whose files are in `dir`; `sep` for paths of another platform in tests. */
+export function installKindAt(dir: string, exists: (file: string) => boolean = fs.existsSync, sep: string = path.sep): InstallKind {
+  const parts = dir.split(sep);
   const outermost = parts.indexOf('node_modules');
   if (outermost < 0) {
     return 'source';
@@ -36,11 +41,24 @@ export function installKind(): InstallKind {
   if (parts.includes('_npx')) {
     return 'npx';
   }
+  // The global folders of pnpm (<home>/global/<n>), Yarn (<data>/yarn/global, or Yarn\Data\global on Windows) and Bun
+  // (~/.bun/install/global) hold a package.json like a project's. pnpm nests further node_modules, so the outermost
+  // one decides.
+  const above = (steps: number) => (parts[outermost - steps] ?? '').toLowerCase();
+  const [last, parent, grand] = [above(1), above(2), above(3)];
+  if (parent === 'global' && /^\d+$/.test(last)) {
+    return 'pnpm';
+  }
+  if (last === 'global' && (parent === 'yarn' || (parent === 'data' && grand === 'yarn'))) {
+    return 'yarn';
+  }
+  if (last === 'global' && parent === 'install' && grand === '.bun') {
+    return 'bun';
+  }
   // npm's global node_modules (<prefix>/lib/node_modules, or <prefix>\node_modules on Windows) has no package.json
-  // beside it; a project's has. pnpm nests further node_modules, so the outermost one decides. Yarn and Bun globals
-  // keep a package.json there too and count as `project`, which only costs them the notice.
-  const owner = parts.slice(0, outermost).join(path.sep) || path.sep;
-  return fs.existsSync(path.join(owner, 'package.json')) ? 'project' : 'npm';
+  // beside it; a project's has.
+  const owner = parts.slice(0, outermost).join(sep) || sep;
+  return exists(path.join(owner, 'package.json')) ? 'project' : 'npm';
 }
 
 /** The update command for `kind`, as the user types it. */
@@ -49,6 +67,9 @@ export function updateCommandFor(kind: InstallKind): string {
   if (kind === 'source') return 'git pull && npm run build';
   if (kind === 'npx') return `npx ${PACKAGE_NAME}@latest`;
   if (kind === 'project') return `your package manager, in the project that depends on it (npm install ${PACKAGE_NAME}@latest)`;
+  if (kind === 'pnpm') return `pnpm add -g ${PACKAGE_NAME}@latest`;
+  if (kind === 'yarn') return `yarn global add ${PACKAGE_NAME}@latest`;
+  if (kind === 'bun') return `bun add -g ${PACKAGE_NAME}@latest`;
   return `npm install -g ${PACKAGE_NAME}@latest`;
 }
 
