@@ -4,7 +4,7 @@ import { parseCommandArgs } from '../cli-utils';
 import { GROUP_WORKSPACE_REFS, MAIN_WORKSPACE_NAME, PACKAGE_NAME, ROOT_REMOTE, WORKSPACE_REFS } from '../constants';
 import { requireRepositoryOrGroup, lockRootsWithSourcesOf } from '../core/project';
 import { canonicalPath, pathsReferToSameLocation } from '../fs-utils';
-import { git, gitMaybe } from '../git';
+import { git, gitConfigPath, gitMaybe } from '../git';
 import { groupRefNamespace } from '../groups';
 import { withProjectLocks } from '../lock';
 import { listSyncTargets, targetLabel } from '../multi-git';
@@ -52,7 +52,10 @@ two groups keeps one namespace per group.`);
 
 function branchSyncAll(root: string): void {
   const rootBranches = listLocalBranches(root);
-  const targets = listSyncTargets(root).filter((target) => target.path !== root);
+  // A repository someone put in the workspaces folder (no workler.root) is no clone of this project: never written to.
+  const targets = listSyncTargets(root)
+    .filter((target) => target.path !== root)
+    .map((target) => (target.broken || gitConfigPath(target.path, 'workler.root') !== undefined ? target : { ...target, broken: 'not a Workler clone (no workler.root)' }));
   const current = new Set(targets.map((target) => target.name));
   let failures = 0;
   if (targets.length === 0) {

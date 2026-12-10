@@ -102,3 +102,32 @@ test('branch-sync never moves or creates a branch a linked worktree has checked 
   assert.strictEqual(git(workspace.path, 'status', '--porcelain'), '');
   assert.strictEqual(git(linked, 'status', '--porcelain'), '');
 });
+
+test('branch-sync never moves a branch that is being rebased, and never writes to a repository it did not clone', (t) => {
+  const root = makeProject(t);
+  const workspace = api.createWorkspace(root, { name: 'rb' });
+  identify(workspace.path);
+  git(workspace.path, 'checkout', '-q', '-b', 'topic');
+  const before = git(workspace.path, 'rev-parse', 'refs/heads/topic');
+  // The exec fails, so the rebase stops with HEAD detached and topic still its own.
+  assert.throws(() => git(workspace.path, 'rebase', '-q', '-x', 'false', '--root'));
+  assert.ok(fs.existsSync(path.join(workspace.path, '.git', 'rebase-merge', 'head-name')));
+
+  const unrelated = path.join(root, '.workspaces', 'unrelated');
+  fs.mkdirSync(unrelated);
+  git(unrelated, 'init', '-q');
+  identify(unrelated);
+  git(unrelated, 'commit', '-q', '--allow-empty', '-m', 'own');
+
+  fs.writeFileSync(path.join(root, 'new.txt'), 'new\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'new');
+  git(root, 'branch', '-q', 'topic');
+
+  const result = ok(runCli(root, 'branch-sync'));
+  assert.match(result.stdout, /topic\s+skipped \(checked out\)/);
+  assert.strictEqual(git(workspace.path, 'rev-parse', 'refs/heads/topic'), before);
+  assert.match(result.stdout, /workspace unrelated\n\s+skipped \(broken: not a Workler clone/);
+  assert.strictEqual(git(unrelated, 'remote'), '');
+  assert.strictEqual(git(root, 'for-each-ref', 'refs/workler/unrelated/'), '');
+});
