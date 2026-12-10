@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { api, git, makeTempDir, makeRepo, makeProject } = require('./helpers');
+const { api, git, makeTempDir, makeRepo, makeRepoAt, makeProject } = require('./helpers');
 
 const RULES = 'copy .env\nlink node_modules\n';
 
@@ -32,6 +32,14 @@ test('initProject never writes through a dangling .workler link', { skip: proces
   assert.strictEqual(api.initProject(root).configCreated, false);
   assert.strictEqual(fs.existsSync(outside), false);
   assert.ok(fs.lstatSync(path.join(root, '.workler')).isSymbolicLink());
+
+  // A group folder's .gitignore, which init adds the workspaces folder to.
+  const group = makeTempDir(t);
+  makeRepoAt(path.join(group, 'a'));
+  const ignoreTarget = path.join(makeTempDir(t), 'planted-ignore');
+  fs.symlinkSync(ignoreTarget, path.join(group, '.gitignore'));
+  assert.strictEqual(api.initProject(group).configCreated, true);
+  assert.strictEqual(fs.existsSync(ignoreTarget), false);
 });
 
 test('inspectProject and the operations treat every Git repository as usable without .workler or init', (t) => {

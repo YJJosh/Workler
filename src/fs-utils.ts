@@ -166,8 +166,16 @@ export function removeTree(entry: string): void {
   fs.rmSync(entry, { recursive: true, force: true });
 }
 
+/** Never through a symbolic link: the line is only a convenience, and the link could point anywhere. */
 export function addLineIfMissing(filePath: string, line: string): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  try {
+    if (fs.lstatSync(filePath).isSymbolicLink()) {
+      return;
+    }
+  } catch (_) {
+    // Missing: created below.
+  }
 
   let text = '';
   if (fs.existsSync(filePath)) {
