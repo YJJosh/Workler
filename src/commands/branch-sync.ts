@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { parseCommandArgs } from '../cli-utils';
 import { GROUP_WORKSPACE_REFS, MAIN_WORKSPACE_NAME, PACKAGE_NAME, ROOT_REMOTE, WORKSPACE_REFS } from '../constants';
 import { requireRepositoryOrGroup, lockRootsWithSourcesOf } from '../core/project';
@@ -224,7 +226,29 @@ function ensureRootRemote(repo: string, root: string): void {
 
 function checkedOutBranches(repo: string): Set<string> {
   const listed = git(repo, ['worktree', 'list', '--porcelain']);
-  return new Set(listed.split('\n').filter((line) => line.startsWith('branch refs/heads/')).map((line) => line.slice('branch refs/heads/'.length)));
+  const branches = new Set(listed.split('\n').filter((line) => line.startsWith('branch refs/heads/')).map((line) => line.slice('branch refs/heads/'.length)));
+  // A rebase or bisect detaches HEAD but still owns its branch, as Git's own `branch -f` knows.
+  const common = path.resolve(repo, git(repo, ['rev-parse', '--git-common-dir']));
+  let linked: string[] = [];
+  try {
+    linked = fs.readdirSync(path.join(common, 'worktrees')).map((name) => path.join(common, 'worktrees', name));
+  } catch (_) {
+    // No linked worktrees.
+  }
+  for (const gitDir of [common, ...linked]) {
+    for (const [file, prefix] of [['rebase-merge/head-name', 'refs/heads/'], ['rebase-apply/head-name', 'refs/heads/'], ['BISECT_START', '']]) {
+      let value: string;
+      try {
+        value = fs.readFileSync(path.join(gitDir, file), 'utf8').trim();
+      } catch (_) {
+        continue;
+      }
+      if (value.startsWith(prefix)) {
+        branches.add(value.slice(prefix.length));
+      }
+    }
+  }
+  return branches;
 }
 
 function syncBranch(repo: string, rootBranch: RootBranch, checkedOut: Set<string>): string {
