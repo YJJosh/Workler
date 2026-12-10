@@ -201,10 +201,18 @@ export function describeAheadBehind(counts: AheadBehind): string {
   return parts.join(', ');
 }
 
-/** Tracked files only: copy rules create untracked files and a fast-forward never overwrites those. Undefined when Git fails. */
-export function trackedChanges(repo: string): boolean | undefined {
-  const status = gitMaybe(repo, [...NO_FSMONITOR, 'status', '--porcelain', '--untracked-files=no']);
-  return status === undefined ? undefined : status !== '';
+/**
+ * Tracked files only: copy rules create untracked files and a fast-forward never overwrites those. Undefined when Git
+ * fails. `forMerge`: a submodule checked out at another commit than its recorded one (as a fast-forward that moved the
+ * pointer leaves it) does not count, since a merge never touches the submodule's files; a staged pointer still does.
+ */
+export function trackedChanges(repo: string, forMerge = false): boolean | undefined {
+  const status = gitMaybe(repo, [...NO_FSMONITOR, 'status', '--porcelain', '--untracked-files=no', ...(forMerge ? ['--ignore-submodules=all'] : [])]);
+  if (status === undefined || status !== '' || !forMerge) {
+    return status === undefined ? undefined : status !== '';
+  }
+  const staged = gitMaybe(repo, [...NO_FSMONITOR, 'diff', '--cached', '--name-only', '--ignore-submodules=none']);
+  return staged === undefined ? undefined : staged !== '';
 }
 
 export interface FetchResult {

@@ -105,7 +105,7 @@ function syncTarget(target: SyncTarget): SyncResult {
 
   // Tracked changes block a sync. Untracked files don't: git refuses a merge
   // that would overwrite one.
-  const changes = trackedChanges(target.path);
+  const changes = trackedChanges(target.path, true);
   if (changes === undefined) {
     return { line: 'failed: git status could not inspect tracked changes', failed: true };
   }

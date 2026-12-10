@@ -131,3 +131,34 @@ test('branch-sync never moves a branch that is being rebased, and never writes t
   assert.strictEqual(git(unrelated, 'remote'), '');
   assert.strictEqual(git(root, 'for-each-ref', 'refs/workler/unrelated/'), '');
 });
+
+test('sync keeps fast-forwarding after it moved a submodule pointer, and a staged pointer change still blocks it', (t) => {
+  const sub = makeTempDir(t);
+  git(sub, 'init', '-q', '-b', 'main');
+  identify(sub);
+  git(sub, 'commit', '-q', '--allow-empty', '-m', 'one');
+  const first = git(sub, 'rev-parse', 'HEAD');
+  git(sub, 'commit', '-q', '--allow-empty', '-m', 'two');
+  const second = git(sub, 'rev-parse', 'HEAD');
+
+  const root = makeProject(t);
+  git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'sub');
+  git(root, 'commit', '-qm', 'add sub');
+  const remote = addOrigin(t, root);
+
+  const other = path.join(makeTempDir(t), 'other');
+  git(path.dirname(other), 'clone', '-q', remote, other);
+  identify(other);
+  git(other, 'update-index', '--cacheinfo', `160000,${first},sub`);
+  git(other, 'commit', '-qm', 'move sub back');
+  git(other, 'push', '-q');
+  assert.match(ok(runCli(root, 'sync')).stdout, /main\s+fast-forwarded main \(1 commit\)/);
+  assert.strictEqual(git(path.join(root, 'sub'), 'rev-parse', 'HEAD'), second, 'the submodule checkout is left alone');
+
+  pushFromElsewhere(t, remote, 'later.txt', 'later\n');
+  assert.match(ok(runCli(root, 'sync')).stdout, /main\s+fast-forwarded main \(1 commit\)/);
+
+  git(root, 'add', 'sub');
+  pushFromElsewhere(t, remote, 'last.txt', 'last\n');
+  assert.match(ok(runCli(root, 'sync')).stdout, /main\s+skipped \(uncommitted changes\)/);
+});
