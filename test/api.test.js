@@ -24,6 +24,16 @@ test('initProject creates config, workspaces dir, and git marks', (t) => {
   assert.strictEqual(api.initProject(root).configCreated, false);
 });
 
+test('initProject never writes through a dangling .workler link', { skip: process.platform === 'win32' }, (t) => {
+  const root = makeRepo(t, { includeWorkler: false });
+  const outside = path.join(makeTempDir(t), 'planted');
+  fs.symlinkSync(outside, path.join(root, '.workler'));
+
+  assert.strictEqual(api.initProject(root).configCreated, false);
+  assert.strictEqual(fs.existsSync(outside), false);
+  assert.ok(fs.lstatSync(path.join(root, '.workler')).isSymbolicLink());
+});
+
 test('inspectProject and the operations treat every Git repository as usable without .workler or init', (t) => {
   const plainRepo = makeRepo(t, { includeWorkler: false });
   const plainInfo = api.inspectProject(plainRepo);

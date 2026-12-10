@@ -272,7 +272,8 @@ export function initProject(rootInput: string): InitResult {
     let projects: string[] = [];
     let declaredPaths: string[] = [];
     let configError: string | undefined;
-    const configExists = fs.existsSync(configPath);
+    // lstat: a dangling link counts as an existing file, so init never writes through it to wherever it points.
+    const configExists = lstatOrUndefined(configPath) !== undefined;
     if (configExists && !gitRepo) {
       try {
         const config = readConfig(root);
@@ -300,10 +301,10 @@ export function initProject(rootInput: string): InitResult {
 
     if (!configExists) {
       if (discoveredProjects.length > 0) {
-        fs.writeFileSync(configPath, groupConfigTemplate(discoveredProjects, workspacesDir));
+        fs.writeFileSync(configPath, groupConfigTemplate(discoveredProjects, workspacesDir), { flag: 'wx' });
         projects = discoveredProjects;
       } else {
-        fs.writeFileSync(configPath, PROJECT_CONFIG_TEMPLATE);
+        fs.writeFileSync(configPath, PROJECT_CONFIG_TEMPLATE, { flag: 'wx' });
       }
       configCreated = true;
     }
@@ -381,4 +382,12 @@ function groupConfigTemplate(projects: string[], workspacesDir: string): string 
     ...projects.map((project) => `project ${quoteConfigPath(project)}`),
     '',
   ].join('\n');
+}
+
+function lstatOrUndefined(entry: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(entry);
+  } catch (_) {
+    return undefined;
+  }
 }
