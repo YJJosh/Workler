@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { addOrigin, api, git, makeProject, remotes, runCli } = require('./helpers');
+const { addOrigin, api, git, makeProject, remotes, runCli, withEnv } = require('./helpers');
 
 test('a workspace inherits every origin fetch and push URL, relative ones resolved, and gets a workler-root remote', (t) => {
   const root = makeProject(t);
@@ -43,10 +43,14 @@ test('a workspace inherits origin\'s fetch refspecs and tag setting, so fetch --
   git(root, 'config', '--add', 'remote.origin.fetch', '+refs/tags/*:refs/heads/*');
   git(root, 'config', 'remote.origin.tagOpt', '--no-tags');
   git(root, 'fetch', '-q', 'origin');
+  // A global refspec applies on its own and is not copied into the workspace's config.
+  const globalConfig = path.join(base, 'global.gitconfig');
+  fs.writeFileSync(globalConfig, '[remote "origin"]\n\tfetch = +refs/notes/*:refs/remotes/origin/notes/*\n');
+  withEnv(t, { GIT_CONFIG_GLOBAL: globalConfig });
 
   const workspace = api.createWorkspace(root, { name: 'pr', base: 'origin/pr/7' });
   assert.deepStrictEqual(
-    git(workspace.path, 'config', '--get-all', 'remote.origin.fetch').split('\n'),
+    git(workspace.path, 'config', '--local', '--get-all', 'remote.origin.fetch').split('\n'),
     ['+refs/heads/*:refs/remotes/origin/*', '+refs/pull/*/head:refs/remotes/origin/pr/*'],
   );
   assert.strictEqual(git(workspace.path, 'config', '--get', 'remote.origin.tagOpt'), '--no-tags');
