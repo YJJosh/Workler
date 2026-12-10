@@ -4,10 +4,10 @@ import { parseCommandArgs } from '../cli-utils';
 import { GROUP_WORKSPACE_REFS, MAIN_WORKSPACE_NAME, PACKAGE_NAME, ROOT_REMOTE, WORKSPACE_REFS } from '../constants';
 import { requireRepositoryOrGroup, lockRootsWithSourcesOf } from '../core/project';
 import { canonicalPath, pathsReferToSameLocation } from '../fs-utils';
-import { git, gitConfigPath, gitMaybe } from '../git';
+import { displayPath, git, gitConfigPath, gitMaybe } from '../git';
 import { groupRefNamespace } from '../groups';
 import { withProjectLocks } from '../lock';
-import { listSyncTargets, targetLabel } from '../multi-git';
+import { listSyncTargets, targetDisplay } from '../multi-git';
 import { findWorklerRoot } from '../workspaces';
 import type { SyncTarget } from '../multi-git';
 
@@ -66,7 +66,7 @@ function branchSyncAll(root: string): void {
   }
 
   for (const target of targets) {
-    console.log(`workspace ${target.name}`);
+    console.log(`workspace ${displayPath(target.name)}`);
     if (target.broken) {
       console.log(`  skipped (broken: ${target.broken})`);
       continue;
@@ -83,7 +83,7 @@ function branchSyncAll(root: string): void {
   for (const target of targets) {
     const line = mirrorIntoRoot(root, target, WORKSPACE_REFS);
     if (line.startsWith('failed:')) failures++;
-    console.log(`  ${target.name}  ${line}`);
+    console.log(`  ${displayPath(target.name)}  ${line}`);
   }
   failures += pruneRemovedWorkspaceRefs(root, current, WORKSPACE_REFS);
   if (failures > 0) {
@@ -113,7 +113,7 @@ function branchSyncGroup(root: string): void {
     console.log('no workspaces');
   }
   for (const member of members) {
-    console.log(`workspace ${targetLabel(member)}`);
+    console.log(`workspace ${targetDisplay(member)}`);
     const skip = skipReason(member);
     if (skip) {
       console.log(`  skipped (${skip})`);
@@ -133,11 +133,11 @@ function branchSyncGroup(root: string): void {
     const skip = skipReason(member);
     const line = skip ? `skipped (${skip})` : mirrorIntoRoot((sourceOf(member) as SyncTarget).path, member, namespace);
     if (line.startsWith('failed:')) failures++;
-    console.log(`  ${targetLabel(member)}  ${line}`);
+    console.log(`  ${targetDisplay(member)}  ${line}`);
   }
   for (const source of sources) {
     if (source.broken) continue;
-    failures += pruneRemovedWorkspaceRefs(source.path, current, namespace, `${targetLabel(source)}: `);
+    failures += pruneRemovedWorkspaceRefs(source.path, current, namespace, `${targetDisplay(source)}: `);
   }
   if (failures > 0) {
     throw new Error(`${failures} branch-sync operation${failures === 1 ? '' : 's'} failed`);

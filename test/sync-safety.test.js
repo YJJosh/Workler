@@ -162,3 +162,15 @@ test('sync keeps fast-forwarding after it moved a submodule pointer, and a stage
   pushFromElsewhere(t, remote, 'last.txt', 'last\n');
   assert.match(ok(runCli(root, 'sync')).stdout, /main\s+skipped \(uncommitted changes\)/);
 });
+
+test('fetch, sync and branch-sync quote a folder name with control characters', { skip: process.platform === 'win32' }, (t) => {
+  const root = makeProject(t);
+  const odd = path.join(root, '.workspaces', 'esc\x1b[31mred');
+  fs.mkdirSync(odd, { recursive: true });
+  git(odd, 'init', '-q');
+  for (const command of ['fetch', 'sync', 'branch-sync']) {
+    const result = runCli(root, command);
+    assert.ok(!result.stdout.includes('\x1b'), command);
+    assert.match(result.stdout, /"esc\\x1b\[31mred"/, command);
+  }
+});
