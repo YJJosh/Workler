@@ -33,6 +33,26 @@ test('a workspace inherits every origin fetch and push URL, relative ones resolv
   assert.doesNotThrow(() => git(workspace.path, 'fetch', 'origin'));
 });
 
+test('a workspace inherits origin\'s fetch refspecs and tag setting, so fetch --prune keeps the refs main fetches', (t) => {
+  const root = makeProject(t);
+  const base = path.dirname(root);
+  git(base, 'init', '-q', '--bare', 'origin.git');
+  git(root, 'remote', 'add', 'origin', path.join(base, 'origin.git'));
+  git(root, 'push', '-q', 'origin', 'main', 'main:refs/pull/7/head');
+  git(root, 'config', '--add', 'remote.origin.fetch', '+refs/pull/*/head:refs/remotes/origin/pr/*');
+  git(root, 'config', 'remote.origin.tagOpt', '--no-tags');
+  git(root, 'fetch', '-q', 'origin');
+
+  const workspace = api.createWorkspace(root, { name: 'pr', base: 'origin/pr/7' });
+  assert.deepStrictEqual(
+    git(workspace.path, 'config', '--get-all', 'remote.origin.fetch').split('\n'),
+    ['+refs/heads/*:refs/remotes/origin/*', '+refs/pull/*/head:refs/remotes/origin/pr/*'],
+  );
+  assert.strictEqual(git(workspace.path, 'config', '--get', 'remote.origin.tagOpt'), '--no-tags');
+  git(workspace.path, 'fetch', '-q', '--prune', 'origin');
+  assert.doesNotThrow(() => git(workspace.path, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/pr/7'));
+});
+
 test('a root with no origin leaves the workspace with no origin at all', (t) => {
   const root = makeProject(t);
   assert.strictEqual(git(root, 'remote'), '', 'precondition: the root has no origin');

@@ -901,6 +901,12 @@ function configureWorkspace(root: string, target: string, name: string): void {
     // Without the pushurl, pushes would go to the fetch URL.
     const pushUrls = gitConfigValues(root, 'remote.origin.pushurl').map((url) => inheritedRemoteUrl(root, url));
     setGitConfigValues(target, 'remote.origin.pushurl', pushUrls);
+    // The same refspecs and tag choice, or `fetch --prune` would delete refs main fetches with its own (origin/pr/7).
+    const fetchSpecs = gitConfigValues(root, 'remote.origin.fetch');
+    if (fetchSpecs.length > 0) {
+      setGitConfigValues(target, 'remote.origin.fetch', fetchSpecs);
+    }
+    setGitConfigValues(target, 'remote.origin.tagOpt', gitConfigValues(root, 'remote.origin.tagOpt'));
     reconcileOriginRefs(root, target);
   } else if (rootHasOrigin) {
     throw new Error('the main project has an origin remote but it has no URL');
