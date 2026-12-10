@@ -38,8 +38,19 @@ test('initProject never writes through a dangling .workler link', { skip: proces
   makeRepoAt(path.join(group, 'a'));
   const ignoreTarget = path.join(makeTempDir(t), 'planted-ignore');
   fs.symlinkSync(ignoreTarget, path.join(group, '.gitignore'));
-  assert.strictEqual(api.initProject(group).configCreated, true);
+  const result = api.initProject(group);
+  assert.strictEqual(result.configCreated, true);
+  assert.strictEqual(result.gitignorePath, undefined);
   assert.strictEqual(fs.existsSync(ignoreTarget), false);
+
+  // A link to a file that exists is the user's own setup (a dotfiles manager): the line goes into that file.
+  const linked = makeTempDir(t);
+  makeRepoAt(path.join(linked, 'a'));
+  const realIgnore = path.join(makeTempDir(t), 'real-ignore');
+  fs.writeFileSync(realIgnore, 'node_modules/\n');
+  fs.symlinkSync(realIgnore, path.join(linked, '.gitignore'));
+  assert.strictEqual(api.initProject(linked).gitignorePath, path.join(linked, '.gitignore'));
+  assert.match(fs.readFileSync(realIgnore, 'utf8'), /^\.workspaces\/$/m);
 });
 
 test('initProject leaves out a repository whose name reads as a workspaces folder alias, so the file still parses', (t) => {

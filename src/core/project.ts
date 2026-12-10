@@ -321,11 +321,12 @@ export function initProject(rootInput: string): InitResult {
         git(root, ['config', '--local', 'workler.root', canonicalPath(root)]);
         git(root, ['config', '--local', 'workler.name', MAIN_WORKSPACE_NAME]);
       }
-      excludePath = gitInfoExcludePath(root);
-      addLineIfMissing(excludePath, `${workspacesDir}/`);
+      // Left undefined when the file is a link to nothing, which init never writes through.
+      const exclude = gitInfoExcludePath(root);
+      excludePath = addLineIfMissing(exclude, `${workspacesDir}/`) ? exclude : undefined;
     } else {
-      gitignorePath = path.join(root, '.gitignore');
-      addLineIfMissing(gitignorePath, `${workspacesDir}/`);
+      const gitignore = path.join(root, '.gitignore');
+      gitignorePath = addLineIfMissing(gitignore, `${workspacesDir}/`) ? gitignore : undefined;
     }
 
     return {
