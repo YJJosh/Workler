@@ -223,8 +223,21 @@ export function readConfig(root: string): WorklerConfig {
   if (!fs.existsSync(configPath)) {
     return { rules: [], projects: [], setup: [] };
   }
+  if (!fs.statSync(configPath).isFile()) {
+    throw new WorklerError('CONFIG_INVALID', `${CONFIG_FILE} is not a file: ${configPath}`, { file: CONFIG_FILE, path: configPath });
+  }
+  // The file's own path, for a .workler found in a folder above the current one.
+  try {
+    return parseConfig(fs.readFileSync(configPath, 'utf8'));
+  } catch (error) {
+    if (error instanceof WorklerError && error.code === 'CONFIG_INVALID') {
+      throw new WorklerError(error.code, `${error.message}\n  in ${configPath}`, { ...error.details, path: configPath });
+    }
+    throw error;
+  }
+}
 
-  const text = fs.readFileSync(configPath, 'utf8');
+function parseConfig(text: string): WorklerConfig {
   const rules: WorklerRule[] = [];
   let reservedUse: ReservedUse | undefined;
   const projects: ProjectEntry[] = [];
