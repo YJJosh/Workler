@@ -15,7 +15,7 @@ Two phases, both covering the main project and every workspace:
 
 Nothing is ever merged, rebased, or forced. A workspace is left untouched — with a note saying why — when:
 
-- it has **uncommitted changes** to tracked files (untracked files, such as the ones created by copy rules, do not block a sync)
+- it has **uncommitted changes** to tracked files (untracked files, such as the ones created by copy rules, do not block a sync, and neither does a submodule checked out at another commit than the one recorded, which a fast-forward never touches; a staged submodule change does block)
 - its branch has **diverged** from its upstream (`diverged, skipped`)
 - it is on a **detached `HEAD`**, its branch has **no commits yet**, has **no upstream**, or its upstream is **gone** (deleted on the remote and pruned)
 - its branch tracks a remote **other than `origin`**: only `origin` was fetched, so that tracking branch may be stale
