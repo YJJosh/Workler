@@ -55,7 +55,7 @@ function branchSyncAll(root: string): void {
   // A repository someone put in the workspaces folder (no workler.root) is no clone of this project: never written to.
   const targets = listSyncTargets(root)
     .filter((target) => target.path !== root)
-    .map((target) => (target.broken || gitConfigPath(target.path, 'workler.root') !== undefined ? target : { ...target, broken: 'not a Workler clone (no workler.root)' }));
+    .map((target) => ({ ...target, broken: target.broken ?? (gitConfigPath(target.path, 'workler.root') === undefined ? 'not a Workler clone (no workler.root)' : refUnsafeReason(target.name)) }));
   const current = new Set(targets.map((target) => target.name));
   let failures = 0;
   if (targets.length === 0) {
@@ -101,6 +101,8 @@ function branchSyncGroup(root: string): void {
     sources.find((source) => source.project === member.project);
   const skipReason = (member: SyncTarget): string | undefined => {
     if (member.broken) return `broken: ${member.broken}`;
+    const unsafe = refUnsafeReason(member.name);
+    if (unsafe) return unsafe;
     const source = sourceOf(member);
     if (!source) return 'not a declared project';
     if (source.broken) return `source ${MAIN_WORKSPACE_NAME}/${source.project} is broken: ${source.broken}`;
@@ -227,10 +229,16 @@ function ensureRootRemote(repo: string, root: string): void {
   }
 }
 
+// Mirrors live under <namespace>/<workspace>/, so a folder renamed by hand to a name Git refuses in a ref is skipped.
+function refUnsafeReason(name: string): string | undefined {
+  return gitMaybe(null, ['check-ref-format', `${WORKSPACE_REFS}/${name}/branch`]) === undefined ? 'name cannot be used in a Git ref' : undefined;
+}
+
 function checkedOutBranches(repo: string): Set<string> {
   const listed = git(repo, ['worktree', 'list', '--porcelain']);
   const branches = new Set(listed.split('\n').filter((line) => line.startsWith('branch refs/heads/')).map((line) => line.slice('branch refs/heads/'.length)));
-  // A rebase or bisect detaches HEAD but still owns its branch, as Git's own `branch -f` knows.
+  // A rebase or bisect detaches HEAD but still owns its branch (and a `rebase --update-refs` the branches it will
+  // rewrite), as Git's own `branch -f` knows.
   const common = path.resolve(repo, git(repo, ['rev-parse', '--git-common-dir']));
   let linked: string[] = [];
   try {
@@ -249,6 +257,14 @@ function checkedOutBranches(repo: string): Set<string> {
       if (value.startsWith(prefix)) {
         branches.add(value.slice(prefix.length));
       }
+    }
+    try {
+      // Three lines per entry: the ref, then its old and new commit.
+      for (const line of fs.readFileSync(path.join(gitDir, 'rebase-merge', 'update-refs'), 'utf8').split('\n')) {
+        if (line.startsWith('refs/heads/')) branches.add(line.slice('refs/heads/'.length));
+      }
+    } catch (_) {
+      // No --update-refs rebase here.
     }
   }
   return branches;

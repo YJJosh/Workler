@@ -108,10 +108,17 @@ test('branch-sync never moves a branch that is being rebased, and never writes t
   const workspace = api.createWorkspace(root, { name: 'rb' });
   identify(workspace.path);
   git(workspace.path, 'checkout', '-q', '-b', 'topic');
-  const before = git(workspace.path, 'rev-parse', 'refs/heads/topic');
-  // The exec fails, so the rebase stops with HEAD detached and topic still its own.
-  assert.throws(() => git(workspace.path, 'rebase', '-q', '-x', 'false', '--root'));
-  assert.ok(fs.existsSync(path.join(workspace.path, '.git', 'rebase-merge', 'head-name')));
+  git(workspace.path, 'commit', '-q', '--allow-empty', '-m', 'one');
+  git(workspace.path, 'branch', 'stack');
+  git(workspace.path, 'commit', '-q', '--allow-empty', '-m', 'two');
+  git(workspace.path, 'push', '-q', 'workler-root', 'topic', 'stack');
+  const before = { topic: git(workspace.path, 'rev-parse', 'topic'), stack: git(workspace.path, 'rev-parse', 'stack') };
+  // The exec fails, so the rebase stops with HEAD detached; topic and stack (an --update-refs branch) are still its own.
+  assert.throws(() => git(workspace.path, 'rebase', '-q', '--update-refs', '-x', 'false', 'HEAD~2'));
+  assert.ok(fs.existsSync(path.join(workspace.path, '.git', 'rebase-merge', 'update-refs')));
+  for (const branch of ['topic', 'stack']) {
+    git(root, 'branch', '-f', branch, git(root, 'commit-tree', `${branch}^{tree}`, '-p', branch, '-m', 'more'));
+  }
 
   const unrelated = path.join(root, '.workspaces', 'unrelated');
   fs.mkdirSync(unrelated);
@@ -119,14 +126,11 @@ test('branch-sync never moves a branch that is being rebased, and never writes t
   identify(unrelated);
   git(unrelated, 'commit', '-q', '--allow-empty', '-m', 'own');
 
-  fs.writeFileSync(path.join(root, 'new.txt'), 'new\n');
-  git(root, 'add', '-A');
-  git(root, 'commit', '-qm', 'new');
-  git(root, 'branch', '-q', 'topic');
-
   const result = ok(runCli(root, 'branch-sync'));
-  assert.match(result.stdout, /topic\s+skipped \(checked out\)/);
-  assert.strictEqual(git(workspace.path, 'rev-parse', 'refs/heads/topic'), before);
+  for (const branch of ['topic', 'stack']) {
+    assert.match(result.stdout, new RegExp(`${branch}\\s+skipped \\(checked out\\)`));
+    assert.strictEqual(git(workspace.path, 'rev-parse', branch), before[branch]);
+  }
   assert.match(result.stdout, /workspace unrelated\n\s+skipped \(broken: not a Workler clone/);
   assert.strictEqual(git(unrelated, 'remote'), '');
   assert.strictEqual(git(root, 'for-each-ref', 'refs/workler/unrelated/'), '');
@@ -163,14 +167,15 @@ test('sync keeps fast-forwarding after it moved a submodule pointer, and a stage
   assert.match(ok(runCli(root, 'sync')).stdout, /main\s+skipped \(uncommitted changes\)/);
 });
 
-test('fetch, sync and branch-sync quote a folder name with control characters', { skip: process.platform === 'win32' }, (t) => {
+test('fetch, sync and branch-sync quote a folder name with control characters, and branch-sync skips it', { skip: process.platform === 'win32' }, (t) => {
   const root = makeProject(t);
-  const odd = path.join(root, '.workspaces', 'esc\x1b[31mred');
-  fs.mkdirSync(odd, { recursive: true });
-  git(odd, 'init', '-q');
+  const workspace = api.createWorkspace(root, { name: 'renamed' });
+  fs.renameSync(workspace.path, path.join(root, '.workspaces', 'esc\x1b[31mred'));
   for (const command of ['fetch', 'sync', 'branch-sync']) {
-    const result = runCli(root, command);
+    const result = ok(runCli(root, command));
     assert.ok(!result.stdout.includes('\x1b'), command);
     assert.match(result.stdout, /"esc\\x1b\[31mred"/, command);
   }
+  assert.match(ok(runCli(root, 'branch-sync')).stdout, /skipped \(broken: name cannot be used in a Git ref\)/);
+  assert.strictEqual(git(root, 'for-each-ref', 'refs/workler/'), '');
 });
