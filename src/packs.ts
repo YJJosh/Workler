@@ -113,6 +113,11 @@ export function markClonePacks(main: string, workspace: string): void {
   try {
     const mainObjects = objectsDir(main);
     const workspaceObjects = objectsDir(workspace);
+    // A local clone links every file in objects/, so a maintenance.lock main held at that moment would block the
+    // clone's own maintenance and pack sharing for good; no Git process in the new clone can hold it yet.
+    if (workspaceObjects !== undefined && mainObjects !== undefined && !pathsReferToSameLocation(mainObjects, workspaceObjects)) {
+      fs.rmSync(path.join(workspaceObjects, 'maintenance.lock'), { force: true });
+    }
     if (mainObjects === undefined || workspaceObjects === undefined || pathsReferToSameLocation(mainObjects, workspaceObjects) ||
         cannotShare(main, mainObjects) !== undefined || cannotShare(workspace, workspaceObjects) !== undefined) {
       return;
