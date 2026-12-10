@@ -167,15 +167,15 @@ test('sync keeps fast-forwarding after it moved a submodule pointer, and a stage
   assert.match(ok(runCli(root, 'sync')).stdout, /main\s+skipped \(uncommitted changes\)/);
 });
 
-test('fetch, sync and branch-sync quote a folder name with control characters, and branch-sync skips it', { skip: process.platform === 'win32' }, (t) => {
+test('fetch, sync and branch-sync never print a folder name with control characters raw', { skip: process.platform === 'win32' }, (t) => {
   const root = makeProject(t);
   const workspace = api.createWorkspace(root, { name: 'renamed' });
   fs.renameSync(workspace.path, path.join(root, '.workspaces', 'esc\x1b[31mred'));
   for (const command of ['fetch', 'sync', 'branch-sync']) {
-    const result = ok(runCli(root, command));
+    const result = runCli(root, command);
+    assert.strictEqual(result.status, command === 'branch-sync' ? 1 : 0, command);
     assert.ok(!result.stdout.includes('\x1b'), command);
     assert.match(result.stdout, /"esc\\x1b\[31mred"/, command);
   }
-  assert.match(ok(runCli(root, 'branch-sync')).stdout, /skipped \(broken: name cannot be used in a Git ref\)/);
-  assert.strictEqual(git(root, 'for-each-ref', 'refs/workler/'), '');
+  assert.match(runCli(root, 'branch-sync').stdout, /failed: .*esc\\u001b\[31mred/);
 });

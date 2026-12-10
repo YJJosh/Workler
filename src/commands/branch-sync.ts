@@ -55,7 +55,7 @@ function branchSyncAll(root: string): void {
   // A repository someone put in the workspaces folder (no workler.root) is no clone of this project: never written to.
   const targets = listSyncTargets(root)
     .filter((target) => target.path !== root)
-    .map((target) => ({ ...target, broken: target.broken ?? (gitConfigPath(target.path, 'workler.root') === undefined ? 'not a Workler clone (no workler.root)' : refUnsafeReason(target.name)) }));
+    .map((target) => (target.broken || gitConfigPath(target.path, 'workler.root') !== undefined ? target : { ...target, broken: 'not a Workler clone (no workler.root)' }));
   const current = new Set(targets.map((target) => target.name));
   let failures = 0;
   if (targets.length === 0) {
@@ -75,7 +75,7 @@ function branchSyncAll(root: string): void {
       failures += syncWorkspaceBranches(root, target, rootBranches);
     } catch (error) {
       failures++;
-      console.log(`  failed: ${(error as Error).message}`);
+      console.log(`  failed: ${printable((error as Error).message)}`);
     }
   }
 
@@ -101,8 +101,6 @@ function branchSyncGroup(root: string): void {
     sources.find((source) => source.project === member.project);
   const skipReason = (member: SyncTarget): string | undefined => {
     if (member.broken) return `broken: ${member.broken}`;
-    const unsafe = refUnsafeReason(member.name);
-    if (unsafe) return unsafe;
     const source = sourceOf(member);
     if (!source) return 'not a declared project';
     if (source.broken) return `source ${MAIN_WORKSPACE_NAME}/${source.project} is broken: ${source.broken}`;
@@ -126,7 +124,7 @@ function branchSyncGroup(root: string): void {
       failures += syncWorkspaceBranches(source.path, member, listLocalBranches(source.path));
     } catch (error) {
       failures++;
-      console.log(`  failed: ${(error as Error).message}`);
+      console.log(`  failed: ${printable((error as Error).message)}`);
     }
   }
 
@@ -176,7 +174,7 @@ function pruneRemovedWorkspaceRefs(root: string, current: Set<string>, namespace
       console.log(`  ${label}pruned ${namespace}/${workspace}/ (workspace removed)`);
     } catch (error) {
       failures++;
-      console.log(`  ${label}failed to prune ${namespace}/${workspace}/: ${(error as Error).message}`);
+      console.log(`  ${label}failed to prune ${namespace}/${workspace}/: ${printable((error as Error).message)}`);
     }
   }
   return failures;
@@ -229,9 +227,9 @@ function ensureRootRemote(repo: string, root: string): void {
   }
 }
 
-// Mirrors live under <namespace>/<workspace>/, so a folder renamed by hand to a name Git refuses in a ref is skipped.
-function refUnsafeReason(name: string): string | undefined {
-  return gitMaybe(null, ['check-ref-format', `${WORKSPACE_REFS}/${name}/branch`]) === undefined ? 'name cannot be used in a Git ref' : undefined;
+// Git's errors repeat the workspace folder's name, which may hold control characters: never printed raw.
+function printable(text: string): string {
+  return text.replace(/(?!\n)[\p{Cc}\p{Bidi_Control}]/gu, (char) => `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`);
 }
 
 function checkedOutBranches(repo: string): Set<string> {
@@ -285,7 +283,7 @@ function syncBranch(repo: string, rootBranch: RootBranch, checkedOut: Set<string
       git(repo, ['update-ref', `refs/heads/${branch}`, sha, '']);
       return 'created';
     } catch (error) {
-      return `failed: ${(error as Error).message}`;
+      return `failed: ${printable((error as Error).message)}`;
     }
   }
   if (localSha === sha) {
@@ -300,7 +298,7 @@ function syncBranch(repo: string, rootBranch: RootBranch, checkedOut: Set<string
     git(repo, ['update-ref', `refs/heads/${branch}`, sha, localSha]);
     return 'fast-forwarded';
   } catch (error) {
-    return `failed: ${(error as Error).message}`;
+    return `failed: ${printable((error as Error).message)}`;
   }
 }
 
@@ -315,6 +313,6 @@ function mirrorIntoRoot(root: string, target: SyncTarget, namespace: string): st
     const count = refs ? refs.split('\n').length : 0;
     return `${count} branch${count === 1 ? '' : 'es'} -> ${namespace}/${target.name}/`;
   } catch (error) {
-    return `failed: ${(error as Error).message}`;
+    return `failed: ${printable((error as Error).message)}`;
   }
 }

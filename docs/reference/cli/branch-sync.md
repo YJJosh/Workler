@@ -16,7 +16,7 @@ Where [`workler sync`](/reference/cli/sync) deals with `origin`, `branch-sync` d
 2. Creates the root's local branches in each workspace where missing.
 3. Fast-forwards workspace branches that are strictly behind the root's version.
 
-A repository in the workspaces folder that Workler did not clone (no `workler.root` in its Git config), and a workspace folder whose name Git cannot use in a ref, are skipped entirely with a note.
+A repository in the workspaces folder that Workler did not clone (no `workler.root` in its Git config) is skipped entirely with a note.
 
 Never touched, each skipped with a note:
 
