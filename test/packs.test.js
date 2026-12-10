@@ -195,7 +195,13 @@ test('a project group shares each member source\'s packs with that member', (t) 
 
 test('add marks clone-time packs, and fetch repairs, retries and holds back as needed', (t) => {
   const { root, remote } = projectWithOrigin(t);
+  // Git maintenance running in main while add clones: its lock stays main's and is not copied into the clone.
+  const mainLock = path.join(root, '.git', 'objects', 'maintenance.lock');
+  fs.writeFileSync(mainLock, '');
   const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  assert.ok(fs.existsSync(mainLock));
+  assert.ok(!fs.existsSync(path.join(ws.path, '.git', 'objects', 'maintenance.lock')));
+  fs.rmSync(mainLock);
   for (const pack of packs(root)) {
     assert.strictEqual(fs.readFileSync(path.join(packDir(ws.path), pack.replace(/\.pack$/, '.keep')), 'utf8'), MARKER, 'add marks clone-time hardlinks');
   }
@@ -226,6 +232,18 @@ test('add marks clone-time packs, and fetch repairs, retries and holds back as n
   const held = runCli(root, 'fetch');
   assert.match(held.stdout, /^feat\s+fetched origin; packs not shared: Git maintenance is running in the workspace$/m);
   assert.ok(fs.existsSync(lock), 'Git\'s lock is left alone');
+});
+
+test('a failed repack says why', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, (t) => {
+  const root = makeProject(t);
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  noAutoMaintenance(ws.path);
+  git(ws.path, 'config', 'workler.repackPending', 'true');
+  fs.mkdirSync(packDir(ws.path), { recursive: true });
+  fs.chmodSync(packDir(ws.path), 0o555);
+  const result = runCli(root, 'fetch');
+  fs.chmodSync(packDir(ws.path), 0o755);
+  assert.match(result.stdout, /^feat\s+.*repack failed \(\S.*\)/m);
 });
 
 test('an unreadable pack folder in main releases nothing', (t) => {

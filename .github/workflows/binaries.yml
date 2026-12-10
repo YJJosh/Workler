@@ -45,6 +45,7 @@ jobs:
           # A release build (a ref is given) restores no cache: any job on main can write one, and a restore can
           # place files anywhere on the runner.
           cache: ${{ inputs.ref == '' && 'npm' || '' }}
+          package-manager-cache: ${{ inputs.ref == '' }}
 
       # No dependency install scripts in the job that builds release binaries; esbuild runs from its platform package.
       - name: Install dependencies

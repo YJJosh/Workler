@@ -28,12 +28,15 @@ function assertRefused(root, name, code, pattern) {
 test('remove sees changes hidden by skip-worktree or assume-unchanged, but allows unchanged or absent sparse files', (t) => {
   const root = makeProject(t);
   fs.writeFileSync(path.join(root, 'run.sh'), 'echo\n');
-  git(root, 'add', 'run.sh');
+  // A valid name that holds U+FFFD itself, absent like any other sparse file.
+  fs.writeFileSync(path.join(root, 'caf\uFFFD.txt'), 'x\n');
+  git(root, 'add', 'run.sh', 'caf\uFFFD.txt');
   git(root, 'commit', '-qm', 'script');
 
   const sparse = api.createWorkspace(root, { name: 'sparse' });
-  git(sparse.path, 'update-index', '--skip-worktree', 'README.md', '.workler');
+  git(sparse.path, 'update-index', '--skip-worktree', 'README.md', '.workler', 'caf\uFFFD.txt');
   fs.rmSync(path.join(sparse.path, 'README.md'));
+  fs.rmSync(path.join(sparse.path, 'caf\uFFFD.txt'));
   assert.strictEqual(api.removeWorkspace(root, 'sparse').name, 'sparse');
 
   for (const [name, flag] of [['skip', '--skip-worktree'], ['assume', '--assume-unchanged']]) {

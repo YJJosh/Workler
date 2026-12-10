@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { api, git, makeTempDir, makeRepo, makeProject } = require('./helpers');
+const { api, git, makeTempDir, makeRepo, makeRepoAt, makeProject } = require('./helpers');
 
 const RULES = 'copy .env\nlink node_modules\n';
 
@@ -22,6 +22,43 @@ test('initProject creates config, workspaces dir, and git marks', (t) => {
   assert.match(fs.readFileSync(result.excludePath, 'utf8'), /^\.workspaces\/$/m);
 
   assert.strictEqual(api.initProject(root).configCreated, false);
+});
+
+test('initProject never writes through a dangling .workler link', { skip: process.platform === 'win32' }, (t) => {
+  const root = makeRepo(t, { includeWorkler: false });
+  const outside = path.join(makeTempDir(t), 'planted');
+  fs.symlinkSync(outside, path.join(root, '.workler'));
+
+  assert.strictEqual(api.initProject(root).configCreated, false);
+  assert.strictEqual(fs.existsSync(outside), false);
+  assert.ok(fs.lstatSync(path.join(root, '.workler')).isSymbolicLink());
+
+  // A group folder's .gitignore, which init adds the workspaces folder to.
+  const group = makeTempDir(t);
+  makeRepoAt(path.join(group, 'a'));
+  const ignoreTarget = path.join(makeTempDir(t), 'planted-ignore');
+  fs.symlinkSync(ignoreTarget, path.join(group, '.gitignore'));
+  const result = api.initProject(group);
+  assert.strictEqual(result.configCreated, true);
+  assert.strictEqual(result.gitignorePath, undefined);
+  assert.strictEqual(fs.existsSync(ignoreTarget), false);
+
+  // A link to a file that exists is the user's own setup (a dotfiles manager): the line goes into that file.
+  const linked = makeTempDir(t);
+  makeRepoAt(path.join(linked, 'a'));
+  const realIgnore = path.join(makeTempDir(t), 'real-ignore');
+  fs.writeFileSync(realIgnore, 'node_modules/\n');
+  fs.symlinkSync(realIgnore, path.join(linked, '.gitignore'));
+  assert.strictEqual(api.initProject(linked).gitignorePath, path.join(linked, '.gitignore'));
+  assert.match(fs.readFileSync(realIgnore, 'utf8'), /^\.workspaces\/$/m);
+});
+
+test('initProject leaves out a repository whose name reads as a workspaces folder alias, so the file still parses', (t) => {
+  const group = makeTempDir(t);
+  makeRepoAt(path.join(group, 'a'));
+  makeRepoAt(path.join(group, 'worksp~1'));
+  assert.deepStrictEqual(api.initProject(group).projects, ['a']);
+  assert.doesNotThrow(() => api.listWorkspaces(group));
 });
 
 test('inspectProject and the operations treat every Git repository as usable without .workler or init', (t) => {

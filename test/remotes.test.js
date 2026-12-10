@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { addOrigin, api, git, makeProject, remotes, runCli } = require('./helpers');
+const { addOrigin, api, git, makeProject, remotes, runCli, withEnv } = require('./helpers');
 
 test('a workspace inherits every origin fetch and push URL, relative ones resolved, and gets a workler-root remote', (t) => {
   const root = makeProject(t);
@@ -31,6 +31,35 @@ test('a workspace inherits every origin fetch and push URL, relative ones resolv
   );
   assert.strictEqual(remotes(workspace.path)['workler-root'], root);
   assert.doesNotThrow(() => git(workspace.path, 'fetch', 'origin'));
+});
+
+test('a workspace inherits origin\'s fetch refspecs and tag setting, so fetch --prune keeps the refs main fetches', (t) => {
+  const root = makeProject(t);
+  const base = path.dirname(root);
+  git(base, 'init', '-q', '--bare', 'origin.git');
+  git(root, 'remote', 'add', 'origin', path.join(base, 'origin.git'));
+  git(root, 'push', '-q', 'origin', 'main', 'main:refs/pull/7/head');
+  // As `git clone --single-branch` leaves it; the workspace still fetches every branch, its own pushed one included.
+  git(root, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main');
+  git(root, 'config', '--add', 'remote.origin.fetch', '+refs/pull/*/head:refs/remotes/origin/pr/*');
+  git(root, 'config', '--add', 'remote.origin.fetch', '+refs/tags/*:refs/heads/*');
+  git(root, 'config', 'remote.origin.tagOpt', '--no-tags');
+  git(root, 'fetch', '-q', 'origin');
+  // A global refspec applies on its own and is not copied into the workspace's config.
+  const globalConfig = path.join(base, 'global.gitconfig');
+  fs.writeFileSync(globalConfig, '[remote "origin"]\n\tfetch = +refs/notes/*:refs/remotes/origin/notes/*\n');
+  withEnv(t, { GIT_CONFIG_GLOBAL: globalConfig });
+
+  const workspace = api.createWorkspace(root, { name: 'pr', base: 'origin/pr/7' });
+  assert.deepStrictEqual(
+    git(workspace.path, 'config', '--local', '--get-all', 'remote.origin.fetch').split('\n'),
+    ['+refs/heads/*:refs/remotes/origin/*', '+refs/heads/main:refs/remotes/origin/main', '+refs/pull/*/head:refs/remotes/origin/pr/*'],
+  );
+  assert.strictEqual(git(workspace.path, 'config', '--get', 'remote.origin.tagOpt'), '--no-tags');
+  git(path.join(base, 'origin.git'), 'branch', 'other', 'main');
+  git(workspace.path, 'fetch', '-q', '--prune', 'origin');
+  assert.doesNotThrow(() => git(workspace.path, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/pr/7'));
+  assert.doesNotThrow(() => git(workspace.path, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/other'));
 });
 
 test('a root with no origin leaves the workspace with no origin at all', (t) => {

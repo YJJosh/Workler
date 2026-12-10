@@ -901,6 +901,16 @@ function configureWorkspace(root: string, target: string, name: string): void {
     // Without the pushurl, pushes would go to the fetch URL.
     const pushUrls = gitConfigValues(root, 'remote.origin.pushurl').map((url) => inheritedRemoteUrl(root, url));
     setGitConfigValues(target, 'remote.origin.pushurl', pushUrls);
+    // Main's extra refspecs and tag choice, or `fetch --prune` would delete refs main fetches with its own (origin/pr/7).
+    // Added to the clone's own all-branches refspec, which a single-branch main lacks but the workspace's pushed branch
+    // needs; only ones that write below refs/remotes/origin/: `+refs/*:refs/*` would prune the clone's branches.
+    const own = gitConfigValues(target, 'remote.origin.fetch', true);
+    for (const spec of gitConfigValues(root, 'remote.origin.fetch', true)) {
+      if (/^\+?[^:^]+:refs\/remotes\/origin\/./.test(spec) && !own.includes(spec)) {
+        git(target, ['config', '--add', 'remote.origin.fetch', spec]);
+      }
+    }
+    setGitConfigValues(target, 'remote.origin.tagOpt', gitConfigValues(root, 'remote.origin.tagOpt', true));
     reconcileOriginRefs(root, target);
   } else if (rootHasOrigin) {
     throw new Error('the main project has an origin remote but it has no URL');
@@ -958,8 +968,9 @@ function reconcileOriginRefs(root: string, target: string): void {
   }
 }
 
-function gitConfigValues(repo: string, key: string): string[] {
-  const output = gitMaybe(repo, ['config', '--null', '--get-all', key]);
+// `local`: the repository's own config only, so a global setting is not copied into another repository's config.
+function gitConfigValues(repo: string, key: string, local = false): string[] {
+  const output = gitMaybe(repo, ['config', ...(local ? ['--local', '--includes'] : []), '--null', '--get-all', key]);
   return output === undefined ? [] : output.split('\0').filter((value) => value.length > 0);
 }
 

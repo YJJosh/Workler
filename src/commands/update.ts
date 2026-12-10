@@ -49,7 +49,7 @@ async function runUpdate(checkOnly: boolean, force: boolean): Promise<void> {
   }
   if (kind !== 'standalone') {
     // An npm or source install belongs to its package manager or Git; replacing files here could corrupt it.
-    const how = { source: 'runs from a source checkout', project: 'is a project dependency', npx: 'runs through npx', npm: 'was installed with npm' }[kind];
+    const how = kind === 'source' ? 'runs from a source checkout' : kind === 'project' ? 'is a project dependency' : kind === 'npx' ? 'runs through npx' : `was installed with ${kind}`;
     const state = newer ? `${latest} is available, but this copy` : `this copy`;
     console.error(`${PACKAGE_NAME}: ${state} ${how}; update with: ${updateCommandFor(kind)}`);
     process.exitCode = 1;

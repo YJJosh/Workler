@@ -148,6 +148,7 @@ test('CLI errors exit 1 with their messages, and help describes every command an
     [['path', '--bogus'], /unknown path option: --bogus/],
     [['shell-init', 'bash'], /usage: workler shell-init/],
     [['add', 'other', '--branch='], /--branch needs a value/],
+    [['help', '__update-check'], /usage: workler help \[command\]/],
   ]) {
     const result = runCli(root, ...args);
     assert.strictEqual(result.status, 1, args.join(' '));

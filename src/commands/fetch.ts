@@ -2,7 +2,7 @@ import { parseCommandArgs } from '../cli-utils';
 import { PACKAGE_NAME } from '../constants';
 import { requireRepositoryOrGroup, lockRootsWithSourcesOf } from '../core/project';
 import { withProjectLocks } from '../lock';
-import { fetchSharingPacks, listSyncTargets, nameWidth, targetLabel } from '../multi-git';
+import { fetchSharingPacks, listSyncTargets, nameWidth, targetDisplay } from '../multi-git';
 import { findWorklerRoot } from '../workspaces';
 
 export function fetchCommand(args: string[]): void {
@@ -40,7 +40,7 @@ hardlinks before its own fetch, so it stores only what main lacks.`);
         line = result.line;
         if (result.failed) failures++;
       }
-      console.log(`${targetLabel(target).padEnd(width)}  ${line}`);
+      console.log(`${targetDisplay(target).padEnd(width)}  ${line}`);
     }
     if (failures > 0) {
       throw new Error(`${failures} fetch${failures === 1 ? '' : 'es'} failed`);

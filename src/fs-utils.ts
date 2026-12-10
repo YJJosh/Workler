@@ -166,8 +166,12 @@ export function removeTree(entry: string): void {
   fs.rmSync(entry, { recursive: true, force: true });
 }
 
-export function addLineIfMissing(filePath: string, line: string): void {
+/** False, with nothing written, when `filePath` is a link to nothing: writing would create a file wherever it points. */
+export function addLineIfMissing(filePath: string, line: string): boolean {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  if (isBrokenSymlink(filePath)) {
+    return false;
+  }
 
   let text = '';
   if (fs.existsSync(filePath)) {
@@ -176,11 +180,12 @@ export function addLineIfMissing(filePath: string, line: string): void {
 
   const lines = text.split(/\r?\n/).map((item) => item.trim());
   if (lines.includes(line)) {
-    return;
+    return true;
   }
 
   const prefix = text && !text.endsWith('\n') ? '\n' : '';
   fs.appendFileSync(filePath, `${prefix}${line}\n`);
+  return true;
 }
 
 export function isBrokenSymlink(filePath: string): boolean {

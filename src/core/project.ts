@@ -272,7 +272,8 @@ export function initProject(rootInput: string): InitResult {
     let projects: string[] = [];
     let declaredPaths: string[] = [];
     let configError: string | undefined;
-    const configExists = fs.existsSync(configPath);
+    // lstat: a dangling link counts as an existing file, so init never writes through it to wherever it points.
+    const configExists = lstatOrUndefined(configPath) !== undefined;
     if (configExists && !gitRepo) {
       try {
         const config = readConfig(root);
@@ -300,10 +301,10 @@ export function initProject(rootInput: string): InitResult {
 
     if (!configExists) {
       if (discoveredProjects.length > 0) {
-        fs.writeFileSync(configPath, groupConfigTemplate(discoveredProjects, workspacesDir));
+        fs.writeFileSync(configPath, groupConfigTemplate(discoveredProjects, workspacesDir), { flag: 'wx' });
         projects = discoveredProjects;
       } else {
-        fs.writeFileSync(configPath, PROJECT_CONFIG_TEMPLATE);
+        fs.writeFileSync(configPath, PROJECT_CONFIG_TEMPLATE, { flag: 'wx' });
       }
       configCreated = true;
     }
@@ -320,11 +321,12 @@ export function initProject(rootInput: string): InitResult {
         git(root, ['config', '--local', 'workler.root', canonicalPath(root)]);
         git(root, ['config', '--local', 'workler.name', MAIN_WORKSPACE_NAME]);
       }
-      excludePath = gitInfoExcludePath(root);
-      addLineIfMissing(excludePath, `${workspacesDir}/`);
+      // Left undefined when the file is a link to nothing, which init never writes through.
+      const exclude = gitInfoExcludePath(root);
+      excludePath = addLineIfMissing(exclude, `${workspacesDir}/`) ? exclude : undefined;
     } else {
-      gitignorePath = path.join(root, '.gitignore');
-      addLineIfMissing(gitignorePath, `${workspacesDir}/`);
+      const gitignore = path.join(root, '.gitignore');
+      gitignorePath = addLineIfMissing(gitignore, `${workspacesDir}/`) ? gitignore : undefined;
     }
 
     return {
@@ -381,4 +383,12 @@ function groupConfigTemplate(projects: string[], workspacesDir: string): string 
     ...projects.map((project) => `project ${quoteConfigPath(project)}`),
     '',
   ].join('\n');
+}
+
+function lstatOrUndefined(entry: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(entry);
+  } catch (_) {
+    return undefined;
+  }
 }

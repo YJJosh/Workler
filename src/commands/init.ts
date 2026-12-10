@@ -54,6 +54,8 @@ making the folder a project group. Safe to run again; optional before "add".`)) 
     console.log(`ignored ${path.basename(result.workspacesPath)}/ in ${relativeToCwd(result.excludePath)}`);
   } else if (result.projects.length > 0 && result.gitignorePath) {
     console.log(`ignored ${path.basename(result.workspacesPath)}/ in ${relativeToCwd(result.gitignorePath)}`);
+  } else if (result.gitRepo || result.gitignorePath === undefined) {
+    console.log(`warning: ${result.gitRepo ? '.git/info/exclude' : '.gitignore'} is a link to nothing, so ${path.basename(result.workspacesPath)}/ was not added to it; add it yourself`);
   } else {
     console.log('warning: current folder is not a git repo yet; wrote .gitignore instead of .git/info/exclude');
   }

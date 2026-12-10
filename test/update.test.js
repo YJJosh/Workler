@@ -9,7 +9,7 @@ const { test } = require('node:test');
 const { BIN, CLI, makeTempDir, ok, withEnv } = require('./helpers');
 
 const DIST = path.join(__dirname, '..', 'dist');
-const { fetchText, isNewer, latestVersion } = require(path.join(DIST, 'release.js'));
+const { fetchText, installKindAt, isNewer, latestVersion, updateCommandFor } = require(path.join(DIST, 'release.js'));
 const { archiveName, expectedSha256 } = require(path.join(DIST, 'self-update.js'));
 const { noticeAllowed } = require(path.join(DIST, 'update-notice.js'));
 const { version: VERSION } = require('../package.json');
@@ -59,6 +59,21 @@ test('versions compare numerically, only stable X.Y.Z counts, and SHA256SUMS mus
   assert.throws(() => expectedSha256('', 'x.zip'), /exactly one/);
   assert.throws(() => expectedSha256(`${sum}  x.zip\n${sum}  x.zip\n`, 'x.zip'), /exactly one/);
   assert.strictEqual(archiveName('win32', 'x64'), 'workler-windows-x64.zip');
+});
+
+test('global installs of npm, pnpm, Yarn and Bun are told apart from a project dependency', () => {
+  const withPackageJson = (file) => file.endsWith('package.json');
+  const kind = (dir, sep = '/') => installKindAt(dir, withPackageJson, sep);
+  assert.strictEqual(installKindAt('/usr/local/lib/node_modules/workler/dist', () => false, '/'), 'npm');
+  assert.strictEqual(kind('/home/me/app/node_modules/workler/dist'), 'project');
+  assert.strictEqual(kind('/home/me/.local/share/pnpm/global/5/node_modules/.pnpm/workler@1.0.0/node_modules/workler/dist'), 'pnpm');
+  assert.strictEqual(kind('/home/me/.config/yarn/global/node_modules/workler/dist'), 'yarn');
+  assert.strictEqual(kind('C:\\Users\\me\\AppData\\Local\\Yarn\\Data\\global\\node_modules\\workler\\dist', '\\'), 'yarn');
+  assert.strictEqual(kind('/home/me/.bun/install/global/node_modules/workler/dist'), 'bun');
+  assert.strictEqual(kind('/home/me/global/node_modules/workler/dist'), 'project');
+  assert.strictEqual(updateCommandFor('pnpm'), 'pnpm add -g workler@latest');
+  assert.strictEqual(updateCommandFor('yarn'), 'yarn global add workler@latest');
+  assert.strictEqual(updateCommandFor('bun'), 'bun add -g workler@latest');
 });
 
 test('the notice stays quiet for scripts, CI, opt-outs and machine-read commands', () => {

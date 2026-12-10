@@ -10,7 +10,7 @@ import {
   fetchSharingPacks,
   listSyncTargets,
   nameWidth,
-  targetLabel,
+  targetDisplay,
   trackedChanges,
 } from '../multi-git';
 import { findWorklerRoot } from '../workspaces';
@@ -60,7 +60,7 @@ function syncAll(root: string): void {
         fetchFailed.add(target.path);
       }
     }
-    console.log(`  ${targetLabel(target).padEnd(width)}  ${line}`);
+    console.log(`  ${targetDisplay(target).padEnd(width)}  ${line}`);
   }
 
   console.log('');
@@ -71,7 +71,7 @@ function syncAll(root: string): void {
       ? { line: 'skipped (fetch failed)', failed: false }
       : syncTarget(target);
     if (result.failed) updateFailures++;
-    console.log(`  ${targetLabel(target).padEnd(width)}  ${result.line}`);
+    console.log(`  ${targetDisplay(target).padEnd(width)}  ${result.line}`);
   }
 
   const failures = fetchFailed.size + updateFailures;
@@ -105,7 +105,7 @@ function syncTarget(target: SyncTarget): SyncResult {
 
   // Tracked changes block a sync. Untracked files don't: git refuses a merge
   // that would overwrite one.
-  const changes = trackedChanges(target.path);
+  const changes = trackedChanges(target.path, true);
   if (changes === undefined) {
     return { line: 'failed: git status could not inspect tracked changes', failed: true };
   }

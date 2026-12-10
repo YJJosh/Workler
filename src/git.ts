@@ -310,6 +310,27 @@ function unsafeForStdinPaths(file: string): boolean {
   return /[\r\n]/.test(file) || file.startsWith('"');
 }
 
+// True when a folder on the way to `file` holds an entry whose name is not UTF-8 but decodes to that part of `file`,
+// as Git's output did: the entry may be `file` under its real bytes.
+function undecodableOnPath(repo: string, file: string): boolean {
+  let dir = repo;
+  for (const part of file.split('/')) {
+    if (part.includes('\uFFFD')) {
+      let names: Buffer[];
+      try {
+        names = fs.readdirSync(dir, { encoding: 'buffer' });
+      } catch (_) {
+        return false;
+      }
+      if (names.some((name) => name.toString('utf8') === part && !name.equals(Buffer.from(part, 'utf8')))) {
+        return true;
+      }
+    }
+    dir = path.join(dir, part);
+  }
+  return false;
+}
+
 function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
   const listed = gitMaybeUntrimmed(repo, [...NO_FSMONITOR, 'ls-files', '-v', '-s', '-z']);
   if (listed === undefined) {
@@ -331,8 +352,14 @@ function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
     let stat: fs.Stats;
     try {
       stat = fs.lstatSync(path.join(repo, ...entry.path.split('/')));
-    } catch (_) {
-      continue;
+    } catch (error) {
+      // Only a file that is really gone is missing. An unreadable folder hides the file, and a name that is not UTF-8
+      // comes back from Git with U+FFFD and cannot be looked up: unknown.
+      const code = (error as NodeJS.ErrnoException).code;
+      if ((code === 'ENOENT' || code === 'ENOTDIR') && !undecodableOnPath(repo, entry.path)) {
+        continue;
+      }
+      return undefined;
     }
     if (fileModes && stat.isFile() && (entry.mode === '100755') !== ((stat.mode & 0o100) !== 0)) {
       entries.push({ path: entry.path, kind: 'hidden' });

@@ -223,8 +223,21 @@ export function readConfig(root: string): WorklerConfig {
   if (!fs.existsSync(configPath)) {
     return { rules: [], projects: [], setup: [] };
   }
+  if (!fs.statSync(configPath).isFile()) {
+    throw new WorklerError('CONFIG_INVALID', `${CONFIG_FILE} is not a file: ${configPath}`, { file: CONFIG_FILE, path: configPath });
+  }
+  // The file's own path, for a .workler found in a folder above the current one.
+  try {
+    return parseConfig(fs.readFileSync(configPath, 'utf8'));
+  } catch (error) {
+    if (error instanceof WorklerError && error.code === 'CONFIG_INVALID') {
+      throw new WorklerError(error.code, `${error.message}\n  in ${configPath}`, { ...error.details, path: configPath });
+    }
+    throw error;
+  }
+}
 
-  const text = fs.readFileSync(configPath, 'utf8');
+function parseConfig(text: string): WorklerConfig {
   const rules: WorklerRule[] = [];
   let reservedUse: ReservedUse | undefined;
   const projects: ProjectEntry[] = [];
@@ -417,7 +430,7 @@ function validateRulePath(targetPath: string, lineNumber: number, column: number
   if (first === '.git' || /^git~\d+$/.test(first)) {
     parseError(lineNumber, column, rawLine, 'managing .git is not allowed', 'a path outside .git');
   }
-  const workspacesDir = WORKSPACES_DIR_NAMES.find((name) => name === first);
+  const workspacesDir = workspacesDirNamed(first);
   if (workspacesDir !== undefined) {
     parseError(lineNumber, column, rawLine, `managing ${workspacesDir} is not allowed`, `a path outside ${workspacesDir}`);
   }
@@ -426,10 +439,16 @@ function validateRulePath(targetPath: string, lineNumber: number, column: number
   return parts.join('/');
 }
 
+// `first` is lowercase. WORKSP~1 and WORKTR~1 can be the 8.3 aliases of .workspaces and .worktrees.
+function workspacesDirNamed(first: string): string | undefined {
+  return WORKSPACES_DIR_NAMES.find((name) => name === first || new RegExp(`^${name.slice(1, 7)}~\\d+$`).test(first));
+}
+
 /** False when the parser, which has no escapes, cannot read the path back: line breaks, backslashes, both quote kinds. */
 export function canWriteConfigPath(value: string): boolean {
   return !/[\r\n\\]/.test(value) && !(value.includes('"') && value.includes("'")) &&
-    !value.split('/').some((part) => /[. ]$/.test(part) || part.includes(':')) && !/^git~\d+$/i.test(value.split('/')[0]);
+    !value.split('/').some((part) => /[. ]$/.test(part) || part.includes(':')) && !/^git~\d+$/i.test(value.split('/')[0]) &&
+    workspacesDirNamed(value.split('/')[0].toLowerCase()) === undefined;
 }
 
 /** Quotes with whichever quote the path lacks, when it needs quoting. */

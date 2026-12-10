@@ -40,6 +40,8 @@ test('invalid rule paths are config errors with file, line and column, before cl
     ['copy .git./config'],
     ['copy ".git /config"'],
     ['copy GIT~1/config'],
+    ['link WORKSP~1', /managing \.workspaces/],
+    ['copy worktr~2/x', /managing \.worktrees/],
     ['copy C:outside.txt'],
     ['copy notes.txt:stream'],
     ['copy .workspaces./x'],
@@ -64,6 +66,23 @@ test('invalid rule paths are config errors with file, line and column, before cl
     (error) => error.code === 'CONFIG_INVALID' && error.details.line === 2 && error.details.column === 6 && /\.workler:2:6/.test(error.message),
   );
   assert.ok(!fs.existsSync(path.join(root, '.workspaces', 'x')));
+});
+
+test('a .workler that is a folder or does not parse is reported with its path', (t) => {
+  const root = makeProject(t);
+  fs.rmSync(path.join(root, '.workler'));
+  fs.mkdirSync(path.join(root, '.workler'));
+  const folder = runCli(root, 'add', 'w', '--dry-run');
+  assert.strictEqual(folder.status, 1);
+  assert.match(folder.stderr, /\.workler is not a file: /);
+  assert.ok(!folder.stderr.includes('EISDIR'));
+
+  fs.rmSync(path.join(root, '.workler'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.workler'), 'frobnicate a\n');
+  const broken = runCli(root, 'add', 'w', '--dry-run');
+  assert.strictEqual(broken.status, 1);
+  assert.match(broken.stderr, /^workler: \.workler:1:1: /);
+  assert.ok(broken.stderr.includes(`in ${path.join(root, '.workler')}`));
 });
 
 test('a workler.root that is an alias of main or names another project cannot make bare apply treat main as a child', (t) => {

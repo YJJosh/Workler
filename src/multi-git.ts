@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { MAIN_WORKSPACE_NAME } from './constants';
 import { canonicalPath } from './fs-utils';
-import { git, gitMaybe, isIncompleteAdd, NO_FSMONITOR } from './git';
+import { displayPath, git, gitMaybe, isIncompleteAdd, NO_FSMONITOR } from './git';
 import { groupProjects, isGroupWorkspaceDirectory, memberBrokenReason, memberPath, sourceBrokenReason, workspaceProjects } from './groups';
 import { fetchWithSharedPacks } from './packs';
 import { existingWorkspacesDirs, isAtOrBelow, listWorkspaces, targetWorkspaces } from './workspaces';
@@ -26,6 +26,11 @@ export const TARGET_FOREIGN = 'not the recorded clone (replaced or unrelated)';
 
 export function targetLabel(target: SyncTarget): string {
   return target.project === undefined ? target.name : `${target.name}/${target.project}`;
+}
+
+/** targetLabel for the terminal: a folder name with control characters is quoted, never printed raw. */
+export function targetDisplay(target: SyncTarget): string {
+  return displayPath(targetLabel(target));
 }
 
 // Unlike listWorkspaces(), flags directories that are not clones, so a broken
@@ -201,10 +206,18 @@ export function describeAheadBehind(counts: AheadBehind): string {
   return parts.join(', ');
 }
 
-/** Tracked files only: copy rules create untracked files and a fast-forward never overwrites those. Undefined when Git fails. */
-export function trackedChanges(repo: string): boolean | undefined {
-  const status = gitMaybe(repo, [...NO_FSMONITOR, 'status', '--porcelain', '--untracked-files=no']);
-  return status === undefined ? undefined : status !== '';
+/**
+ * Tracked files only: copy rules create untracked files and a fast-forward never overwrites those. Undefined when Git
+ * fails. `forMerge`: a submodule checked out at another commit than its recorded one (as a fast-forward that moved the
+ * pointer leaves it) does not count, since a merge never touches the submodule's files; a staged pointer still does.
+ */
+export function trackedChanges(repo: string, forMerge = false): boolean | undefined {
+  const status = gitMaybe(repo, [...NO_FSMONITOR, 'status', '--porcelain', '--untracked-files=no', ...(forMerge ? ['--ignore-submodules=all'] : [])]);
+  if (status === undefined || status !== '' || !forMerge) {
+    return status === undefined ? undefined : status !== '';
+  }
+  const staged = gitMaybe(repo, [...NO_FSMONITOR, 'diff', '--cached', '--name-only', '--ignore-submodules=none']);
+  return staged === undefined ? undefined : staged !== '';
 }
 
 export interface FetchResult {
@@ -260,5 +273,5 @@ export function fetchSharingPacks(root: string, target: SyncTarget): FetchResult
 }
 
 export function nameWidth(targets: SyncTarget[]): number {
-  return Math.max(4, ...targets.map((target) => targetLabel(target).length));
+  return Math.max(4, ...targets.map((target) => targetDisplay(target).length));
 }

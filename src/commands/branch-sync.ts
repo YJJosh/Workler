@@ -1,11 +1,13 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { parseCommandArgs } from '../cli-utils';
 import { GROUP_WORKSPACE_REFS, MAIN_WORKSPACE_NAME, PACKAGE_NAME, ROOT_REMOTE, WORKSPACE_REFS } from '../constants';
 import { requireRepositoryOrGroup, lockRootsWithSourcesOf } from '../core/project';
 import { canonicalPath, pathsReferToSameLocation } from '../fs-utils';
-import { git, gitMaybe } from '../git';
+import { displayPath, git, gitConfigPath, gitMaybe } from '../git';
 import { groupRefNamespace } from '../groups';
 import { withProjectLocks } from '../lock';
-import { listSyncTargets, targetLabel } from '../multi-git';
+import { listSyncTargets, targetDisplay } from '../multi-git';
 import { findWorklerRoot } from '../workspaces';
 import type { SyncTarget } from '../multi-git';
 
@@ -50,7 +52,10 @@ two groups keeps one namespace per group.`);
 
 function branchSyncAll(root: string): void {
   const rootBranches = listLocalBranches(root);
-  const targets = listSyncTargets(root).filter((target) => target.path !== root);
+  // A repository someone put in the workspaces folder (no workler.root) is no clone of this project: never written to.
+  const targets = listSyncTargets(root)
+    .filter((target) => target.path !== root)
+    .map((target) => (target.broken || gitConfigPath(target.path, 'workler.root') !== undefined ? target : { ...target, broken: 'not a Workler clone (no workler.root)' }));
   const current = new Set(targets.map((target) => target.name));
   let failures = 0;
   if (targets.length === 0) {
@@ -61,7 +66,7 @@ function branchSyncAll(root: string): void {
   }
 
   for (const target of targets) {
-    console.log(`workspace ${target.name}`);
+    console.log(`workspace ${displayPath(target.name)}`);
     if (target.broken) {
       console.log(`  skipped (broken: ${target.broken})`);
       continue;
@@ -70,7 +75,7 @@ function branchSyncAll(root: string): void {
       failures += syncWorkspaceBranches(root, target, rootBranches);
     } catch (error) {
       failures++;
-      console.log(`  failed: ${(error as Error).message}`);
+      console.log(`  failed: ${printable((error as Error).message)}`);
     }
   }
 
@@ -78,7 +83,7 @@ function branchSyncAll(root: string): void {
   for (const target of targets) {
     const line = mirrorIntoRoot(root, target, WORKSPACE_REFS);
     if (line.startsWith('failed:')) failures++;
-    console.log(`  ${target.name}  ${line}`);
+    console.log(`  ${displayPath(target.name)}  ${line}`);
   }
   failures += pruneRemovedWorkspaceRefs(root, current, WORKSPACE_REFS);
   if (failures > 0) {
@@ -108,7 +113,7 @@ function branchSyncGroup(root: string): void {
     console.log('no workspaces');
   }
   for (const member of members) {
-    console.log(`workspace ${targetLabel(member)}`);
+    console.log(`workspace ${targetDisplay(member)}`);
     const skip = skipReason(member);
     if (skip) {
       console.log(`  skipped (${skip})`);
@@ -119,7 +124,7 @@ function branchSyncGroup(root: string): void {
       failures += syncWorkspaceBranches(source.path, member, listLocalBranches(source.path));
     } catch (error) {
       failures++;
-      console.log(`  failed: ${(error as Error).message}`);
+      console.log(`  failed: ${printable((error as Error).message)}`);
     }
   }
 
@@ -128,11 +133,11 @@ function branchSyncGroup(root: string): void {
     const skip = skipReason(member);
     const line = skip ? `skipped (${skip})` : mirrorIntoRoot((sourceOf(member) as SyncTarget).path, member, namespace);
     if (line.startsWith('failed:')) failures++;
-    console.log(`  ${targetLabel(member)}  ${line}`);
+    console.log(`  ${targetDisplay(member)}  ${line}`);
   }
   for (const source of sources) {
     if (source.broken) continue;
-    failures += pruneRemovedWorkspaceRefs(source.path, current, namespace, `${targetLabel(source)}: `);
+    failures += pruneRemovedWorkspaceRefs(source.path, current, namespace, `${targetDisplay(source)}: `);
   }
   if (failures > 0) {
     throw new Error(`${failures} branch-sync operation${failures === 1 ? '' : 's'} failed`);
@@ -169,7 +174,7 @@ function pruneRemovedWorkspaceRefs(root: string, current: Set<string>, namespace
       console.log(`  ${label}pruned ${namespace}/${workspace}/ (workspace removed)`);
     } catch (error) {
       failures++;
-      console.log(`  ${label}failed to prune ${namespace}/${workspace}/: ${(error as Error).message}`);
+      console.log(`  ${label}failed to prune ${namespace}/${workspace}/: ${printable((error as Error).message)}`);
     }
   }
   return failures;
@@ -222,9 +227,45 @@ function ensureRootRemote(repo: string, root: string): void {
   }
 }
 
+// Git's errors repeat the workspace folder's name, which may hold control characters or line breaks: one line, never raw.
+function printable(text: string): string {
+  return text.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, (char) => `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`);
+}
+
 function checkedOutBranches(repo: string): Set<string> {
   const listed = git(repo, ['worktree', 'list', '--porcelain']);
-  return new Set(listed.split('\n').filter((line) => line.startsWith('branch refs/heads/')).map((line) => line.slice('branch refs/heads/'.length)));
+  const branches = new Set(listed.split('\n').filter((line) => line.startsWith('branch refs/heads/')).map((line) => line.slice('branch refs/heads/'.length)));
+  // A rebase or bisect detaches HEAD but still owns its branch (and a `rebase --update-refs` the branches it will
+  // rewrite), as Git's own `branch -f` knows.
+  const common = path.resolve(repo, git(repo, ['rev-parse', '--git-common-dir']));
+  let linked: string[] = [];
+  try {
+    linked = fs.readdirSync(path.join(common, 'worktrees')).map((name) => path.join(common, 'worktrees', name));
+  } catch (_) {
+    // No linked worktrees.
+  }
+  for (const gitDir of [common, ...linked]) {
+    for (const [file, prefix] of [['rebase-merge/head-name', 'refs/heads/'], ['rebase-apply/head-name', 'refs/heads/'], ['BISECT_START', '']]) {
+      let value: string;
+      try {
+        value = fs.readFileSync(path.join(gitDir, file), 'utf8').trim();
+      } catch (_) {
+        continue;
+      }
+      if (value.startsWith(prefix)) {
+        branches.add(value.slice(prefix.length));
+      }
+    }
+    try {
+      // Three lines per entry: the ref, then its old and new commit.
+      for (const line of fs.readFileSync(path.join(gitDir, 'rebase-merge', 'update-refs'), 'utf8').split('\n')) {
+        if (line.startsWith('refs/heads/')) branches.add(line.slice('refs/heads/'.length));
+      }
+    } catch (_) {
+      // No --update-refs rebase here.
+    }
+  }
+  return branches;
 }
 
 function syncBranch(repo: string, rootBranch: RootBranch, checkedOut: Set<string>): string {
@@ -242,7 +283,7 @@ function syncBranch(repo: string, rootBranch: RootBranch, checkedOut: Set<string
       git(repo, ['update-ref', `refs/heads/${branch}`, sha, '']);
       return 'created';
     } catch (error) {
-      return `failed: ${(error as Error).message}`;
+      return `failed: ${printable((error as Error).message)}`;
     }
   }
   if (localSha === sha) {
@@ -257,7 +298,7 @@ function syncBranch(repo: string, rootBranch: RootBranch, checkedOut: Set<string
     git(repo, ['update-ref', `refs/heads/${branch}`, sha, localSha]);
     return 'fast-forwarded';
   } catch (error) {
-    return `failed: ${(error as Error).message}`;
+    return `failed: ${printable((error as Error).message)}`;
   }
 }
 
@@ -272,6 +313,6 @@ function mirrorIntoRoot(root: string, target: SyncTarget, namespace: string): st
     const count = refs ? refs.split('\n').length : 0;
     return `${count} branch${count === 1 ? '' : 'es'} -> ${namespace}/${target.name}/`;
   } catch (error) {
-    return `failed: ${(error as Error).message}`;
+    return `failed: ${printable((error as Error).message)}`;
   }
 }

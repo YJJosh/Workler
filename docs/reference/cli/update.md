@@ -24,7 +24,7 @@ For the [standalone binary](/guide/install#standalone-binary), `update` does wha
 
 ## npm package and source checkouts
 
-`update` never changes an npm install, which belongs to npm. When a newer version exists it prints the command to run and exits with status 1: `npm install -g workler@latest` for a global install, `npm install workler@latest` for a project dependency, and `git pull && npm run build` for a build from a Git checkout. `--check` works for every install; npm installs compare against the version on npm.
+`update` never changes an npm install, which belongs to npm. When a newer version exists it prints the command to run and exits with status 1: `npm install -g workler@latest` for a global install (`pnpm add -g`, `yarn global add` or `bun add -g` for those package managers' global installs), `npm install workler@latest` for a project dependency, and `git pull && npm run build` for a build from a Git checkout. `--check` works for every install; npm installs compare against the version on npm.
 
 ## New-version notice
 

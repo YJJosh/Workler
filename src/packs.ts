@@ -113,6 +113,15 @@ export function markClonePacks(main: string, workspace: string): void {
   try {
     const mainObjects = objectsDir(main);
     const workspaceObjects = objectsDir(workspace);
+    // A local clone links every file in objects/, so a maintenance.lock main held at that moment would block the
+    // clone's own maintenance and pack sharing for good; no Git process in the new clone can hold it yet.
+    if (workspaceObjects !== undefined && mainObjects !== undefined && !pathsReferToSameLocation(mainObjects, workspaceObjects)) {
+      try {
+        fs.rmSync(path.join(workspaceObjects, 'maintenance.lock'), { force: true });
+      } catch (_) {
+        // Pack marking below still runs; a lock left here only holds sharing back.
+      }
+    }
     if (mainObjects === undefined || workspaceObjects === undefined || pathsReferToSameLocation(mainObjects, workspaceObjects) ||
         cannotShare(main, mainObjects) !== undefined || cannotShare(workspace, workspaceObjects) !== undefined) {
       return;
@@ -350,8 +359,10 @@ function repackShared(workspace: string, keep: string[]): string | undefined {
     git(workspace, ['repack', '-A', '-d', '-q', '--no-write-bitmap-index', '--no-pack-kept-objects', ...keep.map((name) => `--keep-pack=${name}`)]);
     gitConfigUnset(workspace, PENDING_REPACK_KEY);
     return undefined;
-  } catch (_) {
-    return 'repack failed';
+  } catch (error) {
+    // The first line of Git's own error, without the command line in front of it.
+    const reason = (error as Error).message.split('\n')[0].replace(/^git repack\b.*? failed:? ?/, '').trim();
+    return reason ? `repack failed (${reason})` : 'repack failed';
   }
 }
 
