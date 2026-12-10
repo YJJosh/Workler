@@ -417,7 +417,8 @@ function validateRulePath(targetPath: string, lineNumber: number, column: number
   if (first === '.git' || /^git~\d+$/.test(first)) {
     parseError(lineNumber, column, rawLine, 'managing .git is not allowed', 'a path outside .git');
   }
-  const workspacesDir = WORKSPACES_DIR_NAMES.find((name) => name === first);
+  // WORKSP~1 and WORKTR~1 can be the 8.3 aliases of .workspaces and .worktrees.
+  const workspacesDir = WORKSPACES_DIR_NAMES.find((name) => name === first || new RegExp(`^${name.slice(1, 7)}~\\d+$`).test(first));
   if (workspacesDir !== undefined) {
     parseError(lineNumber, column, rawLine, `managing ${workspacesDir} is not allowed`, `a path outside ${workspacesDir}`);
   }

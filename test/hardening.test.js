@@ -40,6 +40,8 @@ test('invalid rule paths are config errors with file, line and column, before cl
     ['copy .git./config'],
     ['copy ".git /config"'],
     ['copy GIT~1/config'],
+    ['link WORKSP~1', /managing \.workspaces/],
+    ['copy worktr~2/x', /managing \.worktrees/],
     ['copy C:outside.txt'],
     ['copy notes.txt:stream'],
     ['copy .workspaces./x'],
