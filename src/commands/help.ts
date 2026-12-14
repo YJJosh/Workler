@@ -8,7 +8,7 @@ Usage:
   ${PACKAGE_NAME} help [command]
   ${PACKAGE_NAME} init
   ${PACKAGE_NAME} add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>]
-                 [--copy-links] [--force] [--no-setup] [--dry-run]
+                 [--copy-links] [--no-hardlinks] [--force] [--no-setup] [--dry-run]
   ${PACKAGE_NAME} apply [name[/<project>]] [--all] [--copy-links | --no-copy-links] [--force] [--dry-run]
   ${PACKAGE_NAME} setup [name[/<project>]]
   ${PACKAGE_NAME} list
@@ -22,8 +22,10 @@ Usage:
   ${PACKAGE_NAME} branch-sync
 
 Flags:
-  --copy-links     copy what "link" rules would symlink, so the workspace shares
-                   nothing; "apply --copy-links" converts existing links to copies
+  --copy-links     copy what "link" rules would symlink, so no link points back
+                   into main; "apply --copy-links" converts existing links to copies
+  --no-hardlinks   add only: copy Git objects instead of hardlinking main's, and
+                   never share packs with the workspace on fetch or sync
   --no-copy-links  apply only: go back to symlinks (existing copies need --force)
   --dry-run        print what would be copied/linked/replaced without changing anything
   --force          add/apply: replace destinations that already exist and differ

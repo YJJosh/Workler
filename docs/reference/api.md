@@ -125,7 +125,7 @@ checks those members too, without asking for `force`.
 ### `createWorkspace(root, options): CreateWorkspaceResult`
 
 Same semantics as [`workler add`](/reference/cli/add). `options`:
-`{ name, base?, branch?, checkout?, target?, force?, copyLinks?, setup?, setupStdout?, setupStdio?, onSetupOutput? }` with the exact `add` rules.
+`{ name, base?, branch?, checkout?, target?, force?, copyLinks?, hardlinks?, setup?, setupStdout?, setupStdio?, onSetupOutput? }` with the exact `add` rules.
 `checkout` is exclusive, while `base` and `branch` may be combined to create
 an explicitly named branch from an explicit start point; `name` alone creates
 a new branch from `HEAD`. Optional `onProgress(message)` and
@@ -159,6 +159,11 @@ with a sibling `target`.
 `copyLinks: true` is `add --copy-links`: `link` rules are applied as
 independent copies, and their results carry `copiedLink: true` while
 `action` stays `'link'`.
+
+`hardlinks: false` is `add --no-hardlinks`: the clone gets its own copy of
+every Git object, and the source records (`[workler-objects "<path>"]` in its
+Git config) that `fetch` and `sync` never share packs with it; see
+[Workspaces with their own objects](/guide/sync#workspaces-with-their-own-objects).
 
 A rule result's `action` is `'copy'`, `'link'` or `'seed'` (an exhaustive
 `switch` over it needs all three cases). A seed
