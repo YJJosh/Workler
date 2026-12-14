@@ -5,7 +5,7 @@ description: Create isolated workspaces (full local clones) of a git repository,
 
 # Workler
 
-Workler creates full local clones under `.workspaces/<name>` (`.worktrees/<name>` in projects that already have that folder) — **not** `git worktree`. Each clone has its own `HEAD`, index, local branches, and fetch state (multiple workspaces can sit on the same branch via `--checkout`), and with Portler its dev `@` volumes are isolated per clone rather than shared like linked git worktrees.
+Workler creates full local clones under `.workspaces/<name>` (`.worktrees/<name>` in projects that already have that folder). Each clone has its own `HEAD`, index, local branches and fetch state. Multiple workspaces can use the same branch via `--checkout`.
 
 An optional `.workler` at the project root holds `copy`/`link`/`seed` rules (quote paths with spaces or `#`; `seed` copies once, then the workspace owns it) and `setup` commands (e.g. `setup --if-missing node_modules pnpm install`); neither `workler init` nor `.workler` is required.
 
@@ -56,7 +56,7 @@ Full removal rules, limits, and PowerShell/cmd quoting notes: `reference/cli/rem
 ## Project groups & Portler
 
 - **Project groups:** a plain folder whose `.workler` lists `project <path>` lines. `workler add feat` clones every member into `.workspaces/feat/` in the same layout on branch `feat`; address one member as `<name>/<project path>` (e.g. `workler path feat/projects/api`). Each member keeps its own `.workler`.
-- **Portler:** each workspace gets its own ports (and isolated dev `@` volumes, above). Under `--prod`, a top-level `name:` shares volumes across all clones — pass a separate `--volume-set` before changing data. Add `setup portler setup` in `.workler` to run Portler setup in new workspaces.
+- **Portler:** each workspace gets its own ports and dev `@` volumes. With `worktrees.volumes: fork` (default where supported), `up` can seed them from the source checkout. Check the installed Portler's `guide/volumes` before changing data. Under `--prod`, a top-level `name:` shares volumes across clones. Use a separate `--volume-set` before changing data. Add `setup portler setup` in `.workler` to run Portler setup in new workspaces.
 
 ## Documentation
 
