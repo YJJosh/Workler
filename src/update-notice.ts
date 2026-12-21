@@ -13,7 +13,7 @@ const CHECK_TIMEOUT_MS = 5_000;
 export const UPDATE_CHECK_COMMAND = '__update-check';
 
 // Commands whose output is read by scripts or shells, or that are about versions anyway.
-const QUIET_COMMANDS = new Set([undefined, 'help', '-h', '--help', 'version', '-v', '--version', 'path', 'shell-init', 'update', UPDATE_CHECK_COMMAND]);
+const QUIET_COMMANDS = new Set([undefined, 'help', '-h', '--help', 'version', '-v', '--version', 'path', 'shell-init', 'api', 'update', UPDATE_CHECK_COMMAND]);
 
 interface UpdateCache {
   checkedAt?: number;

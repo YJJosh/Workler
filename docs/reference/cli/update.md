@@ -3,12 +3,13 @@
 Update Workler to the latest release, or check whether one exists.
 
 ```bash
-workler update [--check | --force]
+workler update [--check [--json] | --force]
 ```
 
 | Flag | Meaning |
 | --- | --- |
 | `--check` | Only report whether a newer version exists; exits 0 either way |
+| `--json` | With `--check`: print `{"current", "latest", "updateAvailable", "install"}`. `install` is `binary`, `npm`, `pnpm`, `yarn`, `bun`, `project`, `npx` or `source` |
 | `--force` | Reinstall even when this version is the latest (repairs a damaged binary) |
 
 ## Standalone binary

@@ -35,10 +35,11 @@ These operate on the main project **and every workspace** at once:
 | --- | --- |
 | [`workler shell-init`](/reference/cli/shell-init) | Print the `wcd` shell function |
 | [`workler update`](/reference/cli/update) | Update to the latest release, or check for one (`--check`) |
+| [`workler api`](/reference/cli/api) | One library operation for another program: JSON in, JSON out |
 | `workler help [command]` | Print the command overview and documentation link, or one command's help |
 | `workler --version` | Print the version and exit (also `-v`, `workler version`) |
 
-`--version` prints the bare version on one line (for example `0.2.2`), the way `npm --version` does, so it can be read by a script without stripping a prefix.
+`--version` prints the bare version on one line (for example `0.2.2`), the way `npm --version` does, so it can be read by a script without stripping a prefix. `workler version --json` prints `{"version", "api"}`, where `api` is the version of [`workler api`](/reference/cli/api).
 
 ## Shared flags
 

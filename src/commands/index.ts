@@ -1,4 +1,5 @@
 import { addCommand } from './add';
+import { apiCommand } from './api';
 import { applyCommand } from './apply';
 import { branchSyncCommand } from './branch-sync';
 import { fetchCommand } from './fetch';
@@ -42,6 +43,9 @@ export function runCommand(command: string | undefined, args: string[]): Promise
       break;
     case 'add':
       addCommand(args);
+      break;
+    case 'api':
+      apiCommand(args);
       break;
     case 'apply':
       applyCommand(args);
