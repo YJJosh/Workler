@@ -39,7 +39,7 @@ jobs:
 
       # The binary embeds this exact Node.js, so it comes from the pin, never from a range.
       - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: scripts/binary-node-version
           # A release build (a ref is given) restores no cache: any job on main can write one, and a restore can
