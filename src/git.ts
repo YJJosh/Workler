@@ -12,8 +12,9 @@ import { INCOMPLETE_ADD_KEY, WORKSPACES_DIR_NAMES } from './constants';
 export const NO_FSMONITOR = ['--no-optional-locks', '-c', 'core.fsmonitor=false'];
 
 // Set by Git for hooks and aliases, so a Workler started from one would act on the caller's repository instead of
-// the one `cwd` names.
+// the one `cwd` names. GIT_CONFIG points `git config` alone at another file, so Workler's reads would miss what fetch sees.
 const REPOSITORY_VARIABLES = new Set([
+  'GIT_CONFIG',
   'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
   'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_PREFIX', 'GIT_QUARANTINE_PATH', 'GIT_IMPLICIT_WORK_TREE', 'GIT_INTERNAL_SUPER_PREFIX',
   'GIT_GRAFT_FILE', 'GIT_SHALLOW_FILE', 'GIT_NO_REPLACE_OBJECTS', 'GIT_REPLACE_REF_BASE',
@@ -78,6 +79,12 @@ export function gitMaybe(repo: string | null, args: string[]): string | undefine
     return undefined;
   }
   return result.stdout?.trim() ?? '';
+}
+
+/** Runs a `git config` read and returns its exit status with the output: 1 means the key is not set. */
+export function gitConfigRead(repo: string, args: string[]): { status: number | null; stdout: string } {
+  const result = runGit(repo, ['config', ...args], 'quiet');
+  return { status: result.error ? null : result.status, stdout: result.stdout ?? '' };
 }
 
 /** For `-z` output, where edge whitespace belongs to a value (`" leading.txt"`). */
