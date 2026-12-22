@@ -123,6 +123,8 @@ test('update --check reports a newer release', async (t) => {
   const result = await runAsync(BIN ?? process.execPath, [...(BIN ? [] : [CLI]), 'update', '--check'], isolatedEnv(t, server));
   ok(result);
   assert.match(result.stdout, new RegExp(`workler 999\\.0\\.0 is available \\(you have ${VERSION.replace(/\./g, '\\.')}\\)`));
+  const json = ok(await runAsync(BIN ?? process.execPath, [...(BIN ? [] : [CLI]), 'update', '--check', '--json'], isolatedEnv(t, server)));
+  assert.deepStrictEqual(JSON.parse(json.stdout), { current: VERSION, latest: '999.0.0', updateAvailable: true, install: BIN ? 'binary' : 'source' });
 });
 
 // The swap itself needs a standalone binary: CI runs this against each one through WORKLER_TEST_BIN.

@@ -4,7 +4,7 @@ export function helpCommand(): void {
   console.log(`${PACKAGE_NAME} ${VERSION}
 
 Usage:
-  ${PACKAGE_NAME} --version
+  ${PACKAGE_NAME} --version | version --json
   ${PACKAGE_NAME} help [command]
   ${PACKAGE_NAME} init
   ${PACKAGE_NAME} add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>]
@@ -15,11 +15,12 @@ Usage:
   ${PACKAGE_NAME} path <name>[/<project>]
   ${PACKAGE_NAME} remove <name> [--target <path>] [--force]
   ${PACKAGE_NAME} shell-init
-  ${PACKAGE_NAME} update [--check | --force]
+  ${PACKAGE_NAME} update [--check [--json] | --force]
   ${PACKAGE_NAME} status
   ${PACKAGE_NAME} fetch
   ${PACKAGE_NAME} sync
   ${PACKAGE_NAME} branch-sync
+  ${PACKAGE_NAME} api
 
 Flags:
   --copy-links     copy what "link" rules would symlink, so the workspace shares

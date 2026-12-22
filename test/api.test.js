@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
-const { api, git, makeTempDir, makeRepo, makeRepoAt, makeProject } = require('./helpers');
+const { api, git, makeTempDir, makeRepo, makeRepoAt, makeProject, spawnCli } = require('./helpers');
 
 const RULES = 'copy .env\nlink node_modules\n';
 
@@ -268,4 +268,50 @@ test('removeWorkspace prints a name holding a newline, an escape sequence or a b
     },
   );
   assert.ok(fs.existsSync(ws.path));
+});
+
+function callApi(request) {
+  const result = spawnCli(['api'], { cwd: path.parse(__dirname).root, encoding: 'utf8', input: typeof request === 'string' ? request : JSON.stringify(request) });
+  return { status: result.status, reply: JSON.parse(result.stdout) };
+}
+
+test('workler api creates, lists, identifies and removes a workspace by JSON alone', (t) => {
+  const root = makeRepo(t, { workler: 'setup echo from-setup\n' });
+  // callApi parses all of stdout, so setup output printed there would fail it.
+  const created = callApi({ method: 'createWorkspace', args: [root, { name: 'feat' }] });
+  assert.strictEqual(created.status, 0);
+  assert.strictEqual(created.reply.value.branch, 'feat');
+  const clone = created.reply.value.path;
+
+  const listed = callApi({ method: 'listWorkspaces', args: [root] });
+  assert.deepStrictEqual(listed.reply.value.map((info) => info.name), ['main', 'feat']);
+  assert.strictEqual(callApi({ method: 'identifyWorkspace', args: [clone] }).reply.value.name, 'feat');
+  assert.deepStrictEqual(callApi({ method: 'identifyWorkspace', args: [root] }).reply, { ok: true, value: null });
+
+  fs.writeFileSync(path.join(clone, 'draft.txt'), 'unsaved\n');
+  const refused = callApi({ method: 'removeWorkspace', args: [root, 'feat'] });
+  assert.strictEqual(refused.status, 1);
+  assert.strictEqual(refused.reply.code, 'WORKSPACE_DIRTY');
+  assert.deepStrictEqual(refused.reply.details.entries, [{ path: 'draft.txt', kind: 'untracked' }]);
+  assert.ok(fs.existsSync(clone));
+
+  assert.strictEqual(callApi({ method: 'removeWorkspace', args: [root, 'feat', { force: true }] }).reply.ok, true);
+  assert.ok(!fs.existsSync(clone));
+});
+
+test('workler api returns the output of a failed setup command', (t) => {
+  const root = makeRepo(t, { workler: 'setup echo why-it-failed && exit 3\n' });
+  const { status, reply } = callApi({ method: 'createWorkspace', args: [root, { name: 'feat' }] });
+  assert.strictEqual(status, 1);
+  assert.strictEqual(reply.code, 'SETUP_COMMAND_FAILED');
+  assert.strictEqual(reply.details.exitCode, 3);
+  assert.match(reply.details.results[0].stdout, /why-it-failed/);
+});
+
+test('workler api refuses what is not one of its methods', () => {
+  for (const request of ['nope', { method: 'setupWorkspace', args: [] }, { method: 'constructor', args: [] }, { method: 'listWorkspaces' }]) {
+    const { status, reply } = callApi(request);
+    assert.strictEqual(status, 1);
+    assert.strictEqual(reply.code, 'INVALID_OPTIONS');
+  }
 });

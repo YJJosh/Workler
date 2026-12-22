@@ -96,6 +96,7 @@ export default defineConfig({
             { text: "workler branch-sync", link: "/reference/cli/branch-sync" },
             { text: "workler shell-init", link: "/reference/cli/shell-init" },
             { text: "workler update", link: "/reference/cli/update" },
+            { text: "workler api", link: "/reference/cli/api" },
           ],
         },
       ],
