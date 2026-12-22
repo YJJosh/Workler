@@ -33,9 +33,9 @@ Runs one library operation for another program. Reads a JSON request on stdin:
   {"method": "listWorkspaces", "args": ["/path/to/project"]}
 and prints one JSON reply:
   {"ok": true, "value": ...}
-  {"ok": false, "code": "WORKSPACE_DIRTY", "message": "..."}
-Exits 0 when the operation succeeded and 1 when it failed. "code" is null for
-a failure that is not one of Workler's own.
+  {"ok": false, "code": "WORKSPACE_DIRTY", "message": "...", "details": {...}}
+Exits 0 when the operation succeeded and 1 when it failed. "code" and
+"details" are null for a failure that is not one of Workler's own.
 
 Methods: ${Object.keys(METHODS).join(', ')}
 Their arguments and results are those of the library API. "${PACKAGE_NAME} version --json"
@@ -43,7 +43,7 @@ prints the API version a caller can check first.`);
     return;
   }
 
-  let reply: { ok: true; value: unknown } | { ok: false; code: string | null; message: string };
+  let reply: { ok: true; value: unknown } | { ok: false; code: string | null; message: string; details: unknown };
   try {
     const { method, args: methodArgs } = parseRequest(fs.readFileSync(0, 'utf8'));
     reply = { ok: true, value: METHODS[method](...(methodArgs as never[])) ?? null };
@@ -52,6 +52,7 @@ prints the API version a caller can check first.`);
       ok: false,
       code: error instanceof WorklerError ? error.code : null,
       message: error instanceof Error ? error.message : String(error),
+      details: (error instanceof WorklerError && error.details) || null,
     };
   }
   console.log(JSON.stringify(reply));

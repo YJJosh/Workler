@@ -10,10 +10,10 @@ The request is one JSON object on stdin, the reply one JSON line on stdout:
 
 ```json
 {"ok": true, "value": []}
-{"ok": false, "code": "WORKSPACE_DIRTY", "message": "..."}
+{"ok": false, "code": "WORKSPACE_DIRTY", "message": "...", "details": {"name": "feat", "entries": [{"path": "notes.txt", "kind": "untracked"}]}}
 ```
 
-`workler api` exits 0 when the operation succeeded and 1 when it failed. `code` is an error code of the [library API](/reference/api), or `null` for a failure that is not one of Workler's own. A request it cannot read is `INVALID_OPTIONS`.
+`workler api` exits 0 when the operation succeeded and 1 when it failed. `code` is an error code of the [library API](/reference/api), or `null` for a failure that is not one of Workler's own. `details` is that error's `details`, or `null`; for a failed setup command, `details.results` holds its output. A request it cannot read is `INVALID_OPTIONS`.
 
 | Method | Arguments |
 | --- | --- |

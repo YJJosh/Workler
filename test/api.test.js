@@ -292,10 +292,20 @@ test('workler api creates, lists, identifies and removes a workspace by JSON alo
   const refused = callApi({ method: 'removeWorkspace', args: [root, 'feat'] });
   assert.strictEqual(refused.status, 1);
   assert.strictEqual(refused.reply.code, 'WORKSPACE_DIRTY');
+  assert.deepStrictEqual(refused.reply.details.entries, [{ path: 'draft.txt', kind: 'untracked' }]);
   assert.ok(fs.existsSync(clone));
 
   assert.strictEqual(callApi({ method: 'removeWorkspace', args: [root, 'feat', { force: true }] }).reply.ok, true);
   assert.ok(!fs.existsSync(clone));
+});
+
+test('workler api returns the output of a failed setup command', (t) => {
+  const root = makeRepo(t, { workler: 'setup echo why-it-failed && exit 3\n' });
+  const { status, reply } = callApi({ method: 'createWorkspace', args: [root, { name: 'feat' }] });
+  assert.strictEqual(status, 1);
+  assert.strictEqual(reply.code, 'SETUP_COMMAND_FAILED');
+  assert.strictEqual(reply.details.exitCode, 3);
+  assert.match(reply.details.results[0].stdout, /why-it-failed/);
 });
 
 test('workler api refuses what is not one of its methods', () => {
