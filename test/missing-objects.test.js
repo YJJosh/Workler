@@ -153,3 +153,19 @@ test('add refuses a shallow partial clone that lacks older files, and works afte
   ok(runCli(root, 'add', 'x'));
   assertComplete(root, 'x', ['lib/code.txt', 'more.txt']);
 });
+
+test('add checks a shallow partial clone also on a branch without commits', (t) => {
+  const origin = makeOrigin(t);
+  git(origin, 'checkout', '-q', 'other');
+  const root = cloneOf(t, origin, '--depth', '2', '--filter=blob:none');
+  git(root, 'checkout', '-q', '--orphan', 'new');
+  refusal(root, { name: 'x' });
+});
+
+test('the message of add names the remote of the partial clone, whatever other config says', (t) => {
+  const root = cloneOf(t, makeOrigin(t), '--filter=blob:none', '--origin', 'upstream');
+  git(root, 'config', 'remote.other.promisor', 'no boolean');
+  git(root, 'config', 'remote.off.promisor', 'true');
+  git(root, 'config', '--add', 'remote.off.promisor', 'false');
+  assert.match(refusal(root, { name: 'x', base: 'upstream/other' }).message, /is a partial clone[\s\S]*--no-filter upstream`/);
+});

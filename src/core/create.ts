@@ -4,7 +4,7 @@ import { readConfig, readRules, readSetupCommands } from '../config';
 import { CONFIG_FILE, INCOMPLETE_ADD_KEY, PACKAGE_NAME, ROOT_REMOTE, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
 import { addLineIfMissing, assertInside, canonicalPath } from '../fs-utils';
-import { findGitTopLevel, git, gitConfigUnset, isGitTopLevel, isIncompleteAdd, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, isShallow, lacksObject, localBranchExists, missingObjects, promisorRemote, withoutDownloads } from '../git';
+import { findGitTopLevel, git, gitConfigUnset, isGitTopLevel, isIncompleteAdd, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, isShallow, lackedObjects, localBranchExists, missingObjects, promisorRemote, withoutDownloads } from '../git';
 import { CONFIG_COPY_HASH_KEY, configCopyHash, forProject, memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
 import { validateBranchName, validateNewWorkspaceName, validateStartRef, validateWorkspaceRefName } from '../names';
@@ -534,7 +534,7 @@ function createSingleLocked(
 
   let rules: ApplyRulesOutcome;
   try {
-    executeCheckout(plan.target, plan.checkout as CheckoutPlan, progress);
+    executeCheckout(root, plan.target, plan.checkout as CheckoutPlan, progress);
     configureWorkspace(root, plan.target, options.name);
     gitConfigUnset(plan.target, INCOMPLETE_ADD_KEY);
     if (options.copyLinks === true) {
@@ -713,7 +713,7 @@ function createMember(
 
   let rules: ApplyRulesOutcome;
   try {
-    executeCheckout(member.target, member.checkout, progress);
+    executeCheckout(member.root, member.target, member.checkout, progress);
     configureWorkspace(member.root, member.target, options.name);
     git(member.target, ['config', '--local', 'workler.group', canonicalPath(group)]);
     git(member.target, ['config', '--local', 'workler.groupProject', member.project]);
@@ -755,10 +755,10 @@ function assertCheckoutComplete(root: string, commit: string | undefined): void 
   const head = revParseCommit(root, 'HEAD');
   // The clone checks out the source's HEAD before the planned commit.
   const commits = [...new Set([head, commit])].filter((sha) => sha !== undefined);
-  if (commits.length === 0) {
+  const shallow = isShallow(root);
+  if (commits.length === 0 && !shallow) {
     return;
   }
-  const shallow = isShallow(root);
   // Git copies a complete repository as it is, but a shallow one object by object, with all its history.
   const cloned = [...(head === undefined ? [] : [head]), '--branches', '--tags'];
   const missing = missingObjects(root, shallow ? cloned : ['--no-walk', ...commits]);
@@ -897,7 +897,7 @@ function planExistingBranch(root: string, branch: string): CheckoutPlan | undefi
   return undefined;
 }
 
-function executeCheckout(repo: string, plan: CheckoutPlan, progress: (message: string) => void): void {
+function executeCheckout(root: string, repo: string, plan: CheckoutPlan, progress: (message: string) => void): void {
   if (plan.kind === 'checkout-branch') {
     const tracking = plan.upstream ? ` (tracking ${plan.upstream})` : '';
     progress(`checkout branch ${plan.branch}${tracking}`);
@@ -912,7 +912,9 @@ function executeCheckout(repo: string, plan: CheckoutPlan, progress: (message: s
     if (plan.upstream && plan.upstreamSha) {
       git(repo, ['config', `branch.${plan.branch}.remote`, 'origin']);
       git(repo, ['config', `branch.${plan.branch}.merge`, `refs/heads/${plan.upstream.slice('origin/'.length)}`]);
-      setOriginRef(repo, `refs/remotes/${plan.upstream}`, plan.upstreamSha);
+      if (!absentCommits(root, repo, [plan.upstreamSha]).has(plan.upstreamSha)) {
+        git(repo, ['update-ref', `refs/remotes/${plan.upstream}`, plan.upstreamSha]);
+      }
     } else {
       // Drop the local clone's synthetic origin tracking.
       gitMaybe(repo, ['config', '--unset-all', `branch.${plan.branch}.remote`]);
@@ -994,17 +996,9 @@ function configureWorkspace(root: string, target: string, name: string): void {
   setRemote(target, ROOT_REMOTE, canonicalRoot);
 }
 
-// False when the clone did not get the commit, as from a shallow repository; the next fetch brings such a branch.
-function setOriginRef(repo: string, ref: string, sha: string): boolean {
-  try {
-    git(repo, ['update-ref', ref, sha]);
-    return true;
-  } catch (error) {
-    if (lacksObject(repo, sha)) {
-      return false;
-    }
-    throw error;
-  }
+// Of these commits, the ones a clone of a shallow `root` did not get. The next fetch brings their branches.
+function absentCommits(root: string, target: string, shas: string[]): Set<string> {
+  return isShallow(root) ? withoutDownloads(() => lackedObjects(target, shas)) : new Set();
 }
 
 // Replaces the local clone's origin/* (made from the source's local branches)
@@ -1030,14 +1024,15 @@ function reconcileOriginRefs(root: string, target: string): void {
   }
   // origin/HEAD is symbolic and handled on its own.
   gitMaybe(target, ['update-ref', '--no-deref', '-d', `${prefix}HEAD`]);
-  const absent = new Set<string>();
+  const absent = absentCommits(root, target, [...desired.values()]);
   for (const [ref, sha] of desired) {
-    if (!setOriginRef(target, ref, sha)) {
-      absent.add(ref);
+    if (!absent.has(sha)) {
+      git(target, ['update-ref', ref, sha]);
     }
   }
   const rootHead = gitMaybe(root, ['symbolic-ref', '--quiet', `${prefix}HEAD`]);
-  if (rootHead && desired.has(rootHead) && !absent.has(rootHead)) {
+  const headSha = rootHead && desired.get(rootHead);
+  if (rootHead && headSha && !absent.has(headSha)) {
     git(target, ['symbolic-ref', `${prefix}HEAD`, rootHead]);
   }
 

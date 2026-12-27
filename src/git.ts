@@ -163,16 +163,18 @@ export function missingObjects(repo: string, revisions: string[]): number {
   return listed.split('\n').filter((line) => line.startsWith('?')).length;
 }
 
-/** Only a plain "missing" answer counts, not a failure of Git. */
-export function lacksObject(repo: string, sha: string): boolean {
-  return gitMaybeInput(repo, ['cat-file', '--batch-check'], `${sha}\n`)?.trim() === `${sha} missing`;
+/** The objects of `shas` the repository lacks. */
+export function lackedObjects(repo: string, shas: string[]): Set<string> {
+  const answers = shas.length === 0 ? '' : gitMaybeInput(repo, ['cat-file', '--batch-check'], `${shas.join('\n')}\n`) ?? '';
+  return new Set(answers.split('\n').filter((line) => line.endsWith(' missing')).map((line) => line.slice(0, -' missing'.length)));
 }
 
-/** The remote a partial clone gets its missing objects from. Undefined for any other repository. */
+/** The remote a partial clone gets its missing objects from, by the repository's own config. Undefined for any other. */
 export function promisorRemote(repo: string): string | undefined {
-  const promisors = gitMaybe(repo, ['config', '--bool', '--get-regexp', '^remote\\..*\\.promisor$'])?.split('\n') ?? [];
-  const entry = promisors.find((line) => line.endsWith(' true'));
-  return entry?.slice('remote.'.length, -'.promisor true'.length) ?? (gitMaybe(repo, ['config', '--get', 'extensions.partialClone']) || undefined);
+  const own = ['config', '--local', '--includes'];
+  const keys = gitMaybe(repo, [...own, '--name-only', '--get-regexp', '^remote\\..*\\.promisor$'])?.split('\n') ?? [];
+  const key = keys.find((name) => gitMaybe(repo, [...own, '--bool', '--get', name]) === 'true');
+  return key?.slice('remote.'.length, -'.promisor'.length) ?? (gitMaybe(repo, [...own, '--get', 'extensions.partialClone']) || undefined);
 }
 
 export function isShallow(repo: string): boolean {
