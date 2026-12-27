@@ -414,24 +414,29 @@ function unusedSubmoduleFolders(repo: string, managedPaths: readonly string[]): 
   }
   for (const link of links) {
     const dir = path.join(repo, ...link.split('/'));
-    let names: string[];
+    let used: boolean;
     try {
       if (!fs.lstatSync(dir).isDirectory()) {
         // `git status` shows a file or link in its place, except under a hiding index flag.
         if (!isManagedEntry(repo, link, false, managedPaths)) entries.push({ path: link, kind: 'hidden' });
         continue;
       }
-      names = fs.readdirSync(dir);
+      used = holdsFiles(dir);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if ((code === 'ENOENT' || code === 'ENOTDIR') && !undecodableOnPath(repo, link)) continue;
       return undefined;
     }
-    if (names.length > 0 && !isGitTopLevel(dir) && !isManagedEntry(repo, link, true, managedPaths)) {
+    if (used && !isGitTopLevel(dir) && !isManagedEntry(repo, link, true, managedPaths)) {
       entries.push({ path: `${link}/`, kind: 'untracked' });
     }
   }
   return entries;
+}
+
+// Empty folders are no data, as for `git status`.
+function holdsFiles(dir: string): boolean {
+  return fs.readdirSync(dir, { withFileTypes: true }).some((entry) => !entry.isDirectory() || holdsFiles(path.join(dir, entry.name)));
 }
 
 // Forward-slash paths of the submodules in the index. Undefined when Git fails.

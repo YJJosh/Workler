@@ -284,7 +284,8 @@ test('a submodule pinned below its remote branches is preserved when main has th
 
 test('remove refuses files in the folder of a submodule that is not checked out, and allows empty and managed ones', (t) => {
   const { root } = projectWithSubmodule(t);
-  api.createWorkspace(root, { name: 'empty' });
+  const { path: empty } = api.createWorkspace(root, { name: 'empty' });
+  fs.mkdirSync(path.join(empty, 'lib', 'cache', 'deep'), { recursive: true });
   assert.strictEqual(api.removeWorkspace(root, 'empty').name, 'empty');
 
   const { path: workspace } = api.createWorkspace(root, { name: 'notes' });
