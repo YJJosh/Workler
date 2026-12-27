@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { parseCommandArgs } from '../cli-utils';
 import { readRules } from '../config';
-import { CONFIG_FILE, MAIN_WORKSPACE_NAME, PACKAGE_NAME } from '../constants';
+import { CONFIG_FILE, MAIN_WORKSPACE_NAME, PACKAGE_NAME, UNREADABLE } from '../constants';
 import { WorklerError } from '../errors';
 import { inspectProject, lockRootsOf, lockRootsWithSourcesOf, mergeLockRoots, requireProject } from '../core/project';
 import type { ProjectInfo } from '../core/project';
@@ -29,8 +29,6 @@ interface ApplyFlags {
   // Undefined keeps the workspace's remembered mode.
   copyLinks?: boolean;
 }
-
-const UNREADABLE = 'broken: git cannot read this repository';
 
 type ApplyTarget =
   | { isRepo: true }
@@ -73,6 +71,10 @@ function applyWorkspace(info: ProjectInfo, workspace: Workspace, flags: ApplyFla
     const check = inspectMember(workspace.path, project);
     if (check.state !== 'clone') {
       console.log(`project ${project}: skipped (${notACloneReason(check, project)})`);
+      continue;
+    }
+    if (!isGitTopLevel(member)) {
+      console.log(`project ${project}: skipped (${UNREADABLE})`);
       continue;
     }
     cloned.push(member);
