@@ -4,7 +4,7 @@ import { readConfig, readRules, readSetupCommands } from '../config';
 import { CONFIG_FILE, INCOMPLETE_ADD_KEY, PACKAGE_NAME, ROOT_REMOTE, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
 import { addLineIfMissing, assertInside, canonicalPath } from '../fs-utils';
-import { findGitTopLevel, git, gitConfigUnset, isGitTopLevel, isIncompleteAdd, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, localBranchExists } from '../git';
+import { findGitTopLevel, git, gitConfigUnset, isGitTopLevel, isIncompleteAdd, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, isShallow, lackedObjects, localBranchExists, missingObjects, promisorRemote, withoutDownloads } from '../git';
 import { CONFIG_COPY_HASH_KEY, configCopyHash, forProject, memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
 import { validateBranchName, validateNewWorkspaceName, validateStartRef, validateWorkspaceRefName } from '../names';
@@ -364,6 +364,10 @@ function planLocked(root: string, options: CreateWorkspaceOptions): WorkspacePla
 }
 
 function planSingle(root: string, options: CreateWorkspaceOptions): { plan: WorkspacePlan; placed?: ResolvedTarget } {
+  return withoutDownloads(() => planSingleOffline(root, options));
+}
+
+function planSingleOffline(root: string, options: CreateWorkspaceOptions): { plan: WorkspacePlan; placed?: ResolvedTarget } {
   const placed = options.target === undefined ? undefined : resolveTarget(root, options.name, options.target);
   const target = placed === undefined ? workspaceTarget(root, options.name) : placed.path;
 
@@ -392,6 +396,10 @@ function planSingle(root: string, options: CreateWorkspaceOptions): { plan: Work
 
 // All-or-nothing: a problem in any member fails before anything is cloned.
 function planGroupLocked(root: string, projects: string[], options: CreateWorkspaceOptions): WorkspacePlan {
+  return withoutDownloads(() => planGroupOffline(root, projects, options));
+}
+
+function planGroupOffline(root: string, projects: string[], options: CreateWorkspaceOptions): WorkspacePlan {
   const target = workspaceTarget(root, options.name);
 
   applyRules(root, target, { force: options.force === true, copyLinks: options.copyLinks === true, dryRun: true });
@@ -526,7 +534,7 @@ function createSingleLocked(
 
   let rules: ApplyRulesOutcome;
   try {
-    executeCheckout(plan.target, plan.checkout as CheckoutPlan, progress);
+    executeCheckout(root, plan.target, plan.checkout as CheckoutPlan, progress);
     configureWorkspace(root, plan.target, options.name);
     gitConfigUnset(plan.target, INCOMPLETE_ADD_KEY);
     if (options.copyLinks === true) {
@@ -705,7 +713,7 @@ function createMember(
 
   let rules: ApplyRulesOutcome;
   try {
-    executeCheckout(member.target, member.checkout, progress);
+    executeCheckout(member.root, member.target, member.checkout, progress);
     configureWorkspace(member.root, member.target, options.name);
     git(member.target, ['config', '--local', 'workler.group', canonicalPath(group)]);
     git(member.target, ['config', '--local', 'workler.groupProject', member.project]);
@@ -738,7 +746,42 @@ function planCheckout(root: string, options: CreateWorkspaceOptions): CheckoutPl
   if (plan.kind === 'create-branch') {
     assertNoBranchPathClash(root, plan.branch);
   }
+  assertCheckoutComplete(root, plan.kind === 'create-branch' ? plan.startPoint : plan.sha);
   return plan;
+}
+
+// `git checkout` can succeed without the files whose content is missing. Downloading that content is up to the user.
+function assertCheckoutComplete(root: string, commit: string | undefined): void {
+  const head = revParseCommit(root, 'HEAD');
+  // The clone checks out the source's HEAD before the planned commit.
+  const commits = [...new Set([head, commit])].filter((sha) => sha !== undefined);
+  const shallow = isShallow(root);
+  if (commits.length === 0 && !shallow) {
+    return;
+  }
+  // Git copies a complete repository as it is, but a shallow one object by object, with all its history.
+  const cloned = [...(head === undefined ? [] : [head]), '--branches', '--tags'];
+  const missing = missingObjects(root, shallow ? cloned : ['--no-walk', ...commits]);
+  if (missing > 0) {
+    const promisor = promisorRemote(root);
+    throw new WorklerError(
+      'MISSING_OBJECTS',
+      `${root} ${promisor === undefined ? 'lacks' : 'is a partial clone and lacks'} ${missing} Git object${missing === 1 ? '' : 's'} ` +
+        'the workspace needs, so files would be missing in it\n' +
+        `run \`git fetch --refetch --no-filter ${promisor ?? 'origin'}\` there to download them, then try again. ` +
+        'If it fetches only some branches, add the name of the branch you need',
+      { root, missing },
+    );
+  }
+  // A clone of a shallow repository gets only what its HEAD, branches and tags reach.
+  if (commit !== undefined && shallow && git(root, ['--no-replace-objects', 'rev-list', '-1', commit, '--not', ...cloned, '--']) !== '') {
+    throw new WorklerError(
+      'MISSING_OBJECTS',
+      `${root} is a shallow clone, and no local branch or tag there holds commit ${commit}, so a clone of it would not get the commit\n` +
+        `run \`git branch <name> ${commit}\` or \`git fetch --unshallow\` there, then try again`,
+      { root, commit },
+    );
+  }
 }
 
 // The clone keeps the source's current branch; Git stores branches as files and folders, so `main/topic` cannot
@@ -854,7 +897,7 @@ function planExistingBranch(root: string, branch: string): CheckoutPlan | undefi
   return undefined;
 }
 
-function executeCheckout(repo: string, plan: CheckoutPlan, progress: (message: string) => void): void {
+function executeCheckout(root: string, repo: string, plan: CheckoutPlan, progress: (message: string) => void): void {
   if (plan.kind === 'checkout-branch') {
     const tracking = plan.upstream ? ` (tracking ${plan.upstream})` : '';
     progress(`checkout branch ${plan.branch}${tracking}`);
@@ -869,7 +912,9 @@ function executeCheckout(repo: string, plan: CheckoutPlan, progress: (message: s
     if (plan.upstream && plan.upstreamSha) {
       git(repo, ['config', `branch.${plan.branch}.remote`, 'origin']);
       git(repo, ['config', `branch.${plan.branch}.merge`, `refs/heads/${plan.upstream.slice('origin/'.length)}`]);
-      git(repo, ['update-ref', `refs/remotes/${plan.upstream}`, plan.upstreamSha]);
+      if (!absentCommits(root, repo, [plan.upstreamSha]).has(plan.upstreamSha)) {
+        git(repo, ['update-ref', `refs/remotes/${plan.upstream}`, plan.upstreamSha]);
+      }
     } else {
       // Drop the local clone's synthetic origin tracking.
       gitMaybe(repo, ['config', '--unset-all', `branch.${plan.branch}.remote`]);
@@ -951,6 +996,11 @@ function configureWorkspace(root: string, target: string, name: string): void {
   setRemote(target, ROOT_REMOTE, canonicalRoot);
 }
 
+// Of these commits, the ones a clone of a shallow `root` did not get. The next fetch brings their branches.
+function absentCommits(root: string, target: string, shas: string[]): Set<string> {
+  return isShallow(root) ? withoutDownloads(() => lackedObjects(target, shas)) : new Set();
+}
+
 // Replaces the local clone's origin/* (made from the source's local branches)
 // with the root's real origin refs, offline.
 function reconcileOriginRefs(root: string, target: string): void {
@@ -974,11 +1024,15 @@ function reconcileOriginRefs(root: string, target: string): void {
   }
   // origin/HEAD is symbolic and handled on its own.
   gitMaybe(target, ['update-ref', '--no-deref', '-d', `${prefix}HEAD`]);
+  const absent = absentCommits(root, target, [...desired.values()]);
   for (const [ref, sha] of desired) {
-    git(target, ['update-ref', ref, sha]);
+    if (!absent.has(sha)) {
+      git(target, ['update-ref', ref, sha]);
+    }
   }
   const rootHead = gitMaybe(root, ['symbolic-ref', '--quiet', `${prefix}HEAD`]);
-  if (rootHead && desired.has(rootHead)) {
+  const headSha = rootHead && desired.get(rootHead);
+  if (rootHead && headSha && !absent.has(headSha)) {
     git(target, ['symbolic-ref', `${prefix}HEAD`, rootHead]);
   }
 

@@ -50,7 +50,7 @@ The API and the CLI share the same core: `workler add` and
   `ROOT_NOT_FOUND`, `NOT_INITIALIZED`, `NOT_A_GIT_REPO`, `MAIN_WORKSPACE`,
   `WORKSPACE_EXISTS`, `WORKSPACE_NOT_FOUND`, `NOT_A_WORKSPACE`, `WORKSPACE_DIRTY`, `WORKSPACE_HISTORY`,
   `BRANCH_EXISTS`, `BAD_REF`, `INVALID_NAME`, `INVALID_OPTIONS`,
-  `CONFIG_INVALID`, `RULE_CONFLICT`, `SETUP_FAILED`, `SETUP_COMMAND_FAILED`,
+  `CONFIG_INVALID`, `RULE_CONFLICT`, `MISSING_OBJECTS`, `SETUP_FAILED`, `SETUP_COMMAND_FAILED`,
   and `LOCKED`.
 - **Workspaces live in `<root>/.workspaces/<name>`** — the same
   project-local layout the CLI uses, including nested workspaces (pass a
@@ -179,6 +179,11 @@ and `'mixed'` for some of each; `cloned` and `copied` count regular files, and
 only after the file system made one. `warnings` lists things worth a look that
 did not stop the rule, such as a copied Python virtual environment; see
 [Clones and copies](/guide/rules#clones-and-copies).
+
+A source that lacks Git objects the workspace needs (a partial clone, or a shallow
+clone for a commit only its remote branches hold) throws `MISSING_OBJECTS` before
+it clones; the message names the command that gets them.
+`planWorkspaceCreation` throws it too.
 
 `.workler` copy, link and seed rules are applied exactly as with the CLI, including
 conflict detection and `force` replacement. If configuring the clone fails

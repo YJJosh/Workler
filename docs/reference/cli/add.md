@@ -115,6 +115,13 @@ path   /path/to/root/.workspaces/feat
 
 If the source uses a linked Git directory (for example, a `git worktree` checkout), planning and creation warn that the offline removal-history proof does not support that layout. Creation is still allowed, but normal removal will report unknown history; use an independent source checkout when you need verified removal.
 
+`add` never downloads anything. When the source lacks content the workspace needs, it stops before it clones and names the command to run in the source:
+
+- **Partial clone** (`git clone --filter=...`) without the content of some files: `git fetch --refetch --no-filter origin` downloads all of it. If the source fetches only some branches, add the name of the branch you need.
+- **Shallow clone** (`git clone --depth ...`) and a commit that only a remote branch there holds: make a local branch for it, or run `git fetch --unshallow`. The workspace starts without the `origin/*` branches whose commits it did not get; the next `workler fetch` brings them.
+
+A sparse checkout in the source does not carry over: the workspace has every tracked file.
+
 A failure after cloning began leaves the partial workspace in place; `workler status` shows which member is missing and `workler remove <name> --force` removes it. A failing setup command leaves the complete workspace in place, names the member (`projects/api: setup command failed ...`), and stops the remaining commands; `workler setup <name>` re-runs them.
 
 ## Examples
