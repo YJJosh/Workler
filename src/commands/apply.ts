@@ -5,6 +5,7 @@ import { CONFIG_FILE, MAIN_WORKSPACE_NAME, PACKAGE_NAME } from '../constants';
 import { WorklerError } from '../errors';
 import { inspectProject, lockRootsOf, lockRootsWithSourcesOf, mergeLockRoots, requireProject } from '../core/project';
 import type { ProjectInfo } from '../core/project';
+import { isGitTopLevel } from '../git';
 import { inspectMember, memberPath, notACloneReason, requireDeclaredProject, sourceBrokenReason, splitWorkspaceAddress, workspaceProjects } from '../groups';
 import { withProjectLocks } from '../lock';
 import { applyRules } from '../rules';
@@ -29,6 +30,8 @@ interface ApplyFlags {
   copyLinks?: boolean;
 }
 
+const UNREADABLE = 'broken: git cannot read this repository';
+
 type ApplyTarget =
   | { isRepo: true }
   // A group workspace folder has no git config; its mode lives in the
@@ -37,6 +40,10 @@ type ApplyTarget =
 
 function applyAndPrint(root: string, workspacePath: string, flags: ApplyFlags, target: ApplyTarget): void {
   const { force, dryRun } = flags;
+  // Below a clone Git cannot read, `git config` would write to the project around it.
+  if (target.isRepo && !isGitTopLevel(workspacePath)) {
+    throw new Error(`${workspacePath} is ${UNREADABLE}`);
+  }
   const remembered = target.isRepo ? workspaceCopiesLinks(workspacePath) : groupWorkspaceCopiesLinks(target.members);
   const copyLinks = flags.copyLinks ?? remembered;
   // Record the mode before applying: rules are not one transaction, so a
@@ -177,6 +184,10 @@ workspace refreshes it from its parent; --all does every workspace.
       let conflicts = 0;
       for (const workspace of workspaces) {
         console.log(`applying ${workspace.name}`);
+        if (!info.isGroup && !isGitTopLevel(workspace.path)) {
+          console.log(`  skipped (${UNREADABLE})`);
+          continue;
+        }
         conflicts += continueAfterConflict(() => applyWorkspace(info, workspace, flags));
       }
       throwConflicts(conflicts);
