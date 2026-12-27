@@ -367,3 +367,33 @@ test('only repository config, a partial-clone filter or a promisor pack makes a 
     return () => fs.rmSync(promisorFile);
   }), /packs not shared: the workspace is a partial clone$/);
 });
+
+for (const extension of ['.pack', '.idx']) {
+  test(`fetch never replaces a workspace's own objects with a damaged ${extension} of main`, (t) => {
+    const { root, remote } = projectWithOrigin(t);
+    const ws = api.createWorkspace(root, { name: 'feat', setup: false }).path;
+    noAutoMaintenance(ws);
+    pushManyObjects(t, remote, 'batch1');
+    git(ws, 'fetch', '-q', 'origin');
+    // Main gets both batches in one pack, so the workspace holds batch1 only in a pack of its own.
+    pushManyObjects(t, remote, 'batch2');
+    const before = packs(root);
+    git(root, 'fetch', '-q', 'origin');
+    const [fresh] = packs(root).filter((pack) => !before.includes(pack));
+    const file = path.join(packDir(root), fresh.replace(/\.pack$/, extension));
+    const intact = fs.readFileSync(file);
+    const damaged = Buffer.from(intact);
+    damaged[Math.floor(damaged.length / 2)] ^= 0xff;
+    fs.rmSync(file);
+    fs.writeFileSync(file, damaged);
+
+    const result = runCli(root, 'fetch');
+    git(ws, 'fsck', '--full');
+    assert.match(result.stdout, /^feat\s.*packs not shared: main's pack [0-9a-f]{12} is damaged; run "git fsck" in main$/m);
+
+    fs.rmSync(file);
+    fs.writeFileSync(file, intact);
+    assert.match(ok(runCli(root, 'fetch')).stdout, /^feat\s.*shared 1 pack, /m);
+    git(ws, 'fsck', '--full');
+  });
+}

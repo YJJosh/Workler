@@ -1,5 +1,6 @@
 // Lets a workspace share the main project's Git packs through hardlinks instead of storing its own copies.
 // Each shared pack carries a Workler-marked .keep, so Git never rewrites it; see docs/guide/sync.md, "Shared packs".
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -391,7 +392,19 @@ function linkMainPacks(mainPacks: Pack[], workspacePackDir: string): PackShare {
       const target: Pack = { hash: pack.hash, dir: workspacePackDir };
       // A pack the workspace already has stays as it is: marking a pack a running repack has listed would let that
       // repack delete it. `add` marks clone-time hardlinks before anything else uses the clone.
-      if (!exists(packFile(target, 'pack')) && linkPack(pack, target)) {
+      if (exists(packFile(target, 'pack'))) {
+        continue;
+      }
+      // Only before the first link: the repack that follows drops the workspace's own copies of what the pack holds.
+      const intact = isIntact(pack);
+      if (intact === undefined) {
+        continue;
+      }
+      if (!intact) {
+        result.note = `main's pack ${pack.hash.slice(0, 12)} is damaged; run "git fsck" in main`;
+        continue;
+      }
+      if (linkPack(pack, target)) {
         result.shared++;
         result.bytes += fs.statSync(packFile(target, 'pack')).size;
       }
@@ -412,6 +425,53 @@ function unmarkedLinks(mainPacks: Pack[], workspacePackDir: string): string[] {
       return !exists(packFile(target, 'keep')) && sameFile(packFile(pack, 'pack'), packFile(target, 'pack'));
     })
     .map((pack) => `pack-${pack.hash}.pack`);
+}
+
+// A pack ends in the hash of everything before it. So do its .idx and .rev, right after a copy of the pack's hash.
+// Undefined when main deleted the pack meanwhile. One command checks a pack once, however many workspaces take it.
+function isIntact(pack: Pack): boolean | undefined {
+  const file = packFile(pack, 'pack');
+  let intact = checkedPacks.get(file);
+  if (intact === undefined) {
+    try {
+      const packHash = trailingHash(pack, 'pack');
+      intact = packHash !== undefined && ['idx', ...(exists(packFile(pack, 'rev')) ? ['rev'] : [])].every((extension) => {
+        const hash = trailingHash(pack, extension);
+        return hash !== undefined && hash.previous.equals(packHash.own);
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return undefined;
+      }
+      throw error;
+    }
+    checkedPacks.set(file, intact);
+  }
+  return intact;
+}
+
+const checkedPacks = new Map<string, boolean>();
+
+// The file's last hash when it matches the content before it, and the bytes in front of that. Throws when the file cannot be read.
+function trailingHash(pack: Pack, extension: string): { own: Buffer; previous: Buffer } | undefined {
+  const length = pack.hash.length / 2;
+  const digest = crypto.createHash(length === 20 ? 'sha1' : 'sha256');
+  const chunk = Buffer.allocUnsafe(4 * 1024 * 1024);
+  let tail = Buffer.alloc(0);
+  const fd = fs.openSync(packFile(pack, extension), 'r');
+  try {
+    for (let read = fs.readSync(fd, chunk); read > 0; read = fs.readSync(fd, chunk)) {
+      const pending = Buffer.concat([tail, chunk.subarray(0, read)]);
+      const end = Math.max(0, pending.length - 2 * length);
+      digest.update(pending.subarray(0, end));
+      tail = pending.subarray(end);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  const previous = tail.subarray(0, -length);
+  const own = tail.subarray(-length);
+  return digest.update(previous).digest().equals(own) ? { own, previous } : undefined;
 }
 
 // .keep first, since Git up to 2.42 lists packs by their .pack and deletes unkept ones it folded; .idx last, since newer
