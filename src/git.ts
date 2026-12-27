@@ -220,8 +220,8 @@ export interface LocalDataEntry {
 
 /**
  * Remove's data-loss guard: tracked/staged changes and untracked or ignored entries (a hand-made .env counts),
- * changes hidden by skip-worktree or assume-unchanged, linked worktrees, and the same inside every initialized
- * submodule, except `managedPaths` (forward-slash, relative to `repo`) and an empty workspaces folder left by the lock.
+ * changes hidden by skip-worktree or assume-unchanged, files in the folder of a submodule that is not checked out,
+ * linked worktrees, and the same inside every initialized submodule, except `managedPaths` (forward-slash, relative to `repo`) and an empty workspaces folder left by the lock.
  * Stops after `limit` entries. Undefined when Git fails, which must never read as clean.
  */
 export function gitWorkTreeLocalData(repo: string, managedPaths: readonly string[] = [], limit = Infinity): LocalDataEntry[] | undefined {
@@ -239,7 +239,7 @@ export function gitWorkTreeLocalData(repo: string, managedPaths: readonly string
   if (!add(statusLocalData(repo, managedPaths, limit)) || entries.length >= limit) {
     return entries.length >= limit ? entries : undefined;
   }
-  if (!add(hiddenChanges(repo)) || !add(linkedWorktrees(repo))) {
+  if (!add(hiddenChanges(repo)) || !add(unusedSubmoduleFolders(repo, managedPaths)) || !add(linkedWorktrees(repo))) {
     return undefined;
   }
   const modules = submoduleRepositories(repo);
@@ -258,7 +258,8 @@ export function gitWorkTreeLocalData(repo: string, managedPaths: readonly string
     const managed = managedPaths.flatMap((managed) => (managed.startsWith(`${prefix}/`) ? [managed.slice(prefix.length + 1)] : []));
     if (
       !add(statusLocalData(module.workTree, managed, limit), prefix) ||
-      !add(hiddenChanges(module.workTree), prefix)
+      !add(hiddenChanges(module.workTree), prefix) ||
+      !add(unusedSubmoduleFolders(module.workTree, managed), prefix)
     ) {
       return undefined;
     }
@@ -404,6 +405,37 @@ function hiddenChanges(repo: string): LocalDataEntry[] | undefined {
   return entries;
 }
 
+// `git status` never looks into the folder of a submodule that is not checked out.
+function unusedSubmoduleFolders(repo: string, managedPaths: readonly string[]): LocalDataEntry[] | undefined {
+  const entries: LocalDataEntry[] = [];
+  const links = submodulePaths(repo);
+  if (links === undefined) {
+    return undefined;
+  }
+  for (const link of links) {
+    const dir = path.join(repo, ...link.split('/'));
+    let names: string[];
+    try {
+      // A file or link in its place is a change `git status` does show.
+      names = fs.lstatSync(dir).isDirectory() ? fs.readdirSync(dir) : [];
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if ((code === 'ENOENT' || code === 'ENOTDIR') && !undecodableOnPath(repo, link)) continue;
+      return undefined;
+    }
+    if (names.length > 0 && !isGitTopLevel(dir) && !isManagedEntry(repo, link, true, managedPaths)) {
+      entries.push({ path: `${link}/`, kind: 'untracked' });
+    }
+  }
+  return entries;
+}
+
+// Forward-slash paths of the submodules in the index. Undefined when Git fails.
+function submodulePaths(workTree: string): string[] | undefined {
+  const listed = gitMaybeUntrimmed(workTree, [...NO_FSMONITOR, 'ls-files', '-s', '-z']);
+  return listed?.split('\0').flatMap((entry) => /^160000 [0-9a-f]+ \d\t([\s\S]+)$/.exec(entry)?.[1] ?? []);
+}
+
 // Linked `git worktree`s keep their HEAD and index inside the repository's Git folder, so deleting it breaks them. Only
 // one Git marks prunable (its folder is gone and it is not locked, as one on an unmounted drive would be) holds nothing.
 function linkedWorktrees(cwd: string, gitDir?: string): LocalDataEntry[] | undefined {
@@ -489,14 +521,12 @@ export function submoduleRepositories(repoInput: string): SubmoduleRepository[] 
   };
   // Gitlinks whose folder holds its own .git directory (cloned in place, or by Git before 1.7.8) are in no modules folder.
   const visitEmbedded = (workTree: string): boolean => {
-    const listed = gitMaybeUntrimmed(workTree, [...NO_FSMONITOR, 'ls-files', '-s', '-z']);
-    if (listed === undefined) {
+    const links = submodulePaths(workTree);
+    if (links === undefined) {
       return false;
     }
-    for (const entry of listed.split('\0')) {
-      const match = /^160000 [0-9a-f]+ \d\t([\s\S]+)$/.exec(entry);
-      if (match === null) continue;
-      const moduleTree = path.join(workTree, ...match[1].split('/'));
+    for (const link of links) {
+      const moduleTree = path.join(workTree, ...link.split('/'));
       let dotGit: fs.Stats;
       try {
         dotGit = fs.lstatSync(path.join(moduleTree, '.git'));

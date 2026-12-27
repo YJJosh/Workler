@@ -281,3 +281,37 @@ test('a submodule pinned below its remote branches is preserved when main has th
   initSubmodules(workspace.path);
   assert.strictEqual(api.removeWorkspace(root, 'pinned').name, 'pinned');
 });
+
+test('remove refuses files in the folder of a submodule that is not checked out, and allows empty and managed ones', (t) => {
+  const { root } = projectWithSubmodule(t);
+  api.createWorkspace(root, { name: 'empty' });
+  assert.strictEqual(api.removeWorkspace(root, 'empty').name, 'empty');
+
+  const { path: workspace } = api.createWorkspace(root, { name: 'notes' });
+  fs.writeFileSync(path.join(workspace, 'lib', 'notes.txt'), 'only here\n');
+  assert.strictEqual(git(workspace, 'status', '--porcelain', '--ignored'), '', 'git status does not show it');
+  assertRefused(root, 'notes', 'WORKSPACE_DIRTY', /untracked: lib\//);
+  assert.strictEqual(api.listWorkspaces(root).find((entry) => entry.name === 'notes').clean, false);
+  // A .git folder that is no repository must not make Git answer for the workspace around it.
+  fs.mkdirSync(path.join(workspace, 'lib', '.git'));
+  assertRefused(root, 'notes', 'WORKSPACE_DIRTY', /lib|git status failed/);
+
+  fs.writeFileSync(path.join(root, 'lib', 'local.cfg'), 'managed\n');
+  fs.writeFileSync(path.join(root, '.workler'), 'copy lib/local.cfg\n');
+  const managed = api.createWorkspace(root, { name: 'managed' }).path;
+  assert.ok(fs.existsSync(path.join(managed, 'lib', 'local.cfg')));
+  assert.strictEqual(api.removeWorkspace(root, 'managed').name, 'managed');
+});
+
+test('remove refuses files in an unused submodule folder inside a checked-out submodule', (t) => {
+  const inner = makeRepo(t, { includeWorkler: false });
+  const { root, sub } = projectWithSubmodule(t);
+  git(sub, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, 'deep');
+  git(sub, 'commit', '-qm', 'nested submodule');
+  git(path.join(root, 'lib'), 'pull', '-q');
+  git(root, 'commit', '-qam', 'move lib');
+  const { path: workspace } = api.createWorkspace(root, { name: 'nested' });
+  initSubmodules(workspace);
+  fs.writeFileSync(path.join(workspace, 'lib', 'deep', 'notes.txt'), 'only here\n');
+  assertRefused(root, 'nested', 'WORKSPACE_DIRTY', /untracked: lib\/deep\//);
+});
