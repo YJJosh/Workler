@@ -11,9 +11,8 @@ import { listSyncTargets, targetDisplay } from '../multi-git';
 import { findWorklerRoot } from '../workspaces';
 import type { SyncTarget } from '../multi-git';
 
-// Without --no-tags Git copies every tag that points into the branches. --no-prune-tags overrides fetch.pruneTags, which
-// deletes the tags the other side lacks, the empty --refmap keeps configured refspecs out of the fetch, and a fetch in
-// submodules would prune by theirs.
+// Only the given refspecs count: no tags copied or pruned (fetch.pruneTags), no configured refspecs (--refmap=), and no
+// fetch in submodules, which would prune by theirs.
 const BRANCHES_ONLY = ['--prune', '--no-tags', '--no-prune-tags', '--no-recurse-submodules', '--refmap='];
 
 interface RootBranch {
