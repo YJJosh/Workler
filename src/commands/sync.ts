@@ -128,8 +128,10 @@ function syncTarget(target: SyncTarget): SyncResult {
   }
 
   try {
-    // Git's merge replaces an ignored file (a copied .env, say) that upstream starts tracking unless told not to.
-    git(target.path, ['merge', '--ff-only', '--no-overwrite-ignore', '@{upstream}']);
+    // Keeps ignored files (a copied .env, say) that upstream starts tracking, and overrides branch.<name>.mergeOptions.
+    // `-c` cannot name a branch with "=" in it, so --no-squash is given as well.
+    const options = head.branch.includes('=') ? {} : { [`branch.${head.branch}.mergeOptions`]: '' };
+    git(target.path, ['merge', '--ff-only', '--no-squash', '--no-overwrite-ignore', '@{upstream}'], options);
     return {
       line: `fast-forwarded ${head.branch} (${counts.behind} commit${counts.behind === 1 ? '' : 's'})`,
       failed: false,

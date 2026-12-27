@@ -11,6 +11,10 @@ import { listSyncTargets, targetDisplay } from '../multi-git';
 import { findWorklerRoot } from '../workspaces';
 import type { SyncTarget } from '../multi-git';
 
+// Only the given refspecs count: no tags copied or pruned (fetch.pruneTags), no configured refspecs (--refmap=), and no
+// fetch in submodules, which would prune by theirs.
+const BRANCHES_ONLY = ['--prune', '--no-tags', '--no-prune-tags', '--no-recurse-submodules', '--refmap='];
+
 interface RootBranch {
   branch: string;
   sha: string;
@@ -169,7 +173,8 @@ function pruneRemovedWorkspaceRefs(root: string, current: Set<string>, namespace
   for (const [workspace, refs] of stale) {
     try {
       for (const ref of refs) {
-        git(root, ['update-ref', '-d', ref]);
+        // --no-deref: a symbolic ref goes itself, not the branch it names.
+        git(root, ['update-ref', '--no-deref', '-d', ref]);
       }
       console.log(`  ${label}pruned ${namespace}/${workspace}/ (workspace removed)`);
     } catch (error) {
@@ -194,8 +199,7 @@ function listLocalBranches(repo: string): RootBranch[] {
 function syncWorkspaceBranches(root: string, target: SyncTarget, rootBranches: RootBranch[]): number {
   ensureRootRemote(target.path, root);
 
-  // --no-tags: branch-sync moves branches only; Git would otherwise copy every tag that points into them.
-  git(target.path, ['fetch', '--prune', '--no-tags', ROOT_REMOTE]);
+  git(target.path, ['fetch', ...BRANCHES_ONLY, ROOT_REMOTE, `+refs/heads/*:refs/remotes/${ROOT_REMOTE}/*`]);
 
   if (rootBranches.length === 0) {
     console.log('  (root has no local branches)');
@@ -276,6 +280,10 @@ function syncBranch(repo: string, rootBranch: RootBranch, checkedOut: Set<string
     return 'skipped (checked out)';
   }
 
+  if (gitMaybe(repo, ['symbolic-ref', '--quiet', `refs/heads/${branch}`]) !== undefined) {
+    // Moving it would move the ref it names, which may be checked out or a tag.
+    return localSha === sha ? 'up-to-date' : 'skipped (symbolic ref)';
+  }
   if (localSha === undefined) {
     try {
       // update-ref, not `git branch`, which would read a branch named `-m` as an option. The empty old value
@@ -308,7 +316,7 @@ function mirrorIntoRoot(root: string, target: SyncTarget, namespace: string): st
     return `skipped (broken: ${target.broken})`;
   }
   try {
-    git(root, ['fetch', '--prune', '--no-tags', target.path, `+refs/heads/*:${namespace}/${target.name}/*`]);
+    git(root, ['fetch', ...BRANCHES_ONLY, target.path, `+refs/heads/*:${namespace}/${target.name}/*`]);
     const refs = git(root, ['for-each-ref', '--format=%(refname)', `${namespace}/${target.name}`]);
     const count = refs ? refs.split('\n').length : 0;
     return `${count} branch${count === 1 ? '' : 'es'} -> ${namespace}/${target.name}/`;

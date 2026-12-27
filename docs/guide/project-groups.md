@@ -148,4 +148,4 @@ git -C "$(workler path main/tools)" log -1
 - The root is a plain folder. A group that is itself a repository is not supported.
 - Projects are listed explicitly, one `project` line each; there are no globs.
 - Every member gets the same branch options; a workspace with only some of the projects is not supported.
-- Branch mirrors are keyed by the group folder's path. After moving or renaming the group folder, the old mirrors stay in each source repository until you delete them (`git for-each-ref refs/workler-group/` shows them).
+- Branch mirrors are keyed by the group folder's path. After moving or renaming the group folder, the old mirrors stay in each source repository until you delete them (`git for-each-ref refs/workler-group/` shows them). The same holds for a repository you take out of the group: `branch-sync` no longer visits it.

@@ -183,3 +183,78 @@ test('fetch, sync and branch-sync never print a folder name with control charact
   fs.renameSync(path.join(root, '.workspaces', 'esc\x1b[31mred'), path.join(root, '.workspaces', 'x\n  forged  fast-forwarded'));
   assert.doesNotMatch(runCli(root, 'branch-sync').stdout, /^ {2}forged/m);
 });
+
+for (const setting of ['fetch.pruneTags', 'remote.workler-root.pruneTags', 'remote.workler-root.fetch']) {
+  test(`branch-sync leaves the tags on both sides alone with ${setting} set`, (t) => {
+    const root = makeProject(t);
+    const workspace = api.createWorkspace(root, { name: 'tags' }).path;
+    git(root, 'tag', 'root-only');
+    git(workspace, 'tag', 'workspace-only');
+    for (const repo of [root, workspace]) {
+      git(repo, 'config', '--add', setting, setting.endsWith('.fetch') ? '+refs/tags/*:refs/tags/*' : 'true');
+    }
+    ok(runCli(root, 'branch-sync'));
+    assert.strictEqual(git(root, 'tag', '--list'), 'root-only');
+    assert.strictEqual(git(workspace, 'tag', '--list'), 'workspace-only');
+    assert.strictEqual(git(workspace, 'rev-parse', 'refs/remotes/workler-root/main'), git(root, 'rev-parse', 'main'));
+  });
+}
+
+test('branch-sync prunes a symbolic mirror without deleting the branch it names', (t) => {
+  const root = makeProject(t);
+  git(root, 'branch', 'keep');
+  git(root, 'symbolic-ref', 'refs/workler/removed/alias', 'refs/heads/keep');
+  ok(runCli(root, 'branch-sync'));
+  assert.strictEqual(git(root, 'rev-parse', 'refs/heads/keep'), git(root, 'rev-parse', 'HEAD'));
+  assert.strictEqual(git(root, 'for-each-ref', 'refs/workler/removed'), '');
+});
+
+test('sync fast-forwards a branch whose merge options ask for a squash', (t) => {
+  const root = makeProject(t);
+  const remote = addOrigin(t, root);
+  const workspace = api.createWorkspace(root, { name: 'squash', checkout: 'main' }).path;
+  git(workspace, 'config', 'branch.main.mergeOptions', '--squash');
+  pushFromElsewhere(t, remote, 'new.txt', 'new\n');
+  ok(runCli(root, 'sync'));
+  assert.strictEqual(git(workspace, 'rev-parse', 'HEAD'), git(workspace, 'rev-parse', 'origin/main'));
+  assert.strictEqual(git(workspace, 'status', '--porcelain'), '');
+});
+
+test('sync fast-forwards a branch whose merge options name another strategy', (t) => {
+  const root = makeProject(t);
+  const remote = addOrigin(t, root);
+  const workspace = api.createWorkspace(root, { name: 'ours', checkout: 'main' }).path;
+  git(workspace, 'config', 'branch.main.mergeOptions', '-s ours');
+  pushFromElsewhere(t, remote, 'new.txt', 'new\n');
+  ok(runCli(root, 'sync'));
+  assert.strictEqual(git(workspace, 'rev-parse', 'HEAD'), git(workspace, 'rev-parse', 'origin/main'));
+});
+
+test('branch-sync leaves symbolic branches and the tags of submodules alone', (t) => {
+  const root = makeProject(t);
+  const inner = makeProject(t);
+  git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, 'lib');
+  git(root, 'commit', '-qm', 'submodule');
+  git(root, 'branch', 'alias');
+  git(root, 'branch', 'release');
+  const workspace = api.createWorkspace(root, { name: 'symbolic', checkout: 'main' }).path;
+  git(workspace, '-c', 'protocol.file.allow=always', 'submodule', 'update', '-q', '--init');
+  const lib = path.join(workspace, 'lib');
+  git(lib, 'tag', 'local-only');
+  git(lib, 'config', '--add', 'remote.origin.fetch', '+refs/tags/*:refs/tags/*');
+  git(workspace, 'config', 'fetch.recurseSubmodules', 'true');
+  git(workspace, 'config', 'protocol.file.allow', 'always');
+  git(workspace, 'tag', 'v1');
+  git(workspace, 'symbolic-ref', 'refs/heads/alias', 'refs/heads/main');
+  git(workspace, 'symbolic-ref', 'refs/heads/release', 'refs/tags/v1');
+  const before = git(workspace, 'rev-parse', 'HEAD');
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'newer');
+  git(root, 'branch', '-f', 'alias');
+  git(root, 'branch', '-f', 'release');
+
+  const { stdout } = ok(runCli(root, 'branch-sync'));
+  assert.match(stdout, /alias\s+skipped \(symbolic ref\)/);
+  assert.strictEqual(git(workspace, 'rev-parse', 'HEAD'), before);
+  assert.strictEqual(git(workspace, 'rev-parse', 'v1'), before);
+  assert.strictEqual(git(lib, 'tag', '--list'), 'local-only');
+});
