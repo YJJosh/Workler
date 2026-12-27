@@ -1,5 +1,6 @@
 // Lets a workspace share the main project's Git packs through hardlinks instead of storing its own copies.
 // Each shared pack carries a Workler-marked .keep, so Git never rewrites it; see docs/guide/sync.md, "Shared packs".
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -391,7 +392,19 @@ function linkMainPacks(mainPacks: Pack[], workspacePackDir: string): PackShare {
       const target: Pack = { hash: pack.hash, dir: workspacePackDir };
       // A pack the workspace already has stays as it is: marking a pack a running repack has listed would let that
       // repack delete it. `add` marks clone-time hardlinks before anything else uses the clone.
-      if (!exists(packFile(target, 'pack')) && linkPack(pack, target)) {
+      if (exists(packFile(target, 'pack'))) {
+        continue;
+      }
+      // Only before the first link: the repack that follows drops the workspace's own copies of what the pack holds.
+      const intact = isIntact(pack);
+      if (intact === undefined) {
+        continue;
+      }
+      if (!intact) {
+        result.note = `main's pack ${pack.hash.slice(0, 12)} is damaged; run "git fsck" in main`;
+        continue;
+      }
+      if (linkPack(pack, target)) {
         result.shared++;
         result.bytes += fs.statSync(packFile(target, 'pack')).size;
       }
@@ -412,6 +425,61 @@ function unmarkedLinks(mainPacks: Pack[], workspacePackDir: string): string[] {
       return !exists(packFile(target, 'keep')) && sameFile(packFile(pack, 'pack'), packFile(target, 'pack'));
     })
     .map((pack) => `pack-${pack.hash}.pack`);
+}
+
+// A pack ends in the hash of everything before it. So do its .idx and .rev, right after a copy of the pack's hash.
+// Undefined when main deleted the pack meanwhile. One command checks a pack once, however many workspaces take it.
+function isIntact(pack: Pack): boolean | undefined {
+  try {
+    const extensions = ['pack', 'idx', ...(exists(packFile(pack, 'rev')) ? ['rev'] : [])];
+    // The files, not only their paths: a repack can put others there. No ctime, which a hardlink changes.
+    const key = extensions.map((extension) => {
+      const file = packFile(pack, extension);
+      const { ino, size, mtimeMs } = fs.statSync(file);
+      return `${file} ${ino} ${size} ${mtimeMs}`;
+    }).join('\n');
+    let intact = checkedPacks.get(key);
+    if (intact === undefined) {
+      const [packHash, ...others] = extensions.map((extension) => trailingHash(pack, extension));
+      intact = packHash !== undefined && others.every((hash) => hash !== undefined && hash.previous.equals(packHash.own));
+      checkedPacks.set(key, intact);
+    }
+    return intact;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+const checkedPacks = new Map<string, boolean>();
+
+// The file's last hash when it matches the content before it, and the bytes in front of that. Throws when the file cannot be read.
+function trailingHash(pack: Pack, extension: string): { own: Buffer; previous: Buffer } | undefined {
+  const length = pack.hash.length / 2;
+  const digest = crypto.createHash(length === 20 ? 'sha1' : 'sha256');
+  // The bytes not hashed yet stay at the front of the buffer.
+  const buffer = Buffer.allocUnsafe(4 * 1024 * 1024);
+  let kept = 0;
+  const fd = fs.openSync(packFile(pack, extension), 'r');
+  try {
+    for (;;) {
+      const read = fs.readSync(fd, buffer, kept, buffer.length - kept, null);
+      if (read === 0) break;
+      const filled = kept + read;
+      const end = Math.max(0, filled - 2 * length);
+      digest.update(buffer.subarray(0, end));
+      buffer.copyWithin(0, end, filled);
+      kept = filled - end;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  const tail = buffer.subarray(0, kept);
+  const previous = tail.subarray(0, -length);
+  const own = tail.subarray(-length);
+  return digest.update(previous).digest().equals(own) ? { own, previous } : undefined;
 }
 
 // .keep first, since Git up to 2.42 lists packs by their .pack and deletes unkept ones it folded; .idx last, since newer
