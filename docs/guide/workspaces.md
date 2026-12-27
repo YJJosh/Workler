@@ -9,7 +9,7 @@ Older Workler versions kept workspaces in `.worktrees/`. A project that already 
 ## Creating workspaces
 
 ```bash
-workler add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>] [--copy-links] [--no-setup] [--force] [--dry-run]
+workler add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>] [--copy-links] [--no-hardlinks] [--no-setup] [--force] [--dry-run]
 ```
 
 `add` clones the main project into `.workspaces/<name>` (a fast local clone), sets up the branch you asked for, and applies the [copy, link and seed rules](/guide/rules).

@@ -35,6 +35,9 @@ function cloningDisabled(): boolean {
   return value !== undefined && value !== '' && value !== '0';
 }
 
+// A single file up to this size is copied on macOS rather than cloned.
+const SMALL_FILE_BYTES = 1024 * 1024;
+
 // Linux FICLONE and libuv report these when the file system or the pair of locations cannot share blocks.
 const CANNOT_CLONE = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'EINVAL', 'ENOSYS', 'ENOTTY']);
 
@@ -51,6 +54,11 @@ export function copyTree(source: string, destination: string): TreeCopy {
     return walkCopy(source, destination, disabled);
   }
   if (process.platform === 'darwin') {
+    // Starting osascript takes ~25 ms, far longer than copying a small file or remaking a link.
+    const stat = fs.lstatSync(source);
+    if (stat.isSymbolicLink() || (stat.isFile() && stat.size <= SMALL_FILE_BYTES)) {
+      return walkCopy(source, destination, stat.isFile() ? 'small file' : undefined);
+    }
     const failure = cloneWithClonefile(source, destination);
     if (failure === undefined) {
       const scan = restoreFolderTimes(source, destination);

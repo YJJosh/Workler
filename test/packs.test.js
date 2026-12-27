@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { addOrigin, api, deadPid, git, identify, makeOtherVolumeDir, makeProject, makeTempDir, ok, runCli } = require('./helpers');
+const { addOrigin, api, deadPid, git, identify, makeOtherVolumeDir, makeProject, makeTempDir, ok, runCli, spawnCli } = require('./helpers');
 const { makeGroup } = require('./group-helpers');
 
 const MARKER = 'workler: shared with the main project\n';
@@ -191,6 +191,63 @@ test('a project group shares each member source\'s packs with that member', (t) 
     assert.strictEqual(inode(path.join(packDir(member), pack)), inode(path.join(packDir(source), pack)));
   }
   git(member, 'fsck', '--full');
+
+  const own = api.createWorkspace(group, { name: 'own', hardlinks: false, setup: false });
+  noAutoMaintenance(path.join(own.path, 'api'));
+  assert.deepStrictEqual(ownObjectsRecords(source), [fs.realpathSync.native(path.join(own.path, 'api'))]);
+  pushManyObjects(t, remote, 'batch2');
+  const second = runCli(group, 'fetch');
+  assert.strictEqual(second.status, 0, second.stderr);
+  assert.match(second.stdout, /^own\/api\s+fetched origin$/m);
+  api.removeWorkspace(group, 'own', { force: true });
+  api.createWorkspace(group, { name: 'own', setup: false });
+  assert.deepStrictEqual(ownObjectsRecords(source), [], 'a new add at the path resets the record remove left in the source');
+});
+
+function ownObjectsRecords(source) {
+  const config = fs.readFileSync(path.join(source, '.git', 'config'), 'utf8');
+  return [...config.matchAll(/^\[workler-objects "(.*)"\]$/gm)].map((match) => match[1].replace(/\\(.)/g, '$1'));
+}
+
+test('add --no-hardlinks gives a workspace its own objects, which fetch never shares, until remove', (t) => {
+  const { root, remote } = projectWithOrigin(t);
+  // A Workler .keep in the source, as a nested workspace's source has, must not reach the clone.
+  const [firstPack] = packs(root);
+  fs.writeFileSync(path.join(packDir(root), firstPack.replace(/\.pack$/, '.keep')), MARKER);
+
+  const added = runCli(root, 'add', 'own', '--no-hardlinks', '--no-setup');
+  assert.strictEqual(added.status, 0, added.stderr);
+  fs.rmSync(path.join(packDir(root), firstPack.replace(/\.pack$/, '.keep')));
+  const ws = path.join(root, '.workspaces', 'own');
+  noAutoMaintenance(ws);
+  assert.deepStrictEqual(ownObjectsRecords(root), [fs.realpathSync.native(ws)]);
+  const ownInodes = () => new Set(fs.readdirSync(packDir(ws)).map((name) => inode(path.join(packDir(ws), name))));
+  const mainInodes = () => fs.readdirSync(packDir(root)).map((name) => inode(path.join(packDir(root), name)));
+  assert.ok(mainInodes().every((id) => !ownInodes().has(id)), 'no pack file is hardlinked with main');
+  assert.deepStrictEqual(fs.readdirSync(packDir(ws)).filter((name) => name.endsWith('.keep')), []);
+
+  const moved = api.createWorkspace(root, { name: 'moved', hardlinks: false, setup: false });
+  noAutoMaintenance(moved.path);
+  fs.renameSync(moved.path, path.join(root, '.workspaces', 'renamed'));
+  pushManyObjects(t, remote, 'batch1');
+  const fetch = runCli(root, 'fetch');
+  assert.strictEqual(fetch.status, 0, fetch.stderr);
+  assert.match(fetch.stdout, /^own\s+fetched origin$/m);
+  assert.match(fetch.stdout, /^renamed\s+fetched origin$/m);
+  assert.ok(mainInodes().every((id) => !ownInodes().has(id)), 'fetch shared nothing');
+  git(ws, 'fsck', '--full');
+
+  const removed = runCli(root, 'remove', 'own', '--force');
+  assert.strictEqual(removed.status, 0, removed.stderr);
+  assert.deepStrictEqual(ownObjectsRecords(root), [fs.realpathSync.native(path.join(root, '.workspaces')) + path.sep + 'moved']);
+  const far = api.createWorkspace(root, { name: 'far', target: path.join(root, '.workspaces', 'away', 'far'), hardlinks: false, setup: false });
+  assert.ok(ownObjectsRecords(root).includes(far.path));
+  fs.rmSync(far.path, { recursive: true, force: true });
+  api.removeWorkspace(root, 'far');
+  assert.ok(!ownObjectsRecords(root).includes(far.path), 'removing a missing --target workspace drops its record');
+  api.createWorkspace(root, { name: 'own', setup: false });
+  pushManyObjects(t, remote, 'batch2');
+  assert.match(runCli(root, 'fetch').stdout, /^own\s+fetched origin; shared 1 pack, /m);
 });
 
 test('add marks clone-time packs, and fetch repairs, retries and holds back as needed', (t) => {
@@ -266,4 +323,47 @@ test('an unreadable pack folder in main releases nothing', (t) => {
   }
   assert.match(fetch.stdout, /^feat\s+.*packs not shared: main's pack folder cannot be read/m);
   assert.deepStrictEqual(fs.readdirSync(packDir(ws.path)).filter((name) => name.endsWith('.keep')).sort(), keeps);
+});
+
+test('only repository config, a partial-clone filter or a promisor pack makes a repository partial', (t) => {
+  const { root, remote } = projectWithOrigin(t);
+  const ws = api.createWorkspace(root, { name: 'feat', setup: false });
+  noAutoMaintenance(ws.path);
+  const globalConfig = path.join(makeTempDir(t), 'gitconfig');
+  // A config Git cannot read also fails the workspace's own fetch, so the status is only checked where it must pass.
+  const fetchWithGlobal = (content, mustPass = true) => {
+    fs.writeFileSync(globalConfig, content);
+    const result = spawnCli(['fetch'], { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: globalConfig } });
+    assert.ok(!mustPass || result.status === 0, result.stderr);
+    return result.stdout;
+  };
+
+  pushManyObjects(t, remote, 'batch1');
+  assert.match(fetchWithGlobal('[extensions]\n\tpartialclone = origin\n[remote "origin"]\n\tpromisor\n'), /^feat\s+fetched origin; shared 1 pack, /m);
+  assert.match(fetchWithGlobal('[remote "origin"]\n\tpartialclonefilter = blob:none\n'),
+    /^feat\s+fetched origin; packs not shared: main fetches with a partial-clone filter$/m);
+
+  const workspaceLine = (setup) => {
+    const configFile = path.join(ws.path, '.git', 'config');
+    const saved = fs.readFileSync(configFile);
+    const undo = setup();
+    try {
+      return /^feat\s+(.*)$/m.exec(fetchWithGlobal('', false))[1];
+    } finally {
+      fs.writeFileSync(configFile, saved);
+      if (typeof undo === 'function') undo();
+    }
+  };
+  assert.match(workspaceLine(() => git(ws.path, 'config', 'extensions.partialclone', '')), /packs not shared: the workspace is a partial clone$/);
+  assert.match(workspaceLine(() => {
+    git(ws.path, 'config', '--add', 'remote.origin.promisor', 'true');
+    git(ws.path, 'config', '--add', 'remote.origin.promisor', 'false');
+  }), /packs not shared: the workspace is a partial clone$/);
+  assert.match(workspaceLine(() => git(ws.path, 'config', 'remote.elsewhere.promisor', 'maybe')),
+    /packs not shared: the workspace has Git config that cannot be read/);
+  const promisorFile = path.join(packDir(ws.path), `pack-${'c'.repeat(40)}.promisor`);
+  assert.match(workspaceLine(() => {
+    fs.writeFileSync(promisorFile, '');
+    return () => fs.rmSync(promisorFile);
+  }), /packs not shared: the workspace is a partial clone$/);
 });
