@@ -48,6 +48,8 @@ features:
     link: /reference/api
 ---
 
+![Workler creates two workspaces, shows their state and refuses to delete one with local changes](/demo.gif)
+
 ## Quick taste
 
 ::: code-group

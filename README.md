@@ -1,12 +1,25 @@
-# Workler
+<p align="center">
+  <img src="https://raw.githubusercontent.com/YJJosh/Workler/main/docs/public/logo.svg" alt="Workler logo" width="96" height="96">
+</p>
 
-Workler creates full, isolated Git clones under `.workspaces/`. Each workspace has its own repository state, with optional copy, link and seed rules for sharing local dependencies or copying untracked configuration, and setup commands that run once the files are in place.
+<h1 align="center">Workler</h1>
 
-[Documentation](https://yjjosh.github.io/Workler/) · [Getting started](https://yjjosh.github.io/Workler/guide/getting-started) · [CLI reference](https://yjjosh.github.io/Workler/reference/cli/) · [API reference](https://yjjosh.github.io/Workler/reference/api)
+<p align="center">Gives every task its own full Git clone of your project, ready to run.</p>
+
+<p align="center">
+  <a href="https://yjjosh.github.io/Workler/">Documentation</a> ·
+  <a href="https://yjjosh.github.io/Workler/guide/getting-started">Getting started</a> ·
+  <a href="https://yjjosh.github.io/Workler/reference/cli/">CLI reference</a> ·
+  <a href="https://yjjosh.github.io/Workler/reference/api">API reference</a>
+</p>
+
+![Workler creates two workspaces, shows their state and refuses to delete one with local changes](https://raw.githubusercontent.com/YJJosh/Workler/main/docs/public/demo.gif)
+
+`workler add login-page` clones your project into `.workspaces/login-page` on a new branch. An optional `.workler` file copies or links files Git does not carry, such as `.env` and `node_modules`, and runs setup commands. So you, or several coding agents, can work on many branches at once.
 
 ## Install
 
-Workler needs Git. The standalone binary needs nothing else; on macOS or Linux:
+Workler needs Git. On macOS or Linux:
 
 ```sh
 curl -fsSL https://github.com/YJJosh/Workler/releases/latest/download/install.sh | sh
@@ -18,57 +31,65 @@ On Windows, in PowerShell:
 irm https://github.com/YJJosh/Workler/releases/latest/download/install.ps1 | iex
 ```
 
-With Node.js 18 or newer, you can install the npm package instead, which also includes the library API:
+Or with npm (Node.js 18 or newer), which also includes the library API:
 
 ```sh
 npm install -g workler
 ```
 
-`workler update` updates the standalone binary, and Workler prints a one-line notice when a newer version is out. Standalone binaries come with every release after 0.5.0. See [Install](https://yjjosh.github.io/Workler/guide/install) for versions, checksums and manual downloads.
+`workler update` updates the standalone binary. [Install](https://yjjosh.github.io/Workler/guide/install) covers fixed versions, checksums and manual downloads.
 
 ## Quick start
 
-Create and enter a workspace from any Git repository—no initialization or configuration file is required:
+In any Git repository, with no setup first:
 
 ```sh
-workler add feature-a
+workler add feature-a               # clone into .workspaces/feature-a, on a new branch
 cd "$(workler path feature-a)"
 ```
 
-This creates `.workspaces/feature-a` as an independent clone and checks out a new `feature-a` branch. (A project that already has a `.worktrees/` folder from Workler 0.4 or older keeps using it.)
-
-If a workspace needs local files or a setup step, add an optional `.workler` file before creating it:
+If a workspace needs local files or a command, add a `.workler` file to the project:
 
 ```txt
-link node_modules
 copy .env
-setup --if-missing node_modules pnpm install
+seed node_modules
+setup --if-missing node_modules npm install
 ```
 
-Setup commands run in the new workspace after the rules; like a package manager's lifecycle scripts, they run whatever the repository's `.workler` says, so review that file in a project you do not know, and pass `--no-setup` (or set `WORKLER_NO_SETUP=1`) to clone without running them. A `--if-missing` line is skipped while its path exists, so the install only runs when the link found nothing to point at. That pairing fits a project with one `node_modules`. In a pnpm workspace every package keeps its own, and in a yarn workspace the packages are linked back to their source, so a root link points into the main checkout either way; there, leave out the `link` line and use the project's own installer as a plain line, `setup pnpm install` or `setup yarn install`, which the package manager's cache keeps cheap. `workler init` can create a commented starter file, but it is not required. Apply new rules to an existing workspace with `workler apply feature-a`, and re-run its setup commands with `workler setup feature-a`.
+- `copy` gives each workspace its own copy.
+- `seed` does too, for folders the workspace will change and can rebuild.
+- `link` makes a symlink to the main project's file or folder instead.
+- `setup` runs a command in the new workspace; with `--if-missing`, only while that path does not exist.
 
-To give each workspace its own `node_modules` to install into, use `seed node_modules` instead of the `link` line: it is copied once (cloned, on APFS, Btrfs and XFS) and then belongs to the workspace. For a workspace with no link back into the main checkout, `workler add feature-b --copy-links` copies what the `link` rules would symlink, and `workler apply feature-a --copy-links` converts an existing workspace's links into copies. Add `--no-hardlinks` to also give it its own copy of every Git object instead of hardlinks to the main project's.
+[Rules](https://yjjosh.github.io/Workler/guide/rules) and [setup commands](https://yjjosh.github.io/Workler/guide/setup) say which one fits npm, pnpm and yarn projects.
 
-Useful commands:
+> **Note:** Setup commands come from the repository, like a package manager's scripts. In a project you do not know, read its `.workler` first, or use `--no-setup`.
+
+Everyday commands:
 
 ```sh
-workler list                 # list workspaces
-workler status               # show branch, file state and history preservation
-workler sync                 # safely fast-forward workspaces
-workler remove feature-a     # remove a workspace
+workler list                        # all workspaces
+workler status                      # branch, local changes, commits only it has
+workler sync                        # fetch, and fast-forward what is safe
+workler apply feature-a             # apply changed rules again
+workler setup feature-a             # run the setup commands again
+workler remove feature-a            # refuses while it holds work you could lose
 ```
 
-See the [CLI reference](https://yjjosh.github.io/Workler/reference/cli/) for every command and option.
+## What it does
 
-## Highlights
-
-- **Independent clones** — unlike `git worktree`, each workspace has its own Git metadata, branches, and fetch state.
-- **Repeatable setup** — [copy and link rules](https://yjjosh.github.io/Workler/guide/rules) prepare local dependencies and untracked files, and [setup commands](https://yjjosh.github.io/Workler/guide/setup) run the rest, automatically.
-- **Safe by default** — existing data is not overwritten without `--force`, and `--dry-run` previews changes.
-- **Workspace coordination** — [status and sync commands](https://yjjosh.github.io/Workler/guide/sync) operate across all local clones without merging or rebasing.
-- **Nested workflows** — [nested workspaces](https://yjjosh.github.io/Workler/guide/nested-workspaces) support parallel features and coding agents.
-- **Project groups** — [several repositories in one folder](https://yjjosh.github.io/Workler/guide/project-groups) become one workspace: list them in `.workler` and a single `workler add` clones all of them, in the same layout.
-- **Programmatic use** — the package includes a typed [JavaScript and TypeScript API](https://yjjosh.github.io/Workler/reference/api).
+| | |
+| --- | --- |
+| **[Real clones](https://yjjosh.github.io/Workler/guide/workspaces)** | Not `git worktree`: each workspace has its own branches, index and fetch state |
+| **[Copy, link and seed rules](https://yjjosh.github.io/Workler/guide/rules)** | Local files and dependencies in place at once; copies are nearly free on APFS, Btrfs and XFS |
+| **[Setup commands](https://yjjosh.github.io/Workler/guide/setup)** | Install or generate code once the files are there |
+| **[Safe by default](https://yjjosh.github.io/Workler/guide/safety)** | Overwrites nothing without `--force`; `--dry-run` shows the plan |
+| **[Sync](https://yjjosh.github.io/Workler/guide/sync)** | Status, fetch and fast-forward for all workspaces, never a merge or rebase |
+| **[Full isolation](https://yjjosh.github.io/Workler/guide/rules#copying-instead-of-linking)** | `--copy-links` leaves no link into the main project; [`--no-hardlinks`](https://yjjosh.github.io/Workler/reference/cli/add) copies the Git objects too |
+| **[Nested workspaces](https://yjjosh.github.io/Workler/guide/nested-workspaces)** | Workspaces inside workspaces, for parallel features and agents |
+| **[Project groups](https://yjjosh.github.io/Workler/guide/project-groups)** | One `workler add` clones several repositories in the same layout |
+| **[Library API](https://yjjosh.github.io/Workler/reference/api)** | Typed JavaScript and TypeScript functions for the same operations |
+| **[Coding agents](https://yjjosh.github.io/Workler/guide/agent-skill)** | A skill that teaches your agent to use Workler |
 
 ## License
 

@@ -1,0 +1,4 @@
+# What a new workspace gets
+copy .env
+seed node_modules
+setup npm run build

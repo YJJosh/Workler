@@ -135,6 +135,10 @@ A change to a command, flag, rule or API also updates:
 - `docs/reference/api.md` for the library API;
 - `skills/workler/SKILL.md` if it changes how an agent should use Workler.
 
+The GIF in the README and on the docs home page is a recording of the published
+Workler: `scripts/demo/record.sh` makes `docs/public/demo.gif` again (needs
+Docker). Look at its frames before you commit it.
+
 ## Releases
 
 - The docs site deploys automatically when a release is published, and a
