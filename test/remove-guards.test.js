@@ -292,6 +292,11 @@ test('remove refuses files in the folder of a submodule that is not checked out,
   assert.strictEqual(git(workspace, 'status', '--porcelain', '--ignored'), '', 'git status does not show it');
   assertRefused(root, 'notes', 'WORKSPACE_DIRTY', /untracked: lib\//);
   assert.strictEqual(api.listWorkspaces(root).find((entry) => entry.name === 'notes').clean, false);
+  const { path: replaced } = api.createWorkspace(root, { name: 'replaced' });
+  git(replaced, 'update-index', '--skip-worktree', 'lib');
+  fs.rmdirSync(path.join(replaced, 'lib'));
+  fs.writeFileSync(path.join(replaced, 'lib'), 'only here\n');
+  assertRefused(root, 'replaced', 'WORKSPACE_DIRTY', /lib/);
   // A .git folder that is no repository must not make Git answer for the workspace around it.
   fs.mkdirSync(path.join(workspace, 'lib', '.git'));
   assertRefused(root, 'notes', 'WORKSPACE_DIRTY', /lib|git status failed/);

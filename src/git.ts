@@ -416,8 +416,12 @@ function unusedSubmoduleFolders(repo: string, managedPaths: readonly string[]): 
     const dir = path.join(repo, ...link.split('/'));
     let names: string[];
     try {
-      // A file or link in its place is a change `git status` does show.
-      names = fs.lstatSync(dir).isDirectory() ? fs.readdirSync(dir) : [];
+      if (!fs.lstatSync(dir).isDirectory()) {
+        // `git status` shows a file or link in its place, except under a hiding index flag.
+        if (!isManagedEntry(repo, link, false, managedPaths)) entries.push({ path: link, kind: 'hidden' });
+        continue;
+      }
+      names = fs.readdirSync(dir);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if ((code === 'ENOENT' || code === 'ENOTDIR') && !undecodableOnPath(repo, link)) continue;
