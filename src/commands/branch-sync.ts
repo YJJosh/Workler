@@ -11,6 +11,10 @@ import { listSyncTargets, targetDisplay } from '../multi-git';
 import { findWorklerRoot } from '../workspaces';
 import type { SyncTarget } from '../multi-git';
 
+// Without --no-tags Git copies every tag that points into the branches. --no-prune-tags overrides fetch.pruneTags, which
+// deletes the tags the other side lacks, and the empty --refmap keeps configured refspecs out of the fetch.
+const BRANCHES_ONLY = ['--prune', '--no-tags', '--no-prune-tags', '--refmap='];
+
 interface RootBranch {
   branch: string;
   sha: string;
@@ -169,7 +173,8 @@ function pruneRemovedWorkspaceRefs(root: string, current: Set<string>, namespace
   for (const [workspace, refs] of stale) {
     try {
       for (const ref of refs) {
-        git(root, ['update-ref', '-d', ref]);
+        // --no-deref: a symbolic ref goes itself, not the branch it names.
+        git(root, ['update-ref', '--no-deref', '-d', ref]);
       }
       console.log(`  ${label}pruned ${namespace}/${workspace}/ (workspace removed)`);
     } catch (error) {
@@ -194,8 +199,7 @@ function listLocalBranches(repo: string): RootBranch[] {
 function syncWorkspaceBranches(root: string, target: SyncTarget, rootBranches: RootBranch[]): number {
   ensureRootRemote(target.path, root);
 
-  // --no-tags: branch-sync moves branches only; Git would otherwise copy every tag that points into them.
-  git(target.path, ['fetch', '--prune', '--no-tags', ROOT_REMOTE]);
+  git(target.path, ['fetch', ...BRANCHES_ONLY, ROOT_REMOTE, `+refs/heads/*:refs/remotes/${ROOT_REMOTE}/*`]);
 
   if (rootBranches.length === 0) {
     console.log('  (root has no local branches)');
@@ -308,7 +312,7 @@ function mirrorIntoRoot(root: string, target: SyncTarget, namespace: string): st
     return `skipped (broken: ${target.broken})`;
   }
   try {
-    git(root, ['fetch', '--prune', '--no-tags', target.path, `+refs/heads/*:${namespace}/${target.name}/*`]);
+    git(root, ['fetch', ...BRANCHES_ONLY, target.path, `+refs/heads/*:${namespace}/${target.name}/*`]);
     const refs = git(root, ['for-each-ref', '--format=%(refname)', `${namespace}/${target.name}`]);
     const count = refs ? refs.split('\n').length : 0;
     return `${count} branch${count === 1 ? '' : 'es'} -> ${namespace}/${target.name}/`;
