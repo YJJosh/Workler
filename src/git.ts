@@ -144,6 +144,22 @@ export function recordedRootChain(repo: string): string[] {
   return chain;
 }
 
+/** How many trees and files of `commits` the repository lacks. Downloads nothing, also in a partial clone. */
+export function missingObjects(repo: string, commits: string[]): number {
+  return git(repo, ['rev-list', '--objects', '--no-walk', '--missing=print', ...commits]).split('\n').filter((line) => line.startsWith('?')).length;
+}
+
+/** The remote a partial clone gets its missing objects from. Undefined for any other repository. */
+export function promisorRemote(repo: string): string | undefined {
+  const promisors = gitMaybe(repo, ['config', '--bool', '--get-regexp', '^remote\\..*\\.promisor$'])?.split('\n') ?? [];
+  const entry = promisors.find((line) => line.endsWith(' true'));
+  return entry?.slice('remote.'.length, -'.promisor true'.length) ?? (gitMaybe(repo, ['config', '--get', 'extensions.partialClone']) || undefined);
+}
+
+export function isShallow(repo: string): boolean {
+  return gitMaybe(repo, ['rev-parse', '--is-shallow-repository']) === 'true';
+}
+
 export function localBranchExists(repo: string, branch: string): boolean {
   // --quiet prints nothing, so success is '' and failure is undefined.
   return gitMaybe(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]) !== undefined;

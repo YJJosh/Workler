@@ -4,7 +4,7 @@ import { readConfig, readRules, readSetupCommands } from '../config';
 import { CONFIG_FILE, INCOMPLETE_ADD_KEY, PACKAGE_NAME, ROOT_REMOTE, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
 import { addLineIfMissing, assertInside, canonicalPath } from '../fs-utils';
-import { findGitTopLevel, git, gitConfigUnset, isGitTopLevel, isIncompleteAdd, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, localBranchExists } from '../git';
+import { findGitTopLevel, git, gitConfigUnset, isGitTopLevel, isIncompleteAdd, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, isShallow, localBranchExists, missingObjects, promisorRemote } from '../git';
 import { CONFIG_COPY_HASH_KEY, configCopyHash, forProject, memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
 import { validateBranchName, validateNewWorkspaceName, validateStartRef, validateWorkspaceRefName } from '../names';
@@ -738,7 +738,38 @@ function planCheckout(root: string, options: CreateWorkspaceOptions): CheckoutPl
   if (plan.kind === 'create-branch') {
     assertNoBranchPathClash(root, plan.branch);
   }
+  assertCheckoutComplete(root, plan.kind === 'create-branch' ? plan.startPoint : plan.sha);
   return plan;
+}
+
+// `git checkout` can succeed without the files whose content is missing. Downloading that content is up to the user.
+function assertCheckoutComplete(root: string, commit: string | undefined): void {
+  const head = revParseCommit(root, 'HEAD');
+  // The clone checks out the source's HEAD before the planned commit.
+  const commits = [...new Set([head, commit])].filter((sha) => sha !== undefined);
+  if (commits.length === 0) {
+    return;
+  }
+  const missing = missingObjects(root, commits);
+  if (missing > 0) {
+    const promisor = promisorRemote(root);
+    throw new WorklerError(
+      'MISSING_OBJECTS',
+      `${root} ${promisor === undefined ? 'lacks' : 'is a partial clone and lacks'} ${missing} Git object${missing === 1 ? '' : 's'} ` +
+        'the workspace needs, so files would be missing in it\n' +
+        `run \`git fetch --refetch --no-filter ${promisor ?? 'origin'}\` there to download them, then try again`,
+      { root, missing },
+    );
+  }
+  // A clone of a shallow repository gets only what its HEAD, branches and tags reach.
+  if (commit !== undefined && isShallow(root) && git(root, ['rev-list', '-1', commit, '--not', '--branches', '--tags', ...(head === undefined ? [] : [head])]) !== '') {
+    throw new WorklerError(
+      'MISSING_OBJECTS',
+      `${root} is a shallow clone, and no local branch or tag there holds commit ${commit}, so a clone of it would not get the commit\n` +
+        `run \`git branch <name> ${commit}\` or \`git fetch --unshallow\` there, then try again`,
+      { root, commit },
+    );
+  }
 }
 
 // The clone keeps the source's current branch; Git stores branches as files and folders, so `main/topic` cannot
@@ -869,7 +900,7 @@ function executeCheckout(repo: string, plan: CheckoutPlan, progress: (message: s
     if (plan.upstream && plan.upstreamSha) {
       git(repo, ['config', `branch.${plan.branch}.remote`, 'origin']);
       git(repo, ['config', `branch.${plan.branch}.merge`, `refs/heads/${plan.upstream.slice('origin/'.length)}`]);
-      git(repo, ['update-ref', `refs/remotes/${plan.upstream}`, plan.upstreamSha]);
+      setOriginRef(repo, `refs/remotes/${plan.upstream}`, plan.upstreamSha);
     } else {
       // Drop the local clone's synthetic origin tracking.
       gitMaybe(repo, ['config', '--unset-all', `branch.${plan.branch}.remote`]);
@@ -951,6 +982,19 @@ function configureWorkspace(root: string, target: string, name: string): void {
   setRemote(target, ROOT_REMOTE, canonicalRoot);
 }
 
+// False when the clone of a shallow repository did not get the commit; the next fetch brings such a branch.
+function setOriginRef(repo: string, ref: string, sha: string): boolean {
+  try {
+    git(repo, ['update-ref', ref, sha]);
+    return true;
+  } catch (error) {
+    if (isShallow(repo) && gitMaybe(repo, ['cat-file', '-e', `${sha}^{commit}`]) === undefined) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 // Replaces the local clone's origin/* (made from the source's local branches)
 // with the root's real origin refs, offline.
 function reconcileOriginRefs(root: string, target: string): void {
@@ -974,11 +1018,14 @@ function reconcileOriginRefs(root: string, target: string): void {
   }
   // origin/HEAD is symbolic and handled on its own.
   gitMaybe(target, ['update-ref', '--no-deref', '-d', `${prefix}HEAD`]);
+  const absent = new Set<string>();
   for (const [ref, sha] of desired) {
-    git(target, ['update-ref', ref, sha]);
+    if (!setOriginRef(target, ref, sha)) {
+      absent.add(ref);
+    }
   }
   const rootHead = gitMaybe(root, ['symbolic-ref', '--quiet', `${prefix}HEAD`]);
-  if (rootHead && desired.has(rootHead)) {
+  if (rootHead && desired.has(rootHead) && !absent.has(rootHead)) {
     git(target, ['symbolic-ref', `${prefix}HEAD`, rootHead]);
   }
 

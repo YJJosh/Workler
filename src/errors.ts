@@ -17,6 +17,7 @@ export type WorklerErrorCode =
   | 'BAD_REF'
   | 'CONFIG_INVALID'
   | 'RULE_CONFLICT'
+  | 'MISSING_OBJECTS'
   | 'SETUP_FAILED'
   | 'SETUP_COMMAND_FAILED'
   | 'LOCKED';
