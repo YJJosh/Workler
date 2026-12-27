@@ -4,7 +4,7 @@ import { readConfig, readRules, readSetupCommands } from '../config';
 import { CONFIG_FILE, INCOMPLETE_ADD_KEY, PACKAGE_NAME, ROOT_REMOTE, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
 import { addLineIfMissing, assertInside, canonicalPath } from '../fs-utils';
-import { findGitTopLevel, git, gitConfigUnset, isGitTopLevel, isIncompleteAdd, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, isShallow, localBranchExists, missingObjects, promisorRemote } from '../git';
+import { findGitTopLevel, git, gitConfigUnset, isGitTopLevel, isIncompleteAdd, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitWorkTreeClean, isShallow, lacksObject, localBranchExists, missingObjects, promisorRemote, withoutDownloads } from '../git';
 import { CONFIG_COPY_HASH_KEY, configCopyHash, forProject, memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
 import { validateBranchName, validateNewWorkspaceName, validateStartRef, validateWorkspaceRefName } from '../names';
@@ -364,6 +364,10 @@ function planLocked(root: string, options: CreateWorkspaceOptions): WorkspacePla
 }
 
 function planSingle(root: string, options: CreateWorkspaceOptions): { plan: WorkspacePlan; placed?: ResolvedTarget } {
+  return withoutDownloads(() => planSingleOffline(root, options));
+}
+
+function planSingleOffline(root: string, options: CreateWorkspaceOptions): { plan: WorkspacePlan; placed?: ResolvedTarget } {
   const placed = options.target === undefined ? undefined : resolveTarget(root, options.name, options.target);
   const target = placed === undefined ? workspaceTarget(root, options.name) : placed.path;
 
@@ -392,6 +396,10 @@ function planSingle(root: string, options: CreateWorkspaceOptions): { plan: Work
 
 // All-or-nothing: a problem in any member fails before anything is cloned.
 function planGroupLocked(root: string, projects: string[], options: CreateWorkspaceOptions): WorkspacePlan {
+  return withoutDownloads(() => planGroupOffline(root, projects, options));
+}
+
+function planGroupOffline(root: string, projects: string[], options: CreateWorkspaceOptions): WorkspacePlan {
   const target = workspaceTarget(root, options.name);
 
   applyRules(root, target, { force: options.force === true, copyLinks: options.copyLinks === true, dryRun: true });
@@ -750,19 +758,23 @@ function assertCheckoutComplete(root: string, commit: string | undefined): void 
   if (commits.length === 0) {
     return;
   }
-  const missing = missingObjects(root, commits);
+  const shallow = isShallow(root);
+  // Git copies a complete repository as it is, but a shallow one object by object, with all its history.
+  const cloned = [...(head === undefined ? [] : [head]), '--branches', '--tags'];
+  const missing = missingObjects(root, shallow ? cloned : ['--no-walk', ...commits]);
   if (missing > 0) {
     const promisor = promisorRemote(root);
     throw new WorklerError(
       'MISSING_OBJECTS',
       `${root} ${promisor === undefined ? 'lacks' : 'is a partial clone and lacks'} ${missing} Git object${missing === 1 ? '' : 's'} ` +
         'the workspace needs, so files would be missing in it\n' +
-        `run \`git fetch --refetch --no-filter ${promisor ?? 'origin'}\` there to download them, then try again`,
+        `run \`git fetch --refetch --no-filter ${promisor ?? 'origin'}\` there to download them, then try again. ` +
+        'If it fetches only some branches, add the name of the branch you need',
       { root, missing },
     );
   }
   // A clone of a shallow repository gets only what its HEAD, branches and tags reach.
-  if (commit !== undefined && isShallow(root) && git(root, ['rev-list', '-1', commit, '--not', '--branches', '--tags', ...(head === undefined ? [] : [head])]) !== '') {
+  if (commit !== undefined && shallow && git(root, ['--no-replace-objects', 'rev-list', '-1', commit, '--not', ...cloned, '--']) !== '') {
     throw new WorklerError(
       'MISSING_OBJECTS',
       `${root} is a shallow clone, and no local branch or tag there holds commit ${commit}, so a clone of it would not get the commit\n` +
@@ -982,13 +994,13 @@ function configureWorkspace(root: string, target: string, name: string): void {
   setRemote(target, ROOT_REMOTE, canonicalRoot);
 }
 
-// False when the clone of a shallow repository did not get the commit; the next fetch brings such a branch.
+// False when the clone did not get the commit, as from a shallow repository; the next fetch brings such a branch.
 function setOriginRef(repo: string, ref: string, sha: string): boolean {
   try {
     git(repo, ['update-ref', ref, sha]);
     return true;
   } catch (error) {
-    if (isShallow(repo) && gitMaybe(repo, ['cat-file', '-e', `${sha}^{commit}`]) === undefined) {
+    if (lacksObject(repo, sha)) {
       return false;
     }
     throw error;

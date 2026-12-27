@@ -182,7 +182,7 @@ did not stop the rule, such as a copied Python virtual environment; see
 
 A source that lacks Git objects the workspace needs (a partial clone, or a shallow
 clone for a commit only its remote branches hold) throws `MISSING_OBJECTS` before
-anything is created; the message names the command that gets them.
+it clones; the message names the command that gets them.
 `planWorkspaceCreation` throws it too.
 
 `.workler` copy, link and seed rules are applied exactly as with the CLI, including

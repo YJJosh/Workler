@@ -31,13 +31,26 @@ export function withoutRepositoryVariables(env: NodeJS.ProcessEnv): NodeJS.Proce
   return result;
 }
 
+let downloads = true;
+
+/** Runs `use` with Git kept from fetching what a partial clone lacks. GIT_ALLOW_PROTOCOL is for Git before 2.45. */
+export function withoutDownloads<T>(use: () => T): T {
+  const before = downloads;
+  downloads = false;
+  try {
+    return use();
+  } finally {
+    downloads = before;
+  }
+}
+
 function runGit(repo: string | null, args: string[], stdio: 'pipe' | 'quiet' | 'inherit', input?: string): SpawnSyncReturns<string> {
   const stdin = input === undefined ? 'ignore' : 'pipe';
   // cwd, not `git -C`: Git for Windows can treat an 8.3 short path and the
   // long-form cwd as different working trees.
   return spawnSync('git', args, {
     cwd: repo ?? undefined,
-    env: withoutRepositoryVariables(process.env),
+    env: { ...withoutRepositoryVariables(process.env), ...(downloads ? {} : { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' }) },
     encoding: 'utf8',
     input,
     // Node's default is too small for large repositories (ls-files of 500,000 paths passes 64 MiB); ENOBUFS is a failure.
@@ -144,9 +157,15 @@ export function recordedRootChain(repo: string): string[] {
   return chain;
 }
 
-/** How many trees and files of `commits` the repository lacks. Downloads nothing, also in a partial clone. */
-export function missingObjects(repo: string, commits: string[]): number {
-  return git(repo, ['rev-list', '--objects', '--no-walk', '--missing=print', ...commits]).split('\n').filter((line) => line.startsWith('?')).length;
+/** How many objects of the commits `revisions` selects the repository lacks. Replace refs do not count: no clone has them. */
+export function missingObjects(repo: string, revisions: string[]): number {
+  const listed = git(repo, ['--no-replace-objects', 'rev-list', '--objects', '--quiet', '--missing=print', ...revisions, '--']);
+  return listed.split('\n').filter((line) => line.startsWith('?')).length;
+}
+
+/** Only a plain "missing" answer counts, not a failure of Git. */
+export function lacksObject(repo: string, sha: string): boolean {
+  return gitMaybeInput(repo, ['cat-file', '--batch-check'], `${sha}\n`)?.trim() === `${sha} missing`;
 }
 
 /** The remote a partial clone gets its missing objects from. Undefined for any other repository. */
