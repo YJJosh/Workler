@@ -12,8 +12,9 @@ import { findWorklerRoot } from '../workspaces';
 import type { SyncTarget } from '../multi-git';
 
 // Without --no-tags Git copies every tag that points into the branches. --no-prune-tags overrides fetch.pruneTags, which
-// deletes the tags the other side lacks, and the empty --refmap keeps configured refspecs out of the fetch.
-const BRANCHES_ONLY = ['--prune', '--no-tags', '--no-prune-tags', '--refmap='];
+// deletes the tags the other side lacks, the empty --refmap keeps configured refspecs out of the fetch, and a fetch in
+// submodules would prune by theirs.
+const BRANCHES_ONLY = ['--prune', '--no-tags', '--no-prune-tags', '--no-recurse-submodules', '--refmap='];
 
 interface RootBranch {
   branch: string;
@@ -280,6 +281,10 @@ function syncBranch(repo: string, rootBranch: RootBranch, checkedOut: Set<string
     return 'skipped (checked out)';
   }
 
+  if (gitMaybe(repo, ['symbolic-ref', '--quiet', `refs/heads/${branch}`]) !== undefined) {
+    // Moving it would move the ref it names, which may be checked out or a tag.
+    return localSha === sha ? 'up-to-date' : 'skipped (symbolic ref)';
+  }
   if (localSha === undefined) {
     try {
       // update-ref, not `git branch`, which would read a branch named `-m` as an option. The empty old value

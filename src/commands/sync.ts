@@ -129,8 +129,10 @@ function syncTarget(target: SyncTarget): SyncResult {
 
   try {
     // Git's merge replaces an ignored file (a copied .env, say) that upstream starts tracking unless told not to.
-    // --no-squash: branch.<name>.mergeOptions may ask for one, which stages the changes and leaves HEAD behind.
-    git(target.path, ['merge', '--ff-only', '--no-squash', '--no-overwrite-ignore', '@{upstream}']);
+    // branch.<name>.mergeOptions may ask for a squash, which leaves HEAD behind, or a strategy, which drops --ff-only.
+    // --no-squash too, as `-c` cannot name a branch with "=" in it.
+    const options = head.branch.includes('=') ? {} : { [`branch.${head.branch}.mergeOptions`]: '' };
+    git(target.path, ['merge', '--ff-only', '--no-squash', '--no-overwrite-ignore', '@{upstream}'], options);
     return {
       line: `fast-forwarded ${head.branch} (${counts.behind} commit${counts.behind === 1 ? '' : 's'})`,
       failed: false,

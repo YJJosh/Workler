@@ -219,3 +219,42 @@ test('sync fast-forwards a branch whose merge options ask for a squash', (t) => 
   assert.strictEqual(git(workspace, 'rev-parse', 'HEAD'), git(workspace, 'rev-parse', 'origin/main'));
   assert.strictEqual(git(workspace, 'status', '--porcelain'), '');
 });
+
+test('sync fast-forwards a branch whose merge options name another strategy', (t) => {
+  const root = makeProject(t);
+  const remote = addOrigin(t, root);
+  const workspace = api.createWorkspace(root, { name: 'ours', checkout: 'main' }).path;
+  git(workspace, 'config', 'branch.main.mergeOptions', '-s ours');
+  pushFromElsewhere(t, remote, 'new.txt', 'new\n');
+  ok(runCli(root, 'sync'));
+  assert.strictEqual(git(workspace, 'rev-parse', 'HEAD'), git(workspace, 'rev-parse', 'origin/main'));
+});
+
+test('branch-sync leaves symbolic branches and the tags of submodules alone', (t) => {
+  const root = makeProject(t);
+  const inner = makeProject(t);
+  git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner, 'lib');
+  git(root, 'commit', '-qm', 'submodule');
+  git(root, 'branch', 'alias');
+  git(root, 'branch', 'release');
+  const workspace = api.createWorkspace(root, { name: 'symbolic', checkout: 'main' }).path;
+  git(workspace, '-c', 'protocol.file.allow=always', 'submodule', 'update', '-q', '--init');
+  const lib = path.join(workspace, 'lib');
+  git(lib, 'tag', 'local-only');
+  git(lib, 'config', '--add', 'remote.origin.fetch', '+refs/tags/*:refs/tags/*');
+  git(workspace, 'config', 'fetch.recurseSubmodules', 'true');
+  git(workspace, 'config', 'protocol.file.allow', 'always');
+  git(workspace, 'tag', 'v1');
+  git(workspace, 'symbolic-ref', 'refs/heads/alias', 'refs/heads/main');
+  git(workspace, 'symbolic-ref', 'refs/heads/release', 'refs/tags/v1');
+  const before = git(workspace, 'rev-parse', 'HEAD');
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'newer');
+  git(root, 'branch', '-f', 'alias');
+  git(root, 'branch', '-f', 'release');
+
+  const { stdout } = ok(runCli(root, 'branch-sync'));
+  assert.match(stdout, /alias\s+skipped \(symbolic ref\)/);
+  assert.strictEqual(git(workspace, 'rev-parse', 'HEAD'), before);
+  assert.strictEqual(git(workspace, 'rev-parse', 'v1'), before);
+  assert.strictEqual(git(lib, 'tag', '--list'), 'local-only');
+});
