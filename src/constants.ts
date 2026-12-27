@@ -28,5 +28,8 @@ export const WORKSPACE_REFS = 'refs/workler';
 /** Own namespace, so a repository and a group workspace with the same name never prune each other's refs. */
 export const GROUP_WORKSPACE_REFS = 'refs/workler-group';
 
+/** Why a clone is skipped or refused: a `git config` in it would answer for, or write to, the project around it. */
+export const UNREADABLE = 'broken: git cannot read this repository';
+
 // A static require: Node resolves it beside dist/ at run time, and the standalone build's bundler embeds it.
 export const VERSION: string = (require('../package.json') as { version: string }).version;

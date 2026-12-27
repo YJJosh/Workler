@@ -1,6 +1,7 @@
 import { readSetupCommands } from '../config';
-import { MAIN_WORKSPACE_NAME } from '../constants';
+import { MAIN_WORKSPACE_NAME, UNREADABLE } from '../constants';
 import { WorklerError } from '../errors';
+import { isGitTopLevel } from '../git';
 import {
   forProject,
   inspectMember,
@@ -83,6 +84,9 @@ function memberSkipReason(groupRoot: string, workspacePath: string, project: str
   if (check.state !== 'clone') {
     return { reason: notACloneReason(check, project), sourceBroken: false };
   }
+  if (!isGitTopLevel(memberPath(workspacePath, project))) {
+    return { reason: UNREADABLE, sourceBroken: false };
+  }
   const unusable = sourceBrokenReason(groupRoot, project);
   if (unusable !== undefined) {
     return { reason: `source ${MAIN_WORKSPACE_NAME}/${project} is ${unusable}`, sourceBroken: true };
@@ -142,6 +146,11 @@ export function setupWorkspace(rootInput: string, name: string, options: Workspa
   }
   validateWorkspaceName(address.workspace);
   const workspace = findWorkspace(info.root, address.workspace);
+
+  // Below a clone Git cannot read, the record of what the commands made would go to the project around it.
+  if (!info.isGroup && !isGitTopLevel(workspace.path)) {
+    throw new WorklerError('NOT_A_GIT_REPO', `${workspace.path} is ${UNREADABLE}`, { name: workspace.name, path: workspace.path });
+  }
 
   if (address.project === undefined) {
     return { name: workspace.name, path: workspace.path, root: info.root, ...runWorkspaceSetup(info, workspace, options) };

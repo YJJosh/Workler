@@ -27,7 +27,8 @@ export function setupCommand(args: string[]): void {
 
 Runs the ${CONFIG_FILE} "setup" commands in an existing workspace again, without
 touching its files ("${PACKAGE_NAME} apply" re-applies the rules). A "setup --if-missing <path>"
-line is skipped while its path exists. Bare "setup" inside a workspace runs its own.`);
+line is skipped while its path exists. Bare "setup" inside a workspace runs its own.
+A clone Git cannot read is refused, or skipped in a project group.`);
     return;
   }
 
