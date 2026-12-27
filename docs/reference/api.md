@@ -271,7 +271,8 @@ where `setup` is `{ commandCount, results }` and each result is
 `{ command, status: 'ok' | 'skipped', ifMissing?, guardMissing?, stdout?, stderr? }` (the
 streams only with `setupStdio: 'pipe'`); a `commandCount` of `0`
 means `.workler` declares no commands. Refuses `main` (`MAIN_WORKSPACE`)
-and unknown names (`WORKSPACE_NOT_FOUND`). Does not take the project lock
+and unknown names (`WORKSPACE_NOT_FOUND`), and a workspace whose clone Git
+cannot read (`NOT_A_GIT_REPO`). Does not take the project lock
 (see [Locking](#locking)).
 
 Under a project group, `name` may address one member (`"feat/projects/api"`):
@@ -280,7 +281,7 @@ repository, and `project` the declared path; `onProjectSetup` fires for it
 as in `createWorkspace`, `onGroupSetup` does not. Addressing the whole workspace
 runs every member's commands and then the group's own; `projects` then lists
 one `{ project, root, path, setup?, skipped? }` per declared project, where
-`skipped` says why a member that is not a usable clone, or whose source is
+`skipped` says why a member that is not a clone Git can read, or whose source is
 missing, not a repository, or behind a symbolic link, was left alone.
 Addressing such a member directly throws `WORKSPACE_NOT_FOUND` or
 `NOT_A_GIT_REPO` instead.
