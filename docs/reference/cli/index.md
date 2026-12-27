@@ -11,6 +11,7 @@ Every command also accepts `-h`/`--help` (`workler help <command>` is the same).
 | Command | What it does |
 | --- | --- |
 | [`workler init`](/reference/cli/init) | Optional helper: create a starter `.workler` and prepare local directories |
+| [`workler clone`](/reference/cli/clone) | Get every repository of a shared project group, or those that are missing |
 | [`workler add`](/reference/cli/add) | Clone a new workspace, set up its branch, apply rules, run setup commands |
 | [`workler apply`](/reference/cli/apply) | (Re-)apply the copy, link and seed rules to workspaces |
 | [`workler setup`](/reference/cli/setup) | Re-run the `setup` commands in a workspace |
@@ -46,6 +47,9 @@ These operate on the main project **and every workspace** at once:
 | Flag | On | Meaning |
 | --- | --- | --- |
 | `--dry-run` | `add`, `apply` | Print what would be copied/linked/replaced without changing anything |
+| `--dry-run` | `clone` | Show what would be cloned; downloads only the list |
+| `--setup` | `clone` | Run the `setup` commands of the cloned projects |
+| `--json` | `clone` | Print one JSON value |
 | `--copy-links` | `add`, `apply` | Apply `link` rules as independent copies; on `apply`, converts existing symlinks (`--no-copy-links` reverts) |
 | `--force` | `add`, `apply` | Replace destinations that already exist and differ |
 | `--force` | `remove` | Destructively bypass local-file and commit-preservation checks; no backup |

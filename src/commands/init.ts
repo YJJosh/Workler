@@ -12,7 +12,8 @@ export function initCommand(args: string[]): void {
   if (assertNoArgs(args, 'init', `Prepares the project: writes a commented starter ${CONFIG_FILE} when there is none, creates
 the workspaces folder and ignores it (.git/info/exclude, or .gitignore outside Git).
 In a plain folder holding several repositories it writes "project" lines for them,
-making the folder a project group. Safe to run again; optional before "add".`)) return;
+making the folder a project group, and a "remote" line for each one whose origin
+other people can use, also when the file exists already. Safe to run again; optional before "add".`)) return;
 
   const cwd = process.cwd();
   // A plain folder that holds or declares repositories is a group, even
@@ -32,6 +33,12 @@ making the folder a project group. Safe to run again; optional before "add".`)) 
   }
   for (const project of result.projects) {
     console.log(`project ${quoteConfigPath(project)}`);
+  }
+  for (const remote of result.remotes.filter((entry) => result.addedRemotes.includes(entry.path))) {
+    console.log(`remote  ${quoteConfigPath(remote.path)} ${remote.url}`);
+  }
+  for (const project of result.omittedRemotes) {
+    console.log(`no remote line for ${quoteConfigPath(project.path)}: ${project.reason}`);
   }
   for (const project of result.unwritableProjects) {
     console.log(`skipped ${project}: cannot be written to ${CONFIG_FILE} (a path may not hold both " and ', a backslash, or a line break); rename it to declare it`);

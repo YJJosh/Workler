@@ -140,6 +140,8 @@ Setup commands follow the same source as rules: a [nested workspace](/guide/nest
 
 ## Project groups
 
+[`workler clone --setup`](/reference/cli/clone#setup-commands) is the one command that runs `setup` lines in main checkouts: those of a group it cloned.
+
 In a [project group](/guide/project-groups), every repository keeps its own `setup` lines, and the group's `.workler` (the file with the `project` lines) may have some of its own. `workler add feat` at the group root clones every member first, then runs:
 
 1. each member's commands inside its clone, read from that member's source repository, in `project` line order (`WORKLER_ROOT` is the source, `WORKLER_PROJECT` the declared path);

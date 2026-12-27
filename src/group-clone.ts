@@ -1,0 +1,501 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseConfig, readConfig, readSetupCommands } from './config';
+import { CONFIG_FILE, INCOMPLETE_CLONE_KEY, MAIN_WORKSPACE_NAME, PACKAGE_NAME, SHARED_GROUP_DIR, WORKSPACES_DIR_NAMES } from './constants';
+import { inspectProject, lockRootsOf } from './core/project';
+import { WorklerError } from './errors';
+import { removeTree } from './fs-utils';
+import {
+  describeLocalData, git, gitAttached, gitConfigUnset, gitMaybe, gitMaybeUntrimmed, hasIndependentGitDirectory, incompleteCloneLocalData, isGitTopLevel,
+} from './git';
+import { memberPath, walkToMember } from './groups';
+import { withProjectLocks } from './lock';
+import { aheadBehindUpstream, branchInfo, trackedChanges } from './multi-git';
+import { displayUrl } from './remotes';
+import { runSetupCommands, settleGuards } from './setup';
+import type { PendingGuard, SetupOptions } from './setup';
+import type { SetupCommand, WorklerConfig } from './types';
+import { entryExists } from './workspaces';
+
+// `workler clone`: the only code that clones from a remote. The CLI calls it; the library API does not export it.
+// It deletes nothing it did not make in the same run, so a clone that was cut off is finished in place, not replaced.
+
+export interface ProjectCloneResult {
+  /** The `project` path. */
+  path: string;
+  /**
+   * 'finished': an interrupted clone was completed. 'no-remote': missing, and the list does not say where to get it.
+   * 'would-clone' and 'would-finish' appear in a dry run only.
+   */
+  status: 'cloned' | 'finished' | 'present' | 'no-remote' | 'failed' | 'would-clone' | 'would-finish';
+  /** Why it failed, or something to know about a present one. */
+  reason?: string;
+}
+
+export interface GroupCloneResult {
+  /** The group folder. */
+  root: string;
+  dryRun: boolean;
+  /** What happened, or in a dry run would happen, to the group's .workler. */
+  config: 'written' | 'updated' | 'unchanged';
+  /** Commits in the shared repository's checkout that are not pushed. */
+  unpushed: number;
+  projects: ProjectCloneResult[];
+  /** On the earlier list and not on the new one. Their folders stay. */
+  unlisted: string[];
+}
+
+export interface GroupCloneOptions {
+  dryRun?: boolean;
+  /** Called before Git starts on a repository. `name` is a project path or `.workler-group`. */
+  onClone?: (name: string, url: string, finishing: boolean) => void;
+  onConfig?: (result: Pick<GroupCloneResult, 'root' | 'config' | 'unlisted' | 'unpushed'> & { projectCount: number }) => void;
+  onProject?: (result: ProjectCloneResult) => void;
+}
+
+/** The nearest folder at or above `start` that `workler clone` made, or that holds a hand-made `.workler-group` clone. */
+export function findSharedGroup(start: string): string | undefined {
+  for (let current = path.resolve(start); ; current = path.dirname(current)) {
+    if (hasSharedRepository(current)) {
+      return current;
+    }
+    if (path.dirname(current) === current) {
+      return undefined;
+    }
+  }
+}
+
+function hasSharedRepository(root: string): boolean {
+  try {
+    return fs.lstatSync(path.join(root, SHARED_GROUP_DIR)).isDirectory() && hasIndependentGitDirectory(path.join(root, SHARED_GROUP_DIR));
+  } catch (_) {
+    return false;
+  }
+}
+
+/** Clones the shared repository and its projects into `root`, or goes on there when an earlier run with this URL did not finish. */
+export function cloneGroup(url: string, root: string, options: GroupCloneOptions = {}): GroupCloneResult {
+  if (hasSharedRepository(root)) {
+    const shared = path.join(root, SHARED_GROUP_DIR);
+    if (originUrl(shared) !== url && !(isMarked(shared) && originUrl(shared) === undefined)) {
+      throw new Error(`${root} already belongs to another shared repository: ${displayUrl(originUrl(shared) ?? '(no origin)')}`);
+    }
+    return updateGroup(root, options, url);
+  }
+  assertUnused(root);
+
+  if (options.dryRun) {
+    const preview = fs.mkdtempSync(path.join(os.tmpdir(), 'workler-clone-'));
+    try {
+      const shared = path.join(preview, SHARED_GROUP_DIR);
+      cloneShared(url, shared, options);
+      return applyList(root, shared, 'HEAD', options);
+    } finally {
+      removeTree(preview);
+    }
+  }
+
+  const lockFolders = WORKSPACES_DIR_NAMES.map((name) => path.join(root, name)).filter((dir) => !entryExists(dir));
+  const firstCreated = fs.mkdirSync(root, { recursive: true });
+  try {
+    return withProjectLocks([root], 'clone', () => {
+      const shared = path.join(root, SHARED_GROUP_DIR);
+      cloneShared(url, shared, options);
+      try {
+        readList(shared, 'HEAD');
+      } catch (error) {
+        // Most likely the URL of an ordinary repository.
+        removeTree(shared);
+        throw error;
+      }
+      return applyList(root, shared, 'HEAD', options);
+    });
+  } catch (error) {
+    if (!entryExists(path.join(root, SHARED_GROUP_DIR))) {
+      removeEmptyFolders([...lockFolders.filter(entryExists), ...foldersUpTo(root, firstCreated)]);
+    }
+    throw error;
+  }
+}
+
+/** Gets the newest list of the group at `root` and clones what is missing. */
+export function updateGroup(root: string, options: GroupCloneOptions = {}, url?: string): GroupCloneResult {
+  if (isGitTopLevel(root)) {
+    throw new Error(`a project group is a plain folder, but ${root} is a Git repository`);
+  }
+  const shared = path.join(root, SHARED_GROUP_DIR);
+  return withProjectLocks(lockRootsOf(inspectProject(root)), 'clone', () => {
+    let target: string;
+    if (isMarked(shared)) {
+      const from = url ?? originUrl(shared);
+      if (from === undefined) {
+        throw new Error(`the clone in ${shared} was interrupted; run \`${PACKAGE_NAME} clone <url> ${root}\` again to finish it`);
+      }
+      if (options.dryRun) {
+        throw new Error(`the clone in ${shared} was interrupted; run without --dry-run to finish it first`);
+      }
+      options.onClone?.(SHARED_GROUP_DIR, from, true);
+      const problem = finishClone(shared, from);
+      if (problem !== undefined) {
+        throw new Error(`could not finish cloning the shared repository: ${problem}`);
+      }
+      target = 'HEAD';
+    } else {
+      target = fetchShared(shared);
+    }
+    return applyList(root, shared, target, options);
+  });
+}
+
+function cloneShared(url: string, shared: string, options: GroupCloneOptions): void {
+  options.onClone?.(SHARED_GROUP_DIR, url, false);
+  const problem = cloneRepository(url, shared);
+  if (problem !== undefined) {
+    throw new Error(`could not clone the shared repository ${displayUrl(url)}: ${problem}`);
+  }
+}
+
+/** Fetches, and returns the commit to use: the upstream when the checkout can fast-forward to it, else HEAD. */
+function fetchShared(shared: string): string {
+  const inShared = `in ${shared}`;
+  if (trackedChanges(shared, true) !== false) {
+    throw new Error(`there are uncommitted changes ${inShared}\ncommit and push them there, or undo them, then run \`${PACKAGE_NAME} clone\` again`);
+  }
+  if (!gitAttached(shared, ['fetch', '--prune', 'origin'])) {
+    throw new Error(`could not get the newest list: git fetch failed ${inShared}`);
+  }
+  const { branch, detached, unborn } = branchInfo(shared);
+  if (detached || gitMaybe(shared, ['rev-parse', '--verify', '--quiet', '@{upstream}^{commit}']) === undefined) {
+    if (unborn) {
+      return 'HEAD';
+    }
+    throw new Error(`${detached ? 'no branch is checked out' : `the branch ${branch} follows no branch of origin`} ${inShared}, so there is no newest list to get`);
+  }
+  if (unborn) {
+    return '@{upstream}';
+  }
+  const counts = aheadBehindUpstream(shared);
+  if (counts === undefined) {
+    throw new Error(`git cannot compare ${branch} with origin ${inShared}`);
+  }
+  if (counts.ahead > 0 && counts.behind > 0) {
+    throw new Error(`there are commits ${inShared} that are not pushed, and origin has newer ones\nrun \`git pull --rebase\` and \`git push\` there, then run \`${PACKAGE_NAME} clone\` again`);
+  }
+  return counts.behind > 0 ? '@{upstream}' : 'HEAD';
+}
+
+function readList(shared: string, commit: string): WorklerConfig {
+  const entry = gitMaybe(shared, ['ls-tree', commit, '--', CONFIG_FILE]);
+  const text = entry !== undefined && /^100(644|755) blob /.test(entry) ? gitMaybeUntrimmed(shared, ['show', `${commit}:${CONFIG_FILE}`]) : undefined;
+  if (text === undefined) {
+    throw new Error(
+      `the shared repository has no ${CONFIG_FILE} file\n` +
+        `${PACKAGE_NAME} clone needs the small repository that holds a group's ${CONFIG_FILE}; for any other repository use git clone`,
+    );
+  }
+  let config: WorklerConfig;
+  try {
+    config = parseConfig(text);
+  } catch (error) {
+    if (error instanceof WorklerError) {
+      throw new WorklerError(error.code, `${error.message}\n  in the shared repository`, error.details);
+    }
+    throw error;
+  }
+  if (config.projects.length === 0) {
+    throw new Error(`the ${CONFIG_FILE} of the shared repository lists no "project" lines, so it is not a project group`);
+  }
+  return config;
+}
+
+function applyList(root: string, shared: string, commit: string, options: GroupCloneOptions): GroupCloneResult {
+  const config = readList(shared, commit);
+  const rootConfig = path.join(root, CONFIG_FILE);
+  const state = rootConfigState(rootConfig, shared, commit);
+  if (state === 'edited') {
+    throw new Error(editedMessage(root));
+  }
+  const unlisted = state === 'outdated' ? projectPaths(root).filter((project) => !config.projects.some((entry) => entry.path === project)) : [];
+
+  if (!options.dryRun) {
+    if (commit !== 'HEAD') {
+      git(shared, ['merge', '--ff-only', '--no-squash', '--no-overwrite-ignore', commit]);
+    }
+    if (state !== 'current') {
+      const staged = path.join(root, `${CONFIG_FILE}.${randomUUID()}.tmp`);
+      fs.writeFileSync(staged, fs.readFileSync(path.join(shared, CONFIG_FILE)), { flag: 'wx' });
+      try {
+        fs.renameSync(staged, rootConfig);
+      } catch (error) {
+        fs.rmSync(staged, { force: true });
+        throw error;
+      }
+    }
+  }
+  const outcome: GroupCloneResult = {
+    root,
+    dryRun: options.dryRun === true,
+    config: state === 'missing' ? 'written' : state === 'outdated' ? 'updated' : 'unchanged',
+    unpushed: commit === 'HEAD' ? aheadBehindUpstream(shared)?.ahead ?? 0 : 0,
+    projects: [],
+    unlisted,
+  };
+  options.onConfig?.({ ...outcome, projectCount: config.projects.length });
+
+  for (const { path: project } of config.projects) {
+    const url = config.remotes.find((remote) => remote.path === project)?.url;
+    const result = { path: project, ...getProject(root, project, url, options) };
+    outcome.projects.push(result);
+    options.onProject?.(result);
+  }
+  return outcome;
+}
+
+/** 'outdated': some version the shared repository knows, so replacing it loses nothing. 'edited': anything else. */
+function rootConfigState(rootConfig: string, shared: string, commit: string): 'missing' | 'current' | 'outdated' | 'edited' {
+  if (!entryExists(rootConfig)) {
+    return 'missing';
+  }
+  if (!fs.lstatSync(rootConfig).isFile()) {
+    return 'edited';
+  }
+  // --path applies the checkout's line-ending rules, so a CRLF copy on Windows has the ID of the LF original.
+  const blob = git(shared, ['hash-object', `--path=${CONFIG_FILE}`, '--', rootConfig]);
+  if (blob === gitMaybe(shared, ['rev-parse', '--verify', '--quiet', `${commit}:${CONFIG_FILE}`])) {
+    return 'current';
+  }
+  // --reflog: after `git pull --rebase` only the reflog holds the version that was committed from the root.
+  const known = git(shared, ['rev-list', '--objects', '--all', '--reflog', '--', CONFIG_FILE]);
+  return known.split('\n').some((line) => line.split(' ')[0] === blob) ? 'outdated' : 'edited';
+}
+
+function editedMessage(root: string): string {
+  const copy = process.platform === 'win32' ? `copy ${CONFIG_FILE} ${SHARED_GROUP_DIR}\\${CONFIG_FILE}` : `cp ${CONFIG_FILE} ${SHARED_GROUP_DIR}/${CONFIG_FILE}`;
+  return [
+    `${path.join(root, CONFIG_FILE)} was edited here, and the shared repository does not have that version, so nothing was changed`,
+    'to share the edit, run in that folder:',
+    `  ${copy}`,
+    `  cd ${SHARED_GROUP_DIR}`,
+    `  git add ${CONFIG_FILE}`,
+    '  git commit -m "Update the project list"',
+    '  git pull --rebase',
+    '  git push',
+    `then run \`${PACKAGE_NAME} clone\` again. To drop the edit instead, delete ${CONFIG_FILE} there and run \`${PACKAGE_NAME} clone\` again`,
+  ].join('\n');
+}
+
+function projectPaths(root: string): string[] {
+  try {
+    return readConfig(root).projects.map((entry) => entry.path);
+  } catch (error) {
+    if (error instanceof WorklerError) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+function getProject(root: string, project: string, url: string | undefined, options: GroupCloneOptions): Omit<ProjectCloneResult, 'path'> {
+  const dir = memberPath(root, project);
+  const walk = walkToMember(root, project);
+  if (walk.kind === 'link' || walk.kind === 'file') {
+    return { status: 'failed', reason: `there is a ${walk.kind === 'link' ? 'symbolic link' : 'file'} at ${walk.ancestor ?? project}` };
+  }
+  if (walk.kind === 'missing' || fs.readdirSync(dir).length === 0) {
+    if (url === undefined) {
+      return { status: 'no-remote', reason: `${CONFIG_FILE} has no remote line for it` };
+    }
+    if (options.dryRun) {
+      return { status: 'would-clone' };
+    }
+    options.onClone?.(project, url, false);
+    const problem = cloneRepository(url, dir);
+    return problem === undefined ? { status: 'cloned' } : { status: 'failed', reason: problem };
+  }
+  if (hasIndependentGitDirectory(dir) && isMarked(dir)) {
+    const from = url ?? originUrl(dir);
+    if (from === undefined) {
+      return { status: 'failed', reason: `its clone was interrupted, and ${CONFIG_FILE} has no remote line to finish it from` };
+    }
+    if (options.dryRun) {
+      return { status: 'would-finish' };
+    }
+    options.onClone?.(project, from, true);
+    const problem = finishClone(dir, from);
+    return problem === undefined ? { status: 'finished' } : { status: 'failed', reason: problem };
+  }
+  if (!isGitTopLevel(dir)) {
+    return { status: 'failed', reason: 'the folder is not empty and Git cannot read a repository in it' };
+  }
+  const origin = originUrl(dir);
+  return url !== undefined && origin !== url
+    ? { status: 'present', reason: origin === undefined ? 'it has no origin' : 'its origin is not the URL on the list' }
+    : { status: 'present' };
+}
+
+function originUrl(repo: string): string | undefined {
+  return gitMaybeUntrimmed(repo, ['config', '--local', '--null', '--get-all', 'remote.origin.url'])?.split('\0')[0] || undefined;
+}
+
+function isMarked(repo: string): boolean {
+  return gitMaybe(repo, ['config', '--local', '--get', INCOMPLETE_CLONE_KEY]) === 'true';
+}
+
+// Both return the problem, or undefined. Git writes the marker before it downloads, and removes its own folder when it
+// fails or gets Ctrl-C; only a killed Git leaves a marked one.
+function cloneRepository(url: string, dir: string): string | undefined {
+  if (!gitAttached(null, ['clone', '--no-checkout', '--origin', 'origin', '-c', `${INCOMPLETE_CLONE_KEY}=true`, '--', url, dir])) {
+    return 'git clone failed (its message is above)';
+  }
+  return checkOut(dir);
+}
+
+function finishClone(dir: string, url: string): string | undefined {
+  if (!isBorn(dir)) {
+    git(dir, ['config', '--local', '--replace-all', 'remote.origin.url', url]);
+    git(dir, ['config', '--local', '--replace-all', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
+    if (!gitAttached(dir, ['fetch', '--tags', 'origin'])) {
+      return 'git fetch failed (its message is above)';
+    }
+    if (gitMaybe(dir, ['for-each-ref', '--count=1', 'refs/remotes/origin/'])) {
+      gitAttached(dir, ['remote', 'set-head', 'origin', '--auto']);
+      const branch = gitMaybe(dir, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])?.replace(/^refs\/remotes\/origin\//, '');
+      if (!branch) {
+        return 'the remote names no default branch; check one out there yourself';
+      }
+      git(dir, ['config', '--local', `branch.${branch}.remote`, 'origin']);
+      git(dir, ['config', '--local', `branch.${branch}.merge`, `refs/heads/${branch}`]);
+      git(dir, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
+      git(dir, ['update-ref', `refs/heads/${branch}`, `refs/remotes/origin/${branch}`]);
+    }
+  }
+  return checkOut(dir);
+}
+
+function isBorn(repo: string): boolean {
+  return gitMaybe(repo, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']) !== undefined;
+}
+
+function checkOut(dir: string): string | undefined {
+  // Git writes the index when a checkout ends. With one, the files are complete and may hold work since then.
+  if (isBorn(dir) && !fs.existsSync(path.join(dir, '.git', 'index'))) {
+    const foreign = incompleteCloneLocalData(dir, []);
+    if (foreign === undefined || foreign.length > 0) {
+      return `files there are not from the repository; move them away and try again\n  ${describeLocalData(foreign).join('\n  ')}`;
+    }
+    // Left by a killed checkout; the group's lock keeps other Workler runs out.
+    fs.rmSync(path.join(dir, '.git', 'index.lock'), { force: true });
+    if (!gitAttached(dir, ['checkout', '--force'])) {
+      return 'git checkout failed (its message is above)';
+    }
+  }
+  gitConfigUnset(dir, INCOMPLETE_CLONE_KEY);
+  return undefined;
+}
+
+// An earlier run that stopped before its clone began leaves only the lock's folder.
+function assertUnused(root: string): void {
+  if (!entryExists(root)) {
+    return;
+  }
+  if (!fs.statSync(root).isDirectory()) {
+    throw new Error(`there is a file at ${root}`);
+  }
+  const used = fs.readdirSync(root).filter((name) => {
+    const entry = path.join(root, name);
+    const ours = name === SHARED_GROUP_DIR || WORKSPACES_DIR_NAMES.includes(name);
+    return !ours || !fs.lstatSync(entry).isDirectory() || fs.readdirSync(entry).some((file) => !LOCK_FILES.test(file));
+  });
+  if (used.length > 0) {
+    const hint = used.includes(CONFIG_FILE)
+      ? `\nto connect an existing group, run \`git clone <url> ${SHARED_GROUP_DIR}\` in it, then \`${PACKAGE_NAME} clone\``
+      : '';
+    throw new Error(`the folder is not empty: ${root}${hint}`);
+  }
+}
+
+const LOCK_FILES = /^\.workler\.lock(\.reclaim)?$/;
+
+// `mkdir` created `first` and everything below it down to `folder`.
+function foldersUpTo(folder: string, first: string | undefined): string[] {
+  if (first === undefined) {
+    return [];
+  }
+  const parent = path.dirname(folder);
+  return folder === path.resolve(first) || parent === folder ? [folder] : [folder, ...foldersUpTo(parent, first)];
+}
+
+// rmdir, never a recursive delete: a folder that holds anything else stays.
+function removeEmptyFolders(folders: string[]): void {
+  try {
+    folders.forEach((folder) => fs.rmdirSync(folder));
+  } catch (_) {
+    // Something else is in there.
+  }
+}
+
+export interface DeclaredSetup {
+  /** Undefined for the group's own commands. */
+  project?: string;
+  commands: SetupCommand[];
+  /** Its .workler cannot be read. */
+  error?: string;
+}
+
+/** The setup commands of the usable projects, in file order, then the group's. */
+export function declaredSetup(result: GroupCloneResult): DeclaredSetup[] {
+  const usable = result.projects.filter((entry) => ['cloned', 'finished', 'present'].includes(entry.status));
+  const declared = [...usable.map((entry): string | undefined => entry.path), undefined].map((project): DeclaredSetup => {
+    const named = project === undefined ? {} : { project };
+    try {
+      const dir = project === undefined ? result.root : memberPath(result.root, project);
+      return { ...named, commands: readSetupCommands(dir) };
+    } catch (error) {
+      return { ...named, commands: [], error: (error as Error).message };
+    }
+  });
+  return declared.filter((entry) => entry.commands.length > 0 || entry.error !== undefined);
+}
+
+export interface SetupRun {
+  project?: string;
+  status: 'ok' | 'failed' | 'skipped';
+  reason?: string;
+}
+
+/**
+ * Runs `declared` in the projects' own checkouts. A failing command ends its project's commands, not the other
+ * projects'; the group's own run only when everything before succeeded (`complete`: every project is there).
+ */
+export function runDeclaredSetup(
+  root: string,
+  declared: DeclaredSetup[],
+  complete: boolean,
+  options: SetupOptions & { onStart?: (project: string | undefined) => void },
+): SetupRun[] {
+  const runs: SetupRun[] = [];
+  const pending: PendingGuard[] = [];
+  for (const { project, error } of declared) {
+    const named = project === undefined ? {} : { project };
+    if (error !== undefined) {
+      runs.push({ ...named, status: 'failed', reason: error });
+      continue;
+    }
+    if (project === undefined && (!complete || runs.some((run) => run.status === 'failed'))) {
+      runs.push({ status: 'skipped', reason: 'it needs every project to be there and set up' });
+      continue;
+    }
+    options.onStart?.(project);
+    const dir = project === undefined ? root : memberPath(root, project);
+    try {
+      runSetupCommands({ root: dir, path: dir, name: MAIN_WORKSPACE_NAME, main: true, group: { root, workspacePath: root, ...named } }, options, pending);
+      runs.push({ ...named, status: 'ok' });
+    } catch (failure) {
+      runs.push({ ...named, status: 'failed', reason: (failure as Error).message });
+    }
+  }
+  settleGuards(pending, options);
+  return runs;
+}

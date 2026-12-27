@@ -1,12 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { canWriteConfigPath, pathsOverlap, quoteConfigPath, readConfig } from '../config';
+import { canWriteConfigPath, pathsOverlap, quoteConfigPath, readConfig, writeConfigLines } from '../config';
 import { CONFIG_FILE, MAIN_WORKSPACE_NAME, WORKSPACES_DIR_NAMES } from '../constants';
 import { WorklerError } from '../errors';
 import { addLineIfMissing, canonicalPath, pathsReferToSameLocation } from '../fs-utils';
-import { ensureGitRepo, git, gitInfoExcludePath, gitMaybe, hasIndependentGitDirectory, isGitTopLevel } from '../git';
+import { ensureGitRepo, git, gitInfoExcludePath, gitMaybe, gitMaybeUntrimmed, hasIndependentGitDirectory, isGitTopLevel } from '../git';
 import { memberPath, sourceBrokenReason } from '../groups';
 import { withProjectLocks } from '../lock';
+import { unshareableReason } from '../remotes';
+import type { ProjectEntry, RemoteEntry } from '../types';
 import { groupWorkspaceParent, resolveParent, workspacesDirName } from '../workspaces';
 import type { GroupMembership } from '../workspaces';
 
@@ -35,6 +37,8 @@ export interface ProjectInfo {
   parent?: string;
   /** A group's `project <path>` entries in file order; empty for a Git repository. */
   projects: string[];
+  /** A group's `remote <path> <url>` entries in file order. */
+  remotes: RemoteEntry[];
   /** A non-Git root whose .workler declares projects. */
   isGroup: boolean;
   /** .workler does not parse. inspectProject never throws; operations raise CONFIG_INVALID. */
@@ -62,6 +66,7 @@ export function inspectProject(rootInput: string): ProjectInfo {
       workspacesDirExists: false,
       initialized: false,
       projects: [],
+      remotes: [],
       isGroup: false,
     };
   }
@@ -77,10 +82,13 @@ export function inspectProject(rootInput: string): ProjectInfo {
   const workspacesDirExists = WORKSPACES_DIR_NAMES.some((name) => fs.existsSync(path.join(root, name)));
 
   let projects: string[] = [];
+  let remotes: RemoteEntry[] = [];
   let configError: string | undefined;
   if (!gitRepo && configFileExists) {
     try {
-      projects = readConfig(root).projects.map((entry) => entry.path);
+      const config = readConfig(root);
+      projects = config.projects.map((entry) => entry.path);
+      remotes = config.remotes;
     } catch (error) {
       if (!(error instanceof WorklerError) || error.code !== 'CONFIG_INVALID') {
         throw error;
@@ -111,6 +119,7 @@ export function inspectProject(rootInput: string): ProjectInfo {
     initialized: gitRepo || configFileExists,
     parent,
     projects,
+    remotes,
     isGroup: projects.length > 0,
     configError,
     memberOf,
@@ -179,7 +188,7 @@ export function discoverProjects(rootInput: string): string[] {
 export interface InitResult {
   root: string;
   configPath: string;
-  /** False when a .workler file already existed and was left untouched. */
+  /** False when a .workler file already existed; init then only adds missing `remote` lines to it. */
   configCreated: boolean;
   workspacesPath: string;
   gitRepo: boolean;
@@ -189,6 +198,12 @@ export interface InitResult {
   gitignorePath?: string;
   /** The `project <path>` entries the config declares after init. */
   projects: string[];
+  /** The group's `remote` entries after init. */
+  remotes: RemoteEntry[];
+  /** Projects whose `remote` line this call wrote. */
+  addedRemotes: string[];
+  /** Projects left without a `remote` line, and why. The reason never holds the URL, which may contain a login. */
+  omittedRemotes: Array<{ path: string; reason: string }>;
   /** Repositories found below a non-Git root, declared or not. */
   discoveredProjects: string[];
   /** Left out of a new config: the path cannot be spelled in .workler. */
@@ -270,6 +285,9 @@ export function initProject(rootInput: string): InitResult {
 
     let configCreated = false;
     let projects: string[] = [];
+    let remotes: RemoteEntry[] = [];
+    let addedRemotes: string[] = [];
+    let omittedRemotes: InitResult['omittedRemotes'] = [];
     let declaredPaths: string[] = [];
     let configError: string | undefined;
     // lstat: a dangling link counts as an existing file, so init never writes through it to wherever it points.
@@ -279,6 +297,19 @@ export function initProject(rootInput: string): InitResult {
         const config = readConfig(root);
         projects = config.projects.map((entry) => entry.path);
         declaredPaths = [...config.rules.map((rule) => rule.targetPath), ...projects];
+        remotes = config.remotes;
+        // A group workspace's .workler is a copy that has to stay as `add` wrote it.
+        if (groupWorkspaceParent(root) === undefined) {
+          const missing = projects.filter((project) => !remotes.some((remote) => remote.path === project));
+          const found = shareableOrigins(root, missing);
+          omittedRemotes = found.omitted;
+          if (found.remotes.length > 0 && fs.lstatSync(configPath).isFile()) {
+            remotes = writeConfigLines(root, (lines) => insertRemotes(lines, config.projects, found.remotes)).remotes;
+            addedRemotes = found.remotes.map((remote) => remote.path);
+          } else {
+            omittedRemotes.push(...found.remotes.map((remote) => ({ path: remote.path, reason: `${CONFIG_FILE} is a link, which init does not write through` })));
+          }
+        }
       } catch (error) {
         // init leaves an existing file alone, broken or not; it only reports it.
         configError = error instanceof Error ? error.message : String(error);
@@ -301,8 +332,12 @@ export function initProject(rootInput: string): InitResult {
 
     if (!configExists) {
       if (discoveredProjects.length > 0) {
-        fs.writeFileSync(configPath, groupConfigTemplate(discoveredProjects, workspacesDir), { flag: 'wx' });
+        const found = shareableOrigins(root, discoveredProjects);
+        fs.writeFileSync(configPath, groupConfigTemplate(discoveredProjects, found.remotes, workspacesDir), { flag: 'wx' });
         projects = discoveredProjects;
+        remotes = found.remotes;
+        addedRemotes = remotes.map((remote) => remote.path);
+        omittedRemotes = found.omitted;
       } else {
         fs.writeFileSync(configPath, PROJECT_CONFIG_TEMPLATE, { flag: 'wx' });
       }
@@ -338,6 +373,9 @@ export function initProject(rootInput: string): InitResult {
       excludePath,
       gitignorePath,
       projects,
+      remotes,
+      addedRemotes,
+      omittedRemotes,
       discoveredProjects,
       unwritableProjects,
       overlappingProjects,
@@ -364,7 +402,42 @@ const PROJECT_CONFIG_TEMPLATE = [
   '',
 ].join('\n');
 
-function groupConfigTemplate(projects: string[], workspacesDir: string): string {
+function shareableOrigins(root: string, projects: string[]): { remotes: RemoteEntry[]; omitted: InitResult['omittedRemotes'] } {
+  const remotes: RemoteEntry[] = [];
+  const omitted: InitResult['omittedRemotes'] = [];
+  for (const project of projects) {
+    const broken = sourceBrokenReason(root, project);
+    // The first value as configured: Git fetches from it, and `remote get-url` would apply this machine's url.insteadOf.
+    const url = broken === undefined
+      ? gitMaybeUntrimmed(memberPath(root, project), ['config', '--local', '--null', '--get-all', 'remote.origin.url'])?.split('\0')[0]
+      : undefined;
+    const reason = broken ?? (url ? unshareableReason(url) ?? (canQuote(url) ? undefined : 'its origin cannot be quoted') : 'it has no origin remote');
+    if (url && reason === undefined) {
+      remotes.push({ path: project, url });
+    } else {
+      omitted.push({ path: project, reason: reason ?? 'it has no origin remote' });
+    }
+  }
+  return { remotes, omitted };
+}
+
+function canQuote(value: string): boolean {
+  return !(value.includes('"') && value.includes("'"));
+}
+
+function remoteLine(remote: RemoteEntry): string {
+  return `remote ${quoteConfigPath(remote.path)} ${quoteConfigPath(remote.url)}`;
+}
+
+function insertRemotes(lines: string[], projects: ProjectEntry[], remotes: RemoteEntry[]): string[] {
+  return lines.flatMap((line) => {
+    const project = projects.find((entry) => entry.raw === line.trim());
+    const remote = remotes.find((entry) => entry.path === project?.path);
+    return remote === undefined ? [line] : [line, remoteLine(remote)];
+  });
+}
+
+function groupConfigTemplate(projects: string[], remotes: RemoteEntry[], workspacesDir: string): string {
   return [
     '# Workler project group',
     '#',
@@ -375,12 +448,16 @@ function groupConfigTemplate(projects: string[], workspacesDir: string): string 
     '#',
     '# Syntax:',
     '#   project <path>   # a Git repository below this folder',
+    '#   remote <project path> <url>   # where `workler clone` gets that project',
     '#   link <path>      # symlink from the workspace folder back to this folder',
     '#   copy <path>      # copy into the workspace folder when applied',
     "#   seed <path>      # copy once into a new workspace folder; then it is the workspace's own",
     '#   setup <command>  # run in the workspace folder once every project is cloned and set up',
     '',
-    ...projects.map((project) => `project ${quoteConfigPath(project)}`),
+    ...projects.flatMap((project) => {
+      const remote = remotes.find((entry) => entry.path === project);
+      return [`project ${quoteConfigPath(project)}`, ...(remote === undefined ? [] : [remoteLine(remote)])];
+    }),
     '',
   ].join('\n');
 }

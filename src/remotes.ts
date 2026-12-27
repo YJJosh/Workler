@@ -1,0 +1,119 @@
+import { displayPath } from './git';
+
+// Git addresses that come from a `remote` line or the command line. A shared file is written by somebody else, so only
+// forms that name a repository pass; Git also accepts forms that start a program (`ext::`, any unknown scheme).
+
+const SCHEMES = ['https', 'http', 'ssh', 'git', 'file', 'git+ssh', 'ssh+git'];
+
+interface Address {
+  kind: 'url' | 'scp' | 'absolute' | 'relative';
+  scheme?: string;
+  /** Everything before the "@", a password included. */
+  user?: string;
+  host?: string;
+  path: string;
+}
+
+function parseAddress(url: string): Address {
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/\\]*)(.*)$/s.exec(url);
+  if (scheme) {
+    const at = scheme[2].lastIndexOf('@');
+    return {
+      kind: 'url',
+      scheme: scheme[1],
+      ...(at === -1 ? {} : { user: scheme[2].slice(0, at) }),
+      host: scheme[2].slice(at + 1).replace(/:\d*$/, ''),
+      path: scheme[3],
+    };
+  }
+  if (/^([A-Za-z]:)?[\\/]/.test(url)) {
+    return { kind: 'absolute', path: url };
+  }
+  // Git reads `host:path` as SSH only when no slash comes before the colon.
+  const scp = /^(?:([^/]*)@)?(\[[^\]/]*\]|[^:/@]+):(.*)$/s.exec(url);
+  return scp
+    ? { kind: 'scp', ...(scp[1] === undefined ? {} : { user: scp[1] }), host: scp[2], path: scp[3] }
+    : { kind: 'relative', path: url };
+}
+
+export function isRelativePath(url: string): boolean {
+  return remoteUrlProblem(url, false) === undefined && parseAddress(url).kind === 'relative';
+}
+
+/**
+ * Why Workler does not hand `url` to Git, or undefined. `shared`: it stands in a file other people use, so an address
+ * that depends on the folder it is used in, or that makes Windows log in to a file server, is refused too.
+ */
+export function remoteUrlProblem(url: string, shared: boolean): string | undefined {
+  if (url === '') {
+    return 'it is empty';
+  }
+  if (/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(url)) {
+    return 'it holds control characters';
+  }
+  if (url.startsWith('-')) {
+    return 'it starts with "-", which Git reads as an option';
+  }
+  if (/^[A-Za-z0-9+.-]*::/.test(url)) {
+    return '"<name>::" addresses run a program';
+  }
+  const address = parseAddress(url);
+  if (address.scheme !== undefined && !SCHEMES.includes(address.scheme)) {
+    return `"${address.scheme}://" is not supported (use ${SCHEMES.slice(0, 5).join(', ')})`;
+  }
+  // ssh would read either as an option.
+  if (/^(-|%2d)/i.test(address.host ?? '') || /^(-|%2d)/i.test(address.user ?? '') || (address.kind === 'scp' && address.path.startsWith('-'))) {
+    return 'its host, user or path starts with "-"';
+  }
+  if (!shared) {
+    return undefined;
+  }
+  if (address.kind === 'relative') {
+    return 'it is a relative path, which means another place on each machine';
+  }
+  if (/^[\\/]{2}/.test(url) || (address.scheme === 'file' && !['', 'localhost'].includes(address.host ?? ''))) {
+    return 'it names a file server';
+  }
+  return undefined;
+}
+
+/** Why `init` does not write an `origin` into a shared file. The reason never repeats the address: it may hold a secret. */
+export function unshareableReason(url: string): string | undefined {
+  const problem = remoteUrlProblem(url, false);
+  if (problem !== undefined) {
+    return `its origin cannot be used: ${problem}`;
+  }
+  const address = parseAddress(url);
+  if (address.kind === 'absolute' || address.kind === 'relative' || address.scheme === 'file') {
+    return 'its origin is a path on this machine';
+  }
+  const ssh = address.kind === 'scp' || address.scheme?.includes('ssh');
+  if ((address.user !== undefined && !(ssh && address.user === 'git')) || address.path.includes('@')) {
+    return 'its origin holds a login';
+  }
+  if (/[?#]/.test(url)) {
+    return 'its origin may hold a token (it has a "?" or "#" part)';
+  }
+  const host = address.host ?? '';
+  // An SSH alias from ~/.ssh/config, a url.insteadOf shorthand, or localhost.
+  if (host.startsWith('[') ? /^\[(::1?|0*(:0*)*:0*1)\]$/.test(host) : !host.includes('.') || /^(127\.|0\.0\.0\.0$)/.test(host) || /\.localhost$/i.test(host)) {
+    return 'its origin names a host that may exist only for this machine';
+  }
+  return undefined;
+}
+
+/** For messages: without the user, password and query a URL may hold. */
+export function displayUrl(url: string): string {
+  const safe = url
+    .replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)@/s, (whole, scheme: string, user: string) => (user === 'git' ? whole : `${scheme}***@`))
+    .replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/[^?#]*)[?#].*$/s, '$1?***');
+  return displayPath(safe);
+}
+
+/** The folder `git clone` would pick, or undefined when the address gives no usable name. */
+export function folderNameFor(url: string): string | undefined {
+  const address = parseAddress(url);
+  const trimmed = address.path.replace(/[\\/]+$/, '').replace(/[\\/]\.git$/, '');
+  const name = (trimmed.split(/[\\/]/).pop() ?? '').replace(/\.git$/, '');
+  return name === '' || name === '.' || name === '..' || name.startsWith('-') ? undefined : name;
+}

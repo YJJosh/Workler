@@ -5,6 +5,8 @@ export const WORKSPACES_DIR = '.workspaces';
 export const LEGACY_WORKSPACES_DIR = '.worktrees';
 /** Folder names read everywhere, the default first. */
 export const WORKSPACES_DIR_NAMES: readonly string[] = [WORKSPACES_DIR, LEGACY_WORKSPACES_DIR];
+/** Checkout of the repository that shares a group's .workler; Workler's own folder in the group root, never a project. */
+export const SHARED_GROUP_DIR = '.workler-group';
 export const MAIN_WORKSPACE_NAME = 'main';
 export const PACKAGE_NAME = 'workler';
 
@@ -14,6 +16,8 @@ export const SETUP_OUTPUT_KEY = 'workler.setupOutput';
 export const SEED_OUTPUT_KEY = 'workler.seedOutput';
 /** Set by `git clone -c` and unset once `add` has checked out and marked the clone: an interrupted add leaves it. */
 export const INCOMPLETE_ADD_KEY = 'workler.addIncomplete';
+/** Set by `git clone -c` and unset once `workler clone` has checked the repository out: an interrupted one leaves it. */
+export const INCOMPLETE_CLONE_KEY = 'workler.cloneIncomplete';
 /** Both records for a group workspace folder, which has no git config. */
 export const SETUP_RECORD_FILE = '.workler-setup.json';
 

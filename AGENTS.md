@@ -68,7 +68,8 @@ user documentation lives in [`docs/`](docs/).
   exports (create, remove, setup, list, project discovery).
 - `src/rules.ts`: `.workler` copy, link and seed rules. `src/clone.ts`: the
   copy engine (clones where the file system can). `src/setup.ts`: setup
-  commands. `src/groups.ts`: project groups.
+  commands. `src/groups.ts`: project groups. `src/group-clone.ts`: `workler
+  clone` (CLI only). `src/remotes.ts`: which Git addresses are allowed.
 - `src/release.ts`: release lookup and downloads. `src/self-update.ts`: the
   binary swap behind `workler update`. `src/update-notice.ts`: the daily
   new-version notice and its background lookup (`workler __update-check`).
@@ -80,8 +81,12 @@ user documentation lives in [`docs/`](docs/).
 
 ## Rules that must hold
 
-- The library API never touches the network; only the CLI's `update` command
-  and its new-version notice do, and the notice never fails a command.
+- The library API never touches the network; only the CLI's `update`, `fetch`,
+  `sync` and `clone` commands and its new-version notice do, and the notice
+  never fails a command.
+- `clone` deletes nothing it did not make in the same run, and never changes a
+  project that is there. An address from a `remote` line is somebody else's
+  input: `remoteUrlProblem` decides what reaches Git.
 - The API takes an explicit project root and never reads `process.cwd()` or
   changes global state. Every function is synchronous. Domain failures throw
   `WorklerError` with a `code`.

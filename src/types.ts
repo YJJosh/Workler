@@ -17,6 +17,14 @@ export interface ProjectEntry {
   raw: string;
 }
 
+/** A `remote <path> <url>` line: where `workler clone` gets the project at `path`. */
+export interface RemoteEntry {
+  /** The path of a `project` line, spelled the same. */
+  path: string;
+  /** As written; may hold a login somebody added by hand. */
+  url: string;
+}
+
 /** A `setup [--if-missing <path>] <command>` line: shell command run after the rules in a new workspace and by `workler setup`. */
 export interface SetupCommand {
   /** Trimmed of surrounding whitespace. */
@@ -29,6 +37,7 @@ export interface SetupCommand {
 export interface WorklerConfig {
   rules: WorklerRule[];
   projects: ProjectEntry[];
+  remotes: RemoteEntry[];
   setup: SetupCommand[];
 }
 

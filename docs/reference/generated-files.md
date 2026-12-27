@@ -45,9 +45,12 @@ A [project group](/guide/project-groups) root is a plain folder, so there is no 
 
 | Path | Created by | Purpose |
 | --- | --- | --- |
-| `.workler` | `workler init` or you | `project <path>` lines naming the repositories below, plus optional group-level copy, link and seed rules and setup commands. |
+| `.workler-group/` | [`workler clone`](/reference/cli/clone), or you [when you share a group](/guide/project-groups#sharing-a-group) | A normal clone of the repository that shares the group's `.workler`. Workler's own folder: not a project, and not cloned into workspaces. |
+| `.workler` | `workler init` or you | `project <path>` lines naming the repositories below and `remote` lines saying where they come from, plus optional group-level copy, link and seed rules and setup commands. |
 | `.workspaces/` | `workler init` / `workler add` | One subdirectory per group workspace. |
 | `.gitignore` | `workler init` / `workler add` | Gets a `.workspaces/` line (only matters if the folder sits inside some outer repository). Not written into a nested group workspace, which already lives under an ignored `.workspaces/`. |
+
+A repository `workler clone` is still cloning has `workler.cloneIncomplete` in its Git config. The key goes away when the clone is complete; if it stays, the next `workler clone` finishes that clone.
 
 Each group workspace under `.workspaces/<name>` is a plain directory holding:
 
