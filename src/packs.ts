@@ -430,24 +430,27 @@ function unmarkedLinks(mainPacks: Pack[], workspacePackDir: string): string[] {
 // A pack ends in the hash of everything before it. So do its .idx and .rev, right after a copy of the pack's hash.
 // Undefined when main deleted the pack meanwhile. One command checks a pack once, however many workspaces take it.
 function isIntact(pack: Pack): boolean | undefined {
-  const file = packFile(pack, 'pack');
-  let intact = checkedPacks.get(file);
-  if (intact === undefined) {
-    try {
-      const packHash = trailingHash(pack, 'pack');
-      intact = packHash !== undefined && ['idx', ...(exists(packFile(pack, 'rev')) ? ['rev'] : [])].every((extension) => {
-        const hash = trailingHash(pack, extension);
-        return hash !== undefined && hash.previous.equals(packHash.own);
-      });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        return undefined;
-      }
-      throw error;
+  try {
+    const extensions = ['pack', 'idx', ...(exists(packFile(pack, 'rev')) ? ['rev'] : [])];
+    // The files, not only their paths: a repack can put others there. No ctime, which a hardlink changes.
+    const key = extensions.map((extension) => {
+      const file = packFile(pack, extension);
+      const { ino, size, mtimeMs } = fs.statSync(file);
+      return `${file} ${ino} ${size} ${mtimeMs}`;
+    }).join('\n');
+    let intact = checkedPacks.get(key);
+    if (intact === undefined) {
+      const [packHash, ...others] = extensions.map((extension) => trailingHash(pack, extension));
+      intact = packHash !== undefined && others.every((hash) => hash !== undefined && hash.previous.equals(packHash.own));
+      checkedPacks.set(key, intact);
     }
-    checkedPacks.set(file, intact);
+    return intact;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return undefined;
+    }
+    throw error;
   }
-  return intact;
 }
 
 const checkedPacks = new Map<string, boolean>();
@@ -456,19 +459,24 @@ const checkedPacks = new Map<string, boolean>();
 function trailingHash(pack: Pack, extension: string): { own: Buffer; previous: Buffer } | undefined {
   const length = pack.hash.length / 2;
   const digest = crypto.createHash(length === 20 ? 'sha1' : 'sha256');
-  const chunk = Buffer.allocUnsafe(4 * 1024 * 1024);
-  let tail = Buffer.alloc(0);
+  // The bytes not hashed yet stay at the front of the buffer.
+  const buffer = Buffer.allocUnsafe(4 * 1024 * 1024);
+  let kept = 0;
   const fd = fs.openSync(packFile(pack, extension), 'r');
   try {
-    for (let read = fs.readSync(fd, chunk); read > 0; read = fs.readSync(fd, chunk)) {
-      const pending = Buffer.concat([tail, chunk.subarray(0, read)]);
-      const end = Math.max(0, pending.length - 2 * length);
-      digest.update(pending.subarray(0, end));
-      tail = pending.subarray(end);
+    for (;;) {
+      const read = fs.readSync(fd, buffer, kept, buffer.length - kept, null);
+      if (read === 0) break;
+      const filled = kept + read;
+      const end = Math.max(0, filled - 2 * length);
+      digest.update(buffer.subarray(0, end));
+      buffer.copyWithin(0, end, filled);
+      kept = filled - end;
     }
   } finally {
     fs.closeSync(fd);
   }
+  const tail = buffer.subarray(0, kept);
   const previous = tail.subarray(0, -length);
   const own = tail.subarray(-length);
   return digest.update(previous).digest().equals(own) ? { own, previous } : undefined;
