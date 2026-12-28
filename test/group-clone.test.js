@@ -385,6 +385,7 @@ test('a project whose clone was cut off is finished in place', (t) => {
   // During the checkout: a half-written file and Git's lock.
   cutOff();
   write('one\n', project, 'big.txt');
+  write('', project, 'README.md');
   write('', project, '.git', 'index.lock');
   finished();
 

@@ -638,8 +638,11 @@ export function removableLocalData(repo: string, managedPaths: readonly string[]
   return entries === undefined || worktrees === undefined ? undefined : [...entries, ...worktrees].slice(0, limit);
 }
 
-/** For a clone without an index: entries that are not (the start of) a file of HEAD, so a checkout would destroy them. */
-export function incompleteCloneLocalData(repo: string, managedPaths: readonly string[]): LocalDataEntry[] | undefined {
+/**
+ * For a clone without an index: entries that are not a file of HEAD, or the start of one. `anyPartial`: any number of
+ * files may be cut short, as after a full disk; otherwise only the newest.
+ */
+export function incompleteCloneLocalData(repo: string, managedPaths: readonly string[], anyPartial = false): LocalDataEntry[] | undefined {
   // HEAD is unborn when the clone stopped before its fetch finished; then nothing is tracked yet.
   const tree = gitMaybe(repo, ['rev-parse', '--verify', '--quiet', 'HEAD']) === undefined ? '' : gitMaybeUntrimmed(repo, ['ls-tree', '-r', '-z', 'HEAD']);
   // Without an index every file is "other"; no --exclude-standard, so ignored files are listed too.
@@ -702,6 +705,9 @@ export function incompleteCloneLocalData(repo: string, managedPaths: readonly st
     } else if (!sameAsBlob(repo, content, file.oid)) {
       partial.push({ path: file.path, mtime: fs.statSync(entry).mtimeMs });
     }
+  }
+  if (anyPartial) {
+    return entries;
   }
   partial.sort((left, right) => right.mtime - left.mtime);
   entries.push(...partial.slice(1).map((file) => ({ path: file.path, kind: 'uncommitted' as const })));

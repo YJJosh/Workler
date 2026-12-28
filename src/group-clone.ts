@@ -467,7 +467,7 @@ function checkOut(dir: string): string | undefined {
       return `Git cannot write some of its files${left ? `, such as ${displayPath(left.split('\0')[0])}` : ''}`;
     }
   } else if (isBorn(dir)) {
-    const foreign = incompleteCloneLocalData(dir, []);
+    const foreign = incompleteCloneLocalData(dir, [], true);
     if (foreign === undefined || foreign.length > 0) {
       return `files there are not from the repository; move them away and try again\n  ${describeLocalData(foreign).join('\n  ')}`;
     }
