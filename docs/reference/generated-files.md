@@ -50,6 +50,8 @@ A [project group](/guide/project-groups) root is a plain folder, so there is no 
 | `.workspaces/` | `workler init` / `workler add` | One subdirectory per group workspace. |
 | `.gitignore` | `workler init` / `workler add` | Gets a `.workspaces/` line (only matters if the folder sits inside some outer repository). Not written into a nested group workspace, which already lives under an ignored `.workspaces/`. |
 
+`.workler-group/` has `workler.installedList` in its Git config: the commit whose `.workler` Workler last copied to the group folder. `workler clone` uses it to notice an edit by hand.
+
 A repository `workler clone` is still cloning has `workler.cloneIncomplete` in its Git config. The key goes away when the clone is complete; if it stays, the next `workler clone` finishes that clone.
 
 Each group workspace under `.workspaces/<name>` is a plain directory holding:

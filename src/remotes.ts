@@ -71,8 +71,17 @@ export function remoteUrlProblem(url: string, shared: boolean): string | undefin
   if (address.kind === 'relative') {
     return 'it is a relative path, which means another place on each machine';
   }
-  if (/^[\\/]{2}/.test(url) || (address.scheme === 'file' && !['', 'localhost'].includes(address.host ?? ''))) {
-    return 'it names a file server';
+  if (address.kind === 'absolute' || address.scheme === 'file') {
+    let target: string;
+    try {
+      target = address.scheme === 'file' ? decodeURIComponent(address.path) : address.path;
+    } catch (_) {
+      return 'its path is not encoded correctly';
+    }
+    // Windows logs in to the server of `\\server\share` and `\??\UNC\...`, in either slash.
+    if (/^[\\/]([\\/]|\?\?[\\/])/.test(target) || !['', 'localhost', undefined].includes(address.host)) {
+      return 'it names a file server';
+    }
   }
   return undefined;
 }
@@ -113,7 +122,8 @@ export function displayUrl(url: string): string {
 /** The folder `git clone` would pick, or undefined when the address gives no usable name. */
 export function folderNameFor(url: string): string | undefined {
   const address = parseAddress(url);
-  const trimmed = address.path.replace(/[\\/]+$/, '').replace(/[\\/]\.git$/, '');
+  const pathOnly = address.kind === 'url' ? address.path.replace(/[?#].*$/s, '') : address.path;
+  const trimmed = pathOnly.replace(/[\\/]+$/, '').replace(/[\\/]\.git$/, '');
   const name = (trimmed.split(/[\\/]/).pop() ?? '').replace(/\.git$/, '');
   return name === '' || name === '.' || name === '..' || name.startsWith('-') ? undefined : name;
 }

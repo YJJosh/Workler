@@ -43,11 +43,11 @@ Run it again after a failed or interrupted clone: it goes on where it stopped.
   const json = parsed.flags.json === true;
   const say = json ? () => {} : (line: string) => console.log(line);
   const options = { dryRun, ...progress(say, dryRun) };
-  const result = clone(parsed.positionals[0], parsed.positionals[1], options);
+  const { groupSetup, ...result } = clone(parsed.positionals[0], parsed.positionals[1], options);
 
   const failed = result.projects.filter((project) => project.status === 'failed');
   const missing = result.projects.filter((project) => project.status === 'no-remote');
-  const declared = declaredSetup(result);
+  const declared = declaredSetup({ ...result, groupSetup });
   const command = `${PACKAGE_NAME} clone --setup`;
   let runs: SetupRun[] | undefined;
   if (parsed.flags.setup === true && !dryRun) {

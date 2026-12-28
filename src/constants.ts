@@ -18,6 +18,8 @@ export const SEED_OUTPUT_KEY = 'workler.seedOutput';
 export const INCOMPLETE_ADD_KEY = 'workler.addIncomplete';
 /** Set by `git clone -c` and unset once `workler clone` has checked the repository out: an interrupted one leaves it. */
 export const INCOMPLETE_CLONE_KEY = 'workler.cloneIncomplete';
+/** In the shared repository's checkout: the commit whose .workler `workler clone` last left in the group folder. */
+export const INSTALLED_LIST_KEY = 'workler.installedList';
 /** Both records for a group workspace folder, which has no git config. */
 export const SETUP_RECORD_FILE = '.workler-setup.json';
 

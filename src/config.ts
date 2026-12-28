@@ -1,9 +1,8 @@
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { CONFIG_FILE, SETUP_RECORD_FILE, SHARED_GROUP_DIR, WORKSPACES_DIR_NAMES } from './constants';
 import { WorklerError } from './errors';
-import { findSymlinkAncestor, isCorrectSymlink, pathsHaveSameContent, projectPairFor } from './fs-utils';
+import { findSymlinkAncestor, isCorrectSymlink, pathsHaveSameContent, projectPairFor, replaceFile } from './fs-utils';
 import { recordedRootChain } from './git';
 import { remoteUrlProblem } from './remotes';
 import type { RecordedOutputs } from './setup';
@@ -419,14 +418,7 @@ export function writeConfigLines(root: string, update: (lines: string[], newline
   const trailing = before.endsWith('\n');
   const lines = (trailing ? before.slice(0, before.endsWith('\r\n') ? -2 : -1) : before).split(/\r?\n/);
   const after = update(lines, newline).join(newline) + (trailing ? newline : '');
-  const temporary = `${configPath}.${randomUUID()}.tmp`;
-  try {
-    fs.writeFileSync(temporary, after, { flag: 'wx' });
-    fs.renameSync(temporary, configPath);
-  } catch (error) {
-    fs.rmSync(temporary, { force: true });
-    throw error;
-  }
+  replaceFile(configPath, after);
   try {
     return readConfig(root);
   } catch (error) {
