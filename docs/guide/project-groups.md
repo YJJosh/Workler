@@ -36,6 +36,9 @@ created .workler
 project projects/api
 project projects/web
 project tools
+remote  projects/api git@github.com:me/api.git
+remote  projects/web git@github.com:me/web.git
+no remote line for tools: it has no origin remote
 ready   .workspaces
 ignored .workspaces/ in .gitignore
 ```
@@ -45,6 +48,46 @@ You can also write the file by hand; `add` then adds the `.gitignore` line itsel
 To change the members of a group later, edit its `project` lines, or call `addGroupProject` and `removeGroupProject` from the [API](/reference/api). Removing a member leaves its folder in place. A workspace keeps the members it was created with: only workspaces added after the change clone a new member, and an older workspace's clone of a removed member is checked like any other member before `remove` deletes it.
 
 A group root must be a plain folder. A Git repository whose `.workler` declares projects is rejected by `add` with a clear message rather than half-honored.
+
+## Sharing a group
+
+With `remote` lines and a small Git repository for the list, one command gets the whole group on another machine.
+
+The list says where each project comes from. `workler init` writes these lines, also into a group you already have:
+
+```txt
+project projects/api
+remote projects/api git@github.com:me/api.git
+project projects/web
+remote projects/web git@github.com:me/web.git
+```
+
+To share it, make an empty repository (here `shop`) and run in the group folder:
+
+```bash
+git clone git@github.com:me/shop.git .workler-group
+cp .workler .workler-group/.workler
+cd .workler-group
+git add .workler
+git commit -m "Add the project list"
+git push -u origin HEAD
+```
+
+On another machine:
+
+```bash
+workler clone git@github.com:me/shop.git   # makes shop/ with every project
+cd shop
+workler clone --setup                      # runs their setup commands, once you have read them
+```
+
+Later, `workler clone` inside the group gets the newest list and clones what is missing. It never deletes or changes a project. [`workler clone`](/reference/cli/clone) has the details: an edited list, failed clones, HTTPS instead of SSH.
+
+`.workler-group/` belongs to Workler. It is not a project, and `add` does not clone it into workspaces.
+
+::: warning
+Workler 0.8 and older cannot read a file with `remote` lines (`unknown action "remote"`): every command in the group folder stops. Update Workler on all machines before you add them.
+:::
 
 ## Creating a group workspace
 

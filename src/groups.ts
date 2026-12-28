@@ -74,12 +74,12 @@ export function requireDeclaredProject(projects: string[], project: string): str
 
 // lstat each component, never following a link; the first entry that is not
 // a real directory decides. `ancestor` names it when it is not the member.
-interface MemberWalk {
+export interface MemberWalk {
   kind: 'missing' | 'link' | 'file' | 'directory';
   ancestor?: string;
 }
 
-function walkToMember(base: string, project: string): MemberWalk {
+export function walkToMember(base: string, project: string): MemberWalk {
   const segments = project.split('/');
   for (let depth = 1; depth <= segments.length; depth += 1) {
     const current = path.join(base, ...segments.slice(0, depth));
@@ -325,11 +325,11 @@ function configCopyMatches(dir: string, groupRoot: string, projects: string[]): 
     if (recorded.size > 0) {
       return recorded.has(configCopyHash(content));
     }
-    // A workspace made before the hash was recorded: only its project lines may differ.
+    // A workspace made before the hash was recorded: only its project and remote lines may differ.
     // Only a copy that still parses may differ in its project lines: an invalid edit is local data.
     readConfig(dir);
     const withoutProjects = (file: string) =>
-      fs.readFileSync(file, 'utf8').split(/\r?\n/).filter((line) => !/^\s*project(\s|$)/.test(line)).join('\n');
+      fs.readFileSync(file, 'utf8').split(/\r?\n/).filter((line) => !/^\s*(project|remote)(\s|$)/.test(line)).join('\n');
     return withoutProjects(copy) === withoutProjects(group);
   } catch (_) {
     return false;

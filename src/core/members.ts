@@ -1,7 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
-import { canWriteConfigPath, pathsOverlap, quoteConfigPath, readConfig } from '../config';
+import { canWriteConfigPath, pathsOverlap, quoteConfigPath, readConfig, writeConfigLines } from '../config';
 import { CONFIG_FILE } from '../constants';
 import { WorklerError } from '../errors';
 import { hasIndependentGitDirectory } from '../git';
@@ -26,28 +24,9 @@ function requireGroup(rootInput: string) {
   return info;
 }
 
-// Keeps every other line, comment and line ending as written.
-function writeConfigLines(root: string, update: (lines: string[], newline: string) => string[]): string[] {
-  const configPath = path.join(root, CONFIG_FILE);
-  const before = fs.readFileSync(configPath, 'utf8');
-  const newline = before.includes('\r\n') ? '\r\n' : '\n';
-  const trailing = before.endsWith('\n');
-  const lines = (trailing ? before.slice(0, before.endsWith('\r\n') ? -2 : -1) : before).split(/\r?\n/);
-  const after = update(lines, newline).join(newline) + (trailing ? newline : '');
-  const temporary = `${configPath}.${randomUUID()}.tmp`;
-  try {
-    fs.writeFileSync(temporary, after, { flag: 'wx' });
-    fs.renameSync(temporary, configPath);
-  } catch (error) {
-    fs.rmSync(temporary, { force: true });
-    throw error;
-  }
-  try {
-    return readConfig(root).projects.map((entry) => entry.path);
-  } catch (error) {
-    fs.writeFileSync(configPath, before);
-    throw error;
-  }
+function remoteLinePath(line: string): string | undefined {
+  const match = /^\s*remote\s+(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(line);
+  return (match?.[1] ?? match?.[2] ?? match?.[3])?.split(/[\\/]+/).filter((part) => part && part !== '.').join('/');
 }
 
 function isProjectLine(line: string): boolean {
@@ -87,12 +66,12 @@ export function addGroupProject(rootInput: string, project: string): GroupProjec
       throw new WorklerError('NOT_A_GIT_REPO', `cannot declare "${project}": ${unusable}`, { project, reason: unusable });
     }
     assertRepositoryDeclaresNoProjects(memberRoot);
-    const projects = writeConfigLines(info.root, (lines) => {
+    const { projects } = writeConfigLines(info.root, (lines) => {
       const last = lines.reduce((found, line, index) => (isProjectLine(line) ? index : found), -1);
       const at = last === -1 ? lines.length : last + 1;
       return [...lines.slice(0, at), `project ${quoteConfigPath(project)}`, ...lines.slice(at)];
     });
-    return { projects };
+    return { projects: projects.map((entry) => entry.path) };
   });
 }
 
@@ -114,10 +93,11 @@ export function removeGroupProject(rootInput: string, project: string): GroupPro
     if (entries.length === 1) {
       throw new WorklerError('INVALID_OPTIONS', `"${project}" is the group's only project`, { project });
     }
-    const projects = writeConfigLines(info.root, (lines) => {
+    const { projects } = writeConfigLines(info.root, (lines) => {
       const index = lines.findIndex((line) => line.trim() === entry.raw);
-      return index === -1 ? lines : [...lines.slice(0, index), ...lines.slice(index + 1)];
+      // A `remote` line without its `project` line does not parse.
+      return lines.filter((line, at) => at !== index && remoteLinePath(line) !== project);
     });
-    return { projects };
+    return { projects: projects.map((entry) => entry.path) };
   });
 }

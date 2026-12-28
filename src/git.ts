@@ -44,7 +44,7 @@ export function withoutDownloads<T>(use: () => T): T {
   }
 }
 
-function runGit(repo: string | null, args: string[], stdio: 'pipe' | 'quiet' | 'inherit', input?: string): SpawnSyncReturns<string> {
+function runGit(repo: string | null, args: string[], stdio: 'pipe' | 'quiet' | 'inherit' | 'attached', input?: string): SpawnSyncReturns<string> {
   const stdin = input === undefined ? 'ignore' : 'pipe';
   // cwd, not `git -C`: Git for Windows can treat an 8.3 short path and the
   // long-form cwd as different working trees.
@@ -55,7 +55,7 @@ function runGit(repo: string | null, args: string[], stdio: 'pipe' | 'quiet' | '
     input,
     // Node's default is too small for large repositories (ls-files of 500,000 paths passes 64 MiB); ENOBUFS is a failure.
     maxBuffer: 512 * 1024 * 1024,
-    stdio: stdio === 'pipe' ? [stdin, 'pipe', 'pipe'] : stdio === 'quiet' ? [stdin, 'pipe', 'ignore'] : 'inherit',
+    stdio: stdio === 'pipe' ? [stdin, 'pipe', 'pipe'] : stdio === 'quiet' ? [stdin, 'pipe', 'ignore'] : stdio === 'attached' ? ['inherit', 'ignore', 'inherit'] : 'inherit',
   });
 }
 
@@ -135,6 +135,14 @@ export function gitInherit(repo: string | null, args: string[]): void {
     const detail = gitProcessFailure(result);
     throw new Error(`git ${args.join(' ')} failed${detail ? `: ${detail}` : ''}`);
   }
+}
+
+/**
+ * Runs a Git command that may ask for a login: it shares the terminal and shows its progress and errors on stderr. Its
+ * stdout is dropped, so Workler's stays readable by scripts. False when Git fails.
+ */
+export function gitAttached(repo: string | null, args: string[]): boolean {
+  return runGit(repo, args, 'attached').status === 0;
 }
 
 /** A path-valued local config key exactly as written: --null keeps leading and trailing spaces `gitMaybe` would trim. */
@@ -740,6 +748,11 @@ export function describeLocalData(entries: readonly LocalDataEntry[] | undefined
 // git status -z and readdir return names verbatim: a newline, terminal escape or bidi control could forge or
 // reorder message text, so such names get C-style escapes, the way git quotes paths.
 const UNSAFE_IN_DISPLAY = /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}"\\]/u;
+
+/** For text that is shown unquoted: a .workler line or command from somebody else. Tabs stay. */
+export function escapeControls(text: string): string {
+  return text.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, (char) => (char === '\t' ? char : `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`));
+}
 
 export function displayPath(path: string): string {
   if (!UNSAFE_IN_DISPLAY.test(path)) {

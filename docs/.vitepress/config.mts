@@ -84,6 +84,7 @@ export default defineConfig({
           items: [
             { text: "Overview", link: "/reference/cli/" },
             { text: "workler init", link: "/reference/cli/init" },
+            { text: "workler clone", link: "/reference/cli/clone" },
             { text: "workler add", link: "/reference/cli/add" },
             { text: "workler apply", link: "/reference/cli/apply" },
             { text: "workler setup", link: "/reference/cli/setup" },

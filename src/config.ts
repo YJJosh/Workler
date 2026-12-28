@@ -1,22 +1,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIG_FILE, SETUP_RECORD_FILE, WORKSPACES_DIR_NAMES } from './constants';
+import { CONFIG_FILE, SETUP_RECORD_FILE, SHARED_GROUP_DIR, WORKSPACES_DIR_NAMES } from './constants';
 import { WorklerError } from './errors';
-import { findSymlinkAncestor, isCorrectSymlink, pathsHaveSameContent, projectPairFor } from './fs-utils';
-import { recordedRootChain } from './git';
+import { findSymlinkAncestor, isCorrectSymlink, pathsHaveSameContent, projectPairFor, replaceFile } from './fs-utils';
+import { escapeControls, recordedRootChain } from './git';
+import { remoteUrlProblem } from './remotes';
 import type { RecordedOutputs } from './setup';
-import type { ProjectEntry, SetupCommand, WorklerConfig, WorklerRule } from './types';
+import type { ProjectEntry, RemoteEntry, SetupCommand, WorklerConfig, WorklerRule } from './types';
 
 const EXPECTED_SYNTAX =
-  'copy <path> | link <path> | seed <path> | project <path> | setup [--if-missing <path>] <command>  (quote paths that contain spaces, "#" after whitespace starts a comment)';
+  'copy <path> | link <path> | seed <path> | project <path> | remote <project path> <url> | setup [--if-missing <path>] <command>  (quote paths that contain spaces, "#" after whitespace starts a comment)';
 const SETUP_ACTION = 'setup';
 const IF_MISSING_OPTION = '--if-missing';
 
 function parseError(lineNumber: number, column: number, rawLine: string, message: string, expected: string): never {
+  // A URL may hold a login, and in a line that does not parse nobody knows where it ends. Setup commands are shown as they are.
+  const secret = /^\s*remote/i.test(rawLine) || (/:\/\//.test(rawLine) && !/^\s*setup\s/.test(rawLine)) || (rawLine.includes('@') && !/^\s*(setup|copy|link|seed)\s/.test(rawLine));
+  const start = secret ? /^\s*[a-z]+(\s+[\w./-]+(?=\s|$))?(?=\s|$)/i.exec(rawLine)?.[0] ?? '' : rawLine;
+  const shown = start.trimEnd() === rawLine.trimEnd() ? rawLine : `${start} ***`;
   throw new WorklerError(
     'CONFIG_INVALID',
-    `${CONFIG_FILE}:${lineNumber}:${column}: ${message}\n` +
-      `  ${lineNumber} | ${rawLine}\n` +
+    `${CONFIG_FILE}:${lineNumber}:${column}: ${escapeControls(secret ? message.replace(/"[^"]*(:\/\/|@).*/s, '"***"') : message)}\n` +
+      `  ${lineNumber} | ${escapeControls(shown)}\n` +
       `  expected: ${expected}`,
     { file: CONFIG_FILE, line: lineNumber, column },
   );
@@ -126,6 +131,51 @@ function parseSetupLine(rawLine: string, actionStart: number, lineNumber: number
   return ifMissing === undefined ? { setup: { command, raw: rawLine.trim() } } : { setup: { command, ifMissing, raw: rawLine.trim() }, guardColumn };
 }
 
+const REMOTE_ACTION = 'remote';
+const REMOTE_SYNTAX = 'remote <project path> <url>  (quote a path or URL that contains spaces or "#")';
+
+interface ParsedRemote extends RemoteEntry {
+  lineNumber: number;
+  column: number;
+  rawLine: string;
+}
+
+// `line` is comment-stripped. Unlike in a `project` line, a path with spaces needs quotes: the URL follows it.
+function parseRemoteLine(line: string, actionStart: number, lineNumber: number, rawLine: string): ParsedRemote {
+  let cursor = actionStart + REMOTE_ACTION.length;
+  const next = (what: string): { value: string; column: number } => {
+    cursor += line.slice(cursor).length - line.slice(cursor).trimStart().length;
+    const column = cursor + 1;
+    const quote = line[cursor];
+    if (quote === undefined) {
+      parseError(lineNumber, column, rawLine, `missing ${what} in a "remote" line`, REMOTE_SYNTAX);
+    }
+    if (quote !== '"' && quote !== "'") {
+      const value = line.slice(cursor).match(/^\S+/)?.[0] ?? '';
+      cursor += value.length;
+      return { value, column };
+    }
+    const end = line.indexOf(quote, cursor + 1);
+    if (end === -1 || (line[end + 1] !== undefined && !/\s/.test(line[end + 1]))) {
+      parseError(lineNumber, column, rawLine, `the quoted ${what} does not end with ${quote} and a space`, REMOTE_SYNTAX);
+    }
+    const value = line.slice(cursor + 1, end);
+    cursor = end + 1;
+    return { value, column };
+  };
+  const target = next('project path');
+  const targetPath = validateRulePath(target.value, lineNumber, target.column, rawLine);
+  const url = next('URL');
+  if (line.slice(cursor).trim()) {
+    parseError(lineNumber, cursor + 2, rawLine, 'unexpected text after the URL', REMOTE_SYNTAX);
+  }
+  const problem = remoteUrlProblem(url.value, true);
+  if (problem !== undefined) {
+    parseError(lineNumber, url.column, rawLine, `the remote URL of ${targetPath} is not allowed: ${problem}`, 'an https://, ssh:// or git@host:path address');
+  }
+  return { path: targetPath, url: url.value, lineNumber, column: target.column, rawLine };
+}
+
 // Workler writes these into a group workspace folder, so group rules and
 // guards may not name them.
 const GROUP_WORKSPACE_FILES = [CONFIG_FILE, SETUP_RECORD_FILE];
@@ -221,7 +271,7 @@ function ruleOutputInPlace(root: string, workspace: string, rule: WorklerRule): 
 export function readConfig(root: string): WorklerConfig {
   const configPath = path.join(root, CONFIG_FILE);
   if (!fs.existsSync(configPath)) {
-    return { rules: [], projects: [], setup: [] };
+    return { rules: [], projects: [], remotes: [], setup: [] };
   }
   if (!fs.statSync(configPath).isFile()) {
     throw new WorklerError('CONFIG_INVALID', `${CONFIG_FILE} is not a file: ${configPath}`, { file: CONFIG_FILE, path: configPath });
@@ -237,10 +287,12 @@ export function readConfig(root: string): WorklerConfig {
   }
 }
 
-function parseConfig(text: string): WorklerConfig {
+/** @throws WorklerError CONFIG_INVALID */
+export function parseConfig(text: string): WorklerConfig {
   const rules: WorklerRule[] = [];
   let reservedUse: ReservedUse | undefined;
   const projects: ProjectEntry[] = [];
+  const remotes: ParsedRemote[] = [];
   const setup: SetupCommand[] = [];
   const guards: { path: string; lineNumber: number; column: number; rawLine: string }[] = [];
   const entries: ConfigEntry[] = [];
@@ -278,6 +330,14 @@ function parseConfig(text: string): WorklerConfig {
     const actionStart = line.length - line.trimStart().length;
     const actionMatch = line.slice(actionStart).match(/^\S+/);
     const action = actionMatch ? actionMatch[0] : '';
+    if (action === REMOTE_ACTION) {
+      const remote = parseRemoteLine(line, actionStart, lineNumber, rawLine);
+      if (remotes.some((earlier) => earlier.path === remote.path)) {
+        parseError(lineNumber, remote.column, rawLine, `a second remote for "${remote.path}"`, 'one "remote" line per project');
+      }
+      remotes.push(remote);
+      continue;
+    }
     if (action !== 'copy' && action !== 'link' && action !== 'seed' && action !== 'project') {
       parseError(index + 1, actionStart + 1, rawLine, `unknown action "${action}"`, EXPECTED_SYNTAX);
     }
@@ -290,6 +350,10 @@ function parseConfig(text: string): WorklerConfig {
 
     const parsedPath = parseRulePath(line, pathStart, lineNumber, rawLine);
     const targetPath = validateRulePath(parsedPath, lineNumber, pathStart + 1, rawLine);
+    // A clone placed inside another repository's .git could plant hooks there.
+    if (action === 'project' && targetPath.split('/').some((part) => /^(\.git|git~\d+)$/i.test(part.replace(/\p{Cf}/gu, '')))) {
+      parseError(lineNumber, pathStart + 1, rawLine, `a project cannot be inside .git: "${targetPath}"`, 'a path outside .git');
+    }
     const entry: ConfigEntry = { kind: action === 'project' ? 'project' : 'rule', path: targetPath };
 
     // A group rule for these could only conflict with Workler's own file.
@@ -311,6 +375,12 @@ function parseConfig(text: string): WorklerConfig {
       projects.push({ path: targetPath, raw: rawLine.trim() });
     } else {
       rules.push({ action, targetPath, raw: rawLine.trim() });
+    }
+  }
+
+  for (const remote of remotes) {
+    if (!projects.some((project) => project.path === remote.path)) {
+      parseError(remote.lineNumber, remote.column, remote.rawLine, `there is no "project ${remote.path}" line for this remote`, 'the path of a "project" line, spelled the same');
     }
   }
 
@@ -341,7 +411,24 @@ function parseConfig(text: string): WorklerConfig {
     }
   }
 
-  return { rules, projects, setup };
+  return { rules, projects, remotes: remotes.map(({ path: project, url }) => ({ path: project, url })), setup };
+}
+
+// Keeps every other line, comment and line ending as written.
+export function writeConfigLines(root: string, update: (lines: string[], newline: string) => string[]): WorklerConfig {
+  const configPath = path.join(root, CONFIG_FILE);
+  const before = fs.readFileSync(configPath, 'utf8');
+  const newline = before.includes('\r\n') ? '\r\n' : '\n';
+  const trailing = before.endsWith('\n');
+  const lines = (trailing ? before.slice(0, before.endsWith('\r\n') ? -2 : -1) : before).split(/\r?\n/);
+  const after = update(lines, newline).join(newline) + (trailing ? newline : '');
+  replaceFile(configPath, after);
+  try {
+    return readConfig(root);
+  } catch (error) {
+    fs.writeFileSync(configPath, before);
+    throw error;
+  }
 }
 
 /** Same entry, or parent and child. Case-insensitive: `API` and `api` are one folder on a case-insensitive file system. */
@@ -435,8 +522,17 @@ function validateRulePath(targetPath: string, lineNumber: number, column: number
     parseError(lineNumber, column, rawLine, `managing ${workspacesDir} is not allowed`, `a path outside ${workspacesDir}`);
   }
 
+  if (isSharedGroupDirName(first)) {
+    parseError(lineNumber, column, rawLine, `managing ${SHARED_GROUP_DIR} is not allowed`, `a path outside ${SHARED_GROUP_DIR}`);
+  }
+
   // One spelling, so `a\\b` means the same nested path on POSIX and Windows.
   return parts.join('/');
+}
+
+// `first` is lowercase. WORKLE~1 can be its 8.3 alias.
+function isSharedGroupDirName(first: string): boolean {
+  return first === SHARED_GROUP_DIR || /^workle~\d+$/.test(first);
 }
 
 // `first` is lowercase. WORKSP~1 and WORKTR~1 can be the 8.3 aliases of .workspaces and .worktrees.
@@ -448,7 +544,7 @@ function workspacesDirNamed(first: string): string | undefined {
 export function canWriteConfigPath(value: string): boolean {
   return !/[\r\n\\]/.test(value) && !(value.includes('"') && value.includes("'")) &&
     !value.split('/').some((part) => /[. ]$/.test(part) || part.includes(':')) && !/^git~\d+$/i.test(value.split('/')[0]) &&
-    workspacesDirNamed(value.split('/')[0].toLowerCase()) === undefined;
+    workspacesDirNamed(value.split('/')[0].toLowerCase()) === undefined && !isSharedGroupDirName(value.split('/')[0].toLowerCase());
 }
 
 /** Quotes with whichever quote the path lacks, when it needs quoting. */

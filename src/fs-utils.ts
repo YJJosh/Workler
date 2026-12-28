@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WORKSPACES_DIR_NAMES } from './constants';
@@ -54,7 +55,7 @@ export function findSymlinkAncestor(root: string, child: string): string | undef
 
 // Windows: antivirus scanners and the search indexer briefly hold freshly written files open, so moving them fails
 // with EPERM, EACCES or EBUSY for a moment; npm's graceful-fs retries the same way.
-export function renameWithRetry(from: string, to: string): void {
+export function renameWithRetry(from: string | Buffer, to: string | Buffer): void {
   const deadline = Date.now() + 3000;
   for (let wait = 10; ; wait = Math.min(wait * 2, 250)) {
     try {
@@ -75,7 +76,7 @@ export function renameWithRetry(from: string, to: string): void {
 
 // macOS 15 refuses (EACCES) to rename a folder its owner cannot write, even within one parent; macOS 26 allows it.
 // False, with nothing changed, when `from` is not such a folder or cannot be made writable.
-function renameReadOnlyFolder(from: string, to: string): boolean {
+function renameReadOnlyFolder(from: string | Buffer, to: string | Buffer): boolean {
   let mode: number;
   try {
     const stat = fs.lstatSync(from);
@@ -164,6 +165,22 @@ export function removeTree(entry: string): void {
   };
   makeWritable(entry);
   fs.rmSync(entry, { recursive: true, force: true });
+}
+
+/** Replaces or creates a file in one step, keeping the permissions of the one it replaces. */
+export function replaceFile(filePath: string, content: string | Buffer): void {
+  const staged = `${filePath}.${randomUUID()}.tmp`;
+  const mode = entryExists(filePath) ? fs.statSync(filePath).mode & 0o777 : undefined;
+  try {
+    fs.writeFileSync(staged, content, { flag: 'wx', ...(mode === undefined ? {} : { mode }) });
+    if (mode !== undefined) {
+      fs.chmodSync(staged, mode);
+    }
+    renameWithRetry(staged, filePath);
+  } catch (error) {
+    fs.rmSync(staged, { force: true });
+    throw error;
+  }
 }
 
 /** False, with nothing written, when `filePath` is a link to nothing: writing would create a file wherever it points. */

@@ -41,6 +41,8 @@ The API and the CLI share the same core: `workler add` and
   long-running process can drive many projects concurrently. To get
   CLI-style discovery of the nearest enclosing project, call
   `findWorklerRoot(startDir)` yourself.
+- **Offline.** The library never uses the network. Cloning a shared group is a
+  CLI command only: [`workler clone --json`](/reference/cli/clone#json).
 - **Synchronous.** All functions are synchronous, like the CLI.
 - **Structured domain errors.** Validation, project/workspace state, rule,
   setup, and lock failures throw `WorklerError` with a stable `code` (plus
@@ -77,13 +79,13 @@ Ordinary Git repositories do not need initialization. Idempotent;
 the result reports whether the config file was created. In a non-Git folder
 it declares the repositories `discoverProjects` finds: the result lists them
 as `projects` and `discoveredProjects`, and any it could not write (a path
-holding both quote characters, a backslash, or a line break) as `unwritableProjects`. A repository whose path overlaps one the file already declares, or one discovered before it, the way the parser compares paths (case-insensitively, and a parent against its children) is returned under `overlappingProjects` with the path it overlaps, and left out so the written file parses. An existing `.workler` that does not parse is left as is; its parse error is returned as `configError` and the folder is still prepared.
+holding both quote characters, a backslash, or a line break) as `unwritableProjects`. A repository whose path overlaps one the file already declares, or one discovered before it, the way the parser compares paths (case-insensitively, and a parent against its children) is returned under `overlappingProjects` with the path it overlaps, and left out so the written file parses. For each declared project without a `remote` line it writes one from the repository's `origin`, also into an existing file: `remotes` has all entries, `addedRemotes` the paths written by this call, and `omittedRemotes` `{ path, reason }` for those left out (a login in the URL, a path on this machine, no origin); the reason never repeats the URL. An existing `.workler` that does not parse is left as is; its parse error is returned as `configError` and the folder is still prepared.
 
 ### `inspectProject(root): ProjectInfo`
 
 Non-throwing inspection: `{ root, exists, gitRepo, marked,
 configFileExists, workspacesDirExists, initialized, parent, projects,
-isGroup, configError?, memberOf? }`. Every Git repository is immediately
+remotes, isGroup, configError?, memberOf? }`. Every Git repository is immediately
 usable and reports `initialized: true`; a non-Git directory does so only when
 `.workler` explicitly marks it. `parent` is set when the root is itself a
 managed workspace (nested workspaces), or a group workspace folder (then it
@@ -91,7 +93,7 @@ is the group root). For a member clone of a group workspace it is the source
 repository, but only while that is a usable repository reached without
 symbolic links; a replacement at the source path leaves `parent` undefined,
 and a bare `apply` inside the clone refuses. `projects` lists the declared `project` paths of a group
-in file order (always empty for a Git repository) and `isGroup` is true when
+in file order (always empty for a Git repository), `remotes` its `remote` lines as `{ path, url }`, and `isGroup` is true when
 there are any. `configError` carries the parse error when `.workler` cannot
 be read. `memberOf` (a `GroupMembership`) is `{ group, workspace, project }` for a member clone of
 a group workspace, whether or not its source is still usable.
@@ -114,7 +116,7 @@ entry. Returns `{ projects }`, the group's members afterwards.
 
 ### `removeGroupProject(root, project): GroupProjectsResult`
 
-Removes the member's `project` line. Its folder stays where it is. Throws
+Removes the member's `project` line and its `remote` line. Its folder stays where it is. Throws
 `INVALID_OPTIONS` for a path that is not a member and for the group's only
 member.
 

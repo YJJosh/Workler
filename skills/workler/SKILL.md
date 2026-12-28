@@ -18,6 +18,7 @@ workler setup [name[/<project>]]                     # re-run setup commands
 workler remove <name> [--target <path>] [--force]    # refuses local files and unpreserved/unknown history
 workler status | fetch | sync | branch-sync          # main project + every workspace
 workler init                                         # optional: write a starter .workler
+workler clone [<url> [folder]] [--setup] [--dry-run] [--json]   # get a shared project group, or what is missing in it
 workler shell-init                                   # eval output to get `wcd <name>`
 workler update [--check]                             # self-update; only when the user asks
 ```
@@ -56,7 +57,7 @@ Full removal rules, limits, and PowerShell/cmd quoting notes: `reference/cli/rem
 
 ## Project groups & Portler
 
-- **Project groups:** a plain folder whose `.workler` lists `project <path>` lines. `workler add feat` clones every member into `.workspaces/feat/` in the same layout on branch `feat`; address one member as `<name>/<project path>` (e.g. `workler path feat/projects/api`). Each member keeps its own `.workler`.
+- **Project groups:** a plain folder whose `.workler` lists `project <path>` lines. `workler add feat` clones every member into `.workspaces/feat/` in the same layout on branch `feat`; address one member as `<name>/<project path>` (e.g. `workler path feat/projects/api`). Each member keeps its own `.workler`. `remote <path> <url>` lines say where members come from: `workler clone <url>` gets a shared group, `workler clone` inside it gets the newest list and missing projects (never changes existing ones). Read the listed setup commands before `--setup`. If it stops because the group's `.workler` was edited, ask before pushing the edit.
 - **Portler:** each workspace gets its own ports and dev `@` volumes. With `worktrees.volumes: fork` (default where supported), `up` can seed them from the source checkout. Check the installed Portler's `guide/volumes` before changing data. Under `--prod`, a top-level `name:` shares volumes across clones. Use a separate `--volume-set` before changing data. Add `setup portler setup` in `.workler` to run Portler setup in new workspaces.
 
 ## Documentation

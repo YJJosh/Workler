@@ -2,6 +2,7 @@ import { addCommand } from './add';
 import { apiCommand } from './api';
 import { applyCommand } from './apply';
 import { branchSyncCommand } from './branch-sync';
+import { cloneCommand } from './clone';
 import { fetchCommand } from './fetch';
 import { helpCommand } from './help';
 import { statusCommand } from './status';
@@ -49,6 +50,9 @@ export function runCommand(command: string | undefined, args: string[]): Promise
       break;
     case 'apply':
       applyCommand(args);
+      break;
+    case 'clone':
+      cloneCommand(args);
       break;
     case 'list':
     case 'ls':

@@ -87,7 +87,7 @@ workler remove feature-a            # refuses while it holds work you could lose
 | **[Sync](https://yjjosh.github.io/Workler/guide/sync)** | Status, fetch and fast-forward for all workspaces, never a merge or rebase |
 | **[Full isolation](https://yjjosh.github.io/Workler/guide/rules#copying-instead-of-linking)** | `--copy-links` leaves no link into the main project; [`--no-hardlinks`](https://yjjosh.github.io/Workler/reference/cli/add) copies the Git objects too |
 | **[Nested workspaces](https://yjjosh.github.io/Workler/guide/nested-workspaces)** | Workspaces inside workspaces, for parallel features and agents |
-| **[Project groups](https://yjjosh.github.io/Workler/guide/project-groups)** | One `workler add` clones several repositories in the same layout |
+| **[Project groups](https://yjjosh.github.io/Workler/guide/project-groups)** | One `workler add` clones several repositories in the same layout; `workler clone <url>` gets the whole group on a new machine |
 | **[Library API](https://yjjosh.github.io/Workler/reference/api)** | Typed JavaScript and TypeScript functions for the same operations |
 | **[Coding agents](https://yjjosh.github.io/Workler/guide/agent-skill)** | A skill that teaches your agent to use Workler |
 

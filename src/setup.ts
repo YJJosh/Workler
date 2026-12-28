@@ -62,6 +62,8 @@ export interface SetupTarget {
   name: string;
   /** Set for a group's own commands, and for a member's with `project`. */
   group?: { root: string; workspacePath: string; project?: string };
+  /** A main checkout set up by `workler clone --setup`: `path` is `root`, and nothing is recorded for `remove`. */
+  main?: boolean;
   /** What `workler setup` needs to repeat this run; default `name`. */
   address?: string;
 }
@@ -269,6 +271,9 @@ function serializeSetupRecord(setup: string[], seed: string[]): string {
 }
 
 function recordSetupOutput(target: SetupTarget, ifMissing: string, guardPath: string): void {
+  if (target.main) {
+    return;
+  }
   // Reached through a link a command made, the entry is outside the workspace and never Workler's output.
   if (findSymlinkAncestor(target.path, guardPath) !== undefined) {
     return;
@@ -375,7 +380,7 @@ export function settleGuards(pending: PendingGuard[], options: SetupOptions = {}
 
 /** Runs the workspace's setup lines. `pending` collects succeeded guarded commands for a later settleGuards instead of settling here. */
 export function runSetupCommands(target: SetupTarget, options: SetupOptions = {}, pending?: PendingGuard[]): SetupOutcome {
-  if (pathsReferToSameLocation(target.root, target.path)) {
+  if (!target.main && pathsReferToSameLocation(target.root, target.path)) {
     throw new WorklerError('INVALID_OPTIONS', 'refusing to run setup commands in the main workspace');
   }
 
@@ -421,7 +426,7 @@ export function runSetupCommands(target: SetupTarget, options: SetupOptions = {}
         'SETUP_COMMAND_FAILED',
         `setup command not run in ${target.path}: ${setup.command}\n` +
           `  ${setup.ifMissing} is a link whose target no longer exists, so the command would collide with it\n` +
-          `the workspace was kept; remove the link or restore its target, then re-run \`${PACKAGE_NAME} setup ${target.address ?? target.name}\``,
+          `${target.main ? '' : 'the workspace was kept; '}remove the link or restore its target, then re-run \`${setupCall(target)}\``,
         { ...where, command: setup.command, index, commandCount: commands.length, results: outcome.results, ifMissing: setup.ifMissing, cause: 'dangling link' },
       );
     }
@@ -460,7 +465,7 @@ export function runSetupCommands(target: SetupTarget, options: SetupOptions = {}
         'SETUP_COMMAND_FAILED',
         `setup command ${overflow ? 'was stopped' : 'could not be started'} in ${target.path}: ${setup.command}\n` +
           `  ${cause}\n` +
-          `the workspace was kept; ${retryHint(target.address ?? target.name)}`,
+          retryHint(target),
         { ...where, command: setup.command, index, commandCount: commands.length, results: outcome.results, cause },
       );
     }
@@ -490,7 +495,7 @@ export function runSetupCommands(target: SetupTarget, options: SetupOptions = {}
     throw new WorklerError(
       'SETUP_COMMAND_FAILED',
       `setup command failed in ${target.path}: ${setup.command} (${reason})${leftover}\n` +
-        `the workspace was kept; ${retryHint(target.address ?? target.name)}`,
+        retryHint(target),
       { ...where, command: setup.command, exitCode, signal, index, commandCount: commands.length, results: outcome.results, ...(leftBehind ? { leftBehind: setup.ifMissing } : {}) },
     );
   }
@@ -501,8 +506,12 @@ export function runSetupCommands(target: SetupTarget, options: SetupOptions = {}
   return outcome;
 }
 
-function retryHint(address: string): string {
-  return `fix the problem and re-run \`${PACKAGE_NAME} setup ${address}\``;
+function setupCall(target: SetupTarget): string {
+  return target.main ? `${PACKAGE_NAME} clone --setup` : `${PACKAGE_NAME} setup ${target.address ?? target.name}`;
+}
+
+function retryHint(target: SetupTarget): string {
+  return `${target.main ? '' : 'the workspace was kept; '}fix the problem and re-run \`${setupCall(target)}\``;
 }
 
 // Dangling links included.

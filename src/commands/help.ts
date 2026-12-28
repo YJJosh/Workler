@@ -7,6 +7,7 @@ Usage:
   ${PACKAGE_NAME} --version | version --json
   ${PACKAGE_NAME} help [command]
   ${PACKAGE_NAME} init
+  ${PACKAGE_NAME} clone [<url> [folder]] [--setup] [--dry-run] [--json]
   ${PACKAGE_NAME} add <name> [base] [--branch <branch>] [--checkout <ref>] [--target <path>]
                  [--copy-links] [--no-hardlinks] [--force] [--no-setup] [--dry-run]
   ${PACKAGE_NAME} apply [name[/<project>]] [--all] [--copy-links | --no-copy-links] [--force] [--dry-run]
@@ -64,6 +65,9 @@ them for you). "add" there clones every listed repository into ${WORKSPACES_DIR}
 in the same layout and runs each repository's "setup" commands in its clone,
 then the group's own; "path", "apply", "setup" and "status" address one member
 as <name>/<path>. Each repository keeps its own ${CONFIG_FILE} and its own workspaces.
+"remote <path> <url>" lines say where each project comes from. With that ${CONFIG_FILE} in a
+small Git repository, "clone <url>" gets the whole group on a new machine, and "clone"
+inside the group gets the newest list and the projects that are missing.
 
 Run "${PACKAGE_NAME} init" to prepare a project, and "${PACKAGE_NAME} help <command>" (or
 "${PACKAGE_NAME} <command> --help") for details on each command. After "--", every

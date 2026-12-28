@@ -24,6 +24,7 @@ Each non-empty line is:
 
 ```txt
 <action> <path>
+remote <project path> <url>
 setup [--if-missing <path>] <command>
 ```
 
@@ -35,8 +36,24 @@ setup [--if-missing <path>] <command>
 | `seed <path>` | Copy the file or folder into the workspace once, like `copy`, when nothing exists there yet (at `add`, or on `apply` after you deleted it). From then on it is the workspace's own: `apply` never compares or replaces it, even with `--force`, and `remove` does not count it as local data while it is the entry the seed made, even after `npm install` changed it. See [Seeding](/guide/rules#seeding-a-folder-the-workspace-then-owns). |
 | `copy <path>` | Copy the file or folder (recursively, preserving modes and timestamps, symlinks kept as links) into the workspace. Where the file system can, the copy is a clone that shares blocks with the source until either side changes; the output says which (`copied .env (cloned)`). Absolute links into the main project are re-aimed at the workspace. See [Clones and copies](/guide/rules#clones-and-copies) and [Links in a copied tree](/guide/rules#links-in-a-copied-tree). |
 | `project <path>` | Declare a Git repository below this folder as a member of a [project group](/guide/project-groups). Only meaningful in a folder that is not itself a Git repository; `add` rejects a repository whose `.workler` declares projects. The path must lead there through real folders: a symbolic link on the way is never followed, and the source counts as broken. |
+| `remote <project path> <url>` | Say where [`workler clone`](/reference/cli/clone) gets that project. See [Remote lines](#remote-lines). |
 | `setup <command>` | Run `<command>` through the platform shell inside the workspace, after all rules, at the end of [`workler add`](/reference/cli/add) and on [`workler setup`](/reference/cli/setup). Lines run in file order; the first failure stops the run. See [Setup commands](/guide/setup). |
 | `setup --if-missing <path> <command>` | The same, but only while nothing exists at `<path>` in the workspace (a link made by a `link` rule counts when its target exists). The install line for a project that links `node_modules`: skipped when the link resolved, run when it did not. |
+
+### Remote lines
+
+```txt
+project projects/api
+remote projects/api git@github.com:me/api.git
+project "my tools"
+remote "my tools" https://github.com/me/tools.git
+```
+
+- Each `project` line can have one `remote` line, anywhere in the file, with the path spelled the same.
+- Quote a path or URL that contains spaces or `#`. Unlike in a `project` line, a path with spaces always needs quotes here.
+- [`workler clone`](/reference/cli/clone#addresses-and-logins) lists the allowed addresses. Others are an error (`the remote URL of projects/api is not allowed: ...`).
+- Do not write a password or token into the file; Git asks for logins itself. [`workler init`](/reference/cli/init) writes only URLs without one.
+- Workler 0.8 and older stop at such a file with `unknown action "remote"`.
 
 ### Setup commands
 
@@ -75,6 +92,8 @@ Paths are relative to the project root and must stay inside the project. Rejecte
 | `.git` (including `./.git`, case variants and the 8.3 alias `GIT~1`) | `managing .git is not allowed` |
 | `.workspaces` (including `./.workspaces`, case variants and 8.3 aliases such as `WORKSP~1`) | `managing .workspaces is not allowed` |
 | `.worktrees` (the folder of older projects; also case variants and 8.3 aliases such as `WORKTR~1`) | `managing .worktrees is not allowed` |
+| `.workler-group` ([`workler clone`](/reference/cli/clone) keeps the shared list there; also case variants and the 8.3 alias `WORKLE~1`) | `managing .workler-group is not allowed` |
+| For a `project`: any `.git` part, not only the first | `a project cannot be inside .git: "..."` |
 | Empty path | `empty path` |
 
 Forward and backslashes both mean path separators, so a committed rule has the
