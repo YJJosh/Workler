@@ -375,6 +375,13 @@ test('a project whose clone was cut off is finished in place', (t) => {
   git(project, 'config', 'workler.cloneIncomplete', 'true');
   finished();
 
+  // Before Git wrote the marker, and with its other locks.
+  fs.rmSync(project, { recursive: true, force: true, maxRetries: 5 });
+  git(base, 'init', '-q', '-b', 'other', project);
+  write('', project, '.git', 'config.lock');
+  write('', project, '.git', 'HEAD.lock');
+  finished();
+
   // During the checkout: a half-written file and Git's lock.
   cutOff();
   write('one\n', project, 'big.txt');
@@ -395,6 +402,12 @@ test('a project whose clone was cut off is finished in place', (t) => {
   write('later work\n', project, 'big.txt');
   assert.deepStrictEqual(statuses(ok(runCli(root, 'clone', '--json'))), ['projects/api: finished', 'web: present']);
   assert.strictEqual(read(project, 'big.txt'), 'later work\n');
+
+  // Git writes the index even when it could not write every file.
+  cutOff();
+  git(project, 'checkout', '-q', '--force');
+  fs.rmSync(path.join(project, 'big.txt'));
+  finished();
 
   // The shared repository itself.
   const sharedDir = path.join(root, '.workler-group');
@@ -486,7 +499,7 @@ test('a project is never cloned into another repository', (t) => {
   assert.strictEqual(git(member(root, 'web'), 'status', '--porcelain'), '');
 });
 
-test('a stale Git lock fails one project without its URL, and the others go on', (t) => {
+test('a Git configuration that cannot be written fails one project without showing its URL, and the others go on', (t) => {
   const { base } = makeShared(t);
   const secret = 'https://me:SECRET@127.0.0.1:1/api.git';
   const shared = makeRemote(base, 'locked', { '.workler': line('api', secret) + line('web', path.join(base, 'remotes', 'web.git')) });
@@ -494,7 +507,8 @@ test('a stale Git lock fails one project without its URL, and the others go on',
   assert.strictEqual(runCli(base, 'clone', shared).status, 1);
   git(base, 'init', '-q', member(root, 'api'));
   git(member(root, 'api'), 'config', 'workler.cloneIncomplete', 'true');
-  write('', root, 'api', '.git', 'config.lock');
+  // Workler removes a stale lock file, but not a folder.
+  fs.mkdirSync(path.join(root, 'api', '.git', 'config.lock'));
   fs.rmSync(member(root, 'web'), { recursive: true, force: true, maxRetries: 5 });
   const result = runCli(root, 'clone', '--json');
   assert.deepStrictEqual(statuses(result), ['api: failed', 'web: cloned']);
@@ -544,4 +558,38 @@ test('--dry-run --setup shows the group commands of the new list and makes no fo
   push(base, 'grouped', '.workler', `${list}setup echo new\n`);
   assert.deepStrictEqual(commands(ok(runCli(root, 'clone', '--dry-run', '--setup', '--json'))), ['echo new']);
   assert.deepStrictEqual(fs.readdirSync(root), ['.workler-group']);
+});
+
+test('a checkout that cannot write a file keeps failing until it can', { skip: process.platform === 'win32' }, (t) => {
+  const { base, shared, root, webRemote } = makeShared(t);
+  // Longer than a file name may be on Linux and macOS.
+  const seed = path.join(base, 'seeds', 'web');
+  const blob = git(seed, 'rev-parse', 'HEAD:README.md');
+  git(seed, 'update-index', '--add', '--cacheinfo', `100644,${blob},${'x'.repeat(300)}`);
+  git(seed, 'commit', '-qm', 'long');
+  git(seed, 'push', '-q');
+  for (let run = 0; run < 2; run += 1) {
+    const result = runCli(base, 'clone', shared, '--json');
+    assert.deepStrictEqual([result.status, statuses(result)[1]], [1, 'web: failed']);
+  }
+  assert.strictEqual(git(member(root, 'web'), 'config', '--get', 'remote.origin.url'), webRemote);
+});
+
+test('a list committed with CRLF is not taken for an edit', (t) => {
+  const { base, webRemote } = makeShared(t);
+  const shared = makeRemote(base, 'crlf');
+  const seed = path.join(base, 'seeds', 'crlf');
+  git(seed, 'config', 'core.autocrlf', 'false');
+  push(base, 'crlf', '.workler', line('web', webRemote).replace(/\n/g, '\r\n'));
+  const env = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'true' };
+  ok(runCliEnv(base, env, 'clone', shared));
+  ok(runCliEnv(path.join(base, 'crlf'), env, 'clone'));
+});
+
+test('errors about a shared list hide logins and control characters', (t) => {
+  const { base } = makeShared(t);
+  const bad = 'project api\nremote api https://me:SECRET@x.dev/a.git?SECRET extra\u001b[2K\n';
+  const { stderr } = runCli(base, 'clone', makeRemote(base, 'bad', { '.workler': bad }));
+  assert.match(stderr, /unexpected text after the URL/);
+  assert.doesNotMatch(stderr, /SECRET|\u001b\[2K/);
 });

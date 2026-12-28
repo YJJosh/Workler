@@ -406,7 +406,7 @@ function shareableOrigins(root: string, projects: string[]): { remotes: RemoteEn
   const remotes: RemoteEntry[] = [];
   const omitted: InitResult['omittedRemotes'] = [];
   for (const project of projects) {
-    const broken = sourceBrokenReason(root, project);
+    const broken = sourceBrokenReason(root, project) ?? (canQuote(project) ? undefined : 'its path holds both kinds of quotes');
     // The first value as configured: Git fetches from it, and `remote get-url` would apply this machine's url.insteadOf.
     const url = broken === undefined
       ? gitMaybeUntrimmed(memberPath(root, project), ['config', '--local', '--null', '--get-all', 'remote.origin.url'])?.split('\0')[0]

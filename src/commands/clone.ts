@@ -2,7 +2,7 @@ import path from 'node:path';
 import { parseCommandArgs } from '../cli-utils';
 import { CONFIG_FILE, PACKAGE_NAME, SHARED_GROUP_DIR } from '../constants';
 import { relativeToCwd } from '../fs-utils';
-import { displayPath } from '../git';
+import { displayPath, escapeControls } from '../git';
 import { cloneGroup, declaredSetup, findSharedGroup, runDeclaredSetup, updateGroup } from '../group-clone';
 import type { DeclaredSetup, GroupCloneOptions, GroupCloneResult, ProjectCloneResult, SetupRun } from '../group-clone';
 import { displayUrl, folderNameFor, isRelativePath, remoteUrlProblem } from '../remotes';
@@ -153,7 +153,7 @@ function printDeclared(say: (line: string) => void, heading: string, declared: D
       say(`  ${name}: ${error.split('\n')[0]}`);
     }
     for (const { command, ifMissing } of commands) {
-      say(`  ${name}: ${printable(command)}${ifMissing === undefined ? '' : ` (only if ${displayPath(ifMissing)} is missing)`}`);
+      say(`  ${name}: ${escapeControls(command)}${ifMissing === undefined ? '' : ` (only if ${displayPath(ifMissing)} is missing)`}`);
     }
   }
 }
@@ -166,11 +166,6 @@ function describeSetup(entry: DeclaredSetup, runs: SetupRun[] | undefined) {
     status: run?.status ?? 'not-run',
     ...(run?.reason ?? entry.error ? { reason: run?.reason ?? entry.error } : {}),
   };
-}
-
-// Quotes and backslashes are normal in a command; only what could disguise it is escaped.
-function printable(command: string): string {
-  return displayPath(command.replace(/["\\]/g, '')) === command.replace(/["\\]/g, '') ? command : displayPath(command);
 }
 
 function cdPrefix(root: string): string {

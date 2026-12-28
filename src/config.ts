@@ -3,7 +3,7 @@ import path from 'node:path';
 import { CONFIG_FILE, SETUP_RECORD_FILE, SHARED_GROUP_DIR, WORKSPACES_DIR_NAMES } from './constants';
 import { WorklerError } from './errors';
 import { findSymlinkAncestor, isCorrectSymlink, pathsHaveSameContent, projectPairFor, replaceFile } from './fs-utils';
-import { recordedRootChain } from './git';
+import { escapeControls, recordedRootChain } from './git';
 import { remoteUrlProblem } from './remotes';
 import type { RecordedOutputs } from './setup';
 import type { ProjectEntry, RemoteEntry, SetupCommand, WorklerConfig, WorklerRule } from './types';
@@ -14,10 +14,12 @@ const SETUP_ACTION = 'setup';
 const IF_MISSING_OPTION = '--if-missing';
 
 function parseError(lineNumber: number, column: number, rawLine: string, message: string, expected: string): never {
+  // A remote URL may hold a login.
+  const shown = /^\s*remote\s/.test(rawLine) ? rawLine.replace(/[^\s"']*@/g, (user) => (user === 'git@' ? user : '***@')).replace(/[?#][^\s"']+/g, '?***') : rawLine;
   throw new WorklerError(
     'CONFIG_INVALID',
-    `${CONFIG_FILE}:${lineNumber}:${column}: ${message}\n` +
-      `  ${lineNumber} | ${rawLine}\n` +
+    `${CONFIG_FILE}:${lineNumber}:${column}: ${escapeControls(message)}\n` +
+      `  ${lineNumber} | ${escapeControls(shown)}\n` +
       `  expected: ${expected}`,
     { file: CONFIG_FILE, line: lineNumber, column },
   );

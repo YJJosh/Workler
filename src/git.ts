@@ -750,6 +750,11 @@ export function describeLocalData(entries: readonly LocalDataEntry[] | undefined
 // reorder message text, so such names get C-style escapes, the way git quotes paths.
 const UNSAFE_IN_DISPLAY = /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}"\\]/u;
 
+/** For text that is shown unquoted: a .workler line or command from somebody else. Tabs stay. */
+export function escapeControls(text: string): string {
+  return text.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, (char) => (char === '\t' ? char : `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`));
+}
+
 export function displayPath(path: string): string {
   if (!UNSAFE_IN_DISPLAY.test(path)) {
     return path;
