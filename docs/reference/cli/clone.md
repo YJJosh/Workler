@@ -44,7 +44,7 @@ git pull --rebase
 git push
 ```
 
-Then run `workler clone` again. To drop the edit, delete `.workler` in the group folder and run `workler clone` again.
+Then run `workler clone` again. To drop the edit, delete `.workler` in the group folder and run `workler clone` again. `clone` also stops when somebody put an older version of the list back, and says what to do.
 
 ## When something fails
 

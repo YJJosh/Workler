@@ -76,7 +76,7 @@ export function remoteUrlProblem(url: string, shared: boolean): string | undefin
     // Byte by byte, as Git does: a path need not be UTF-8.
     const target = address.scheme === 'file' ? address.path.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))) : address.path;
     // Windows logs in to the server of `\\server\share` and `\??\UNC\...`, in either slash.
-    if (/^[\\/]([\\/]|\?\?[\\/])/.test(target) || !['', 'localhost', undefined].includes(address.host)) {
+    if (/^[\\/]([\\/]|\?\?[\\/])/.test(target) || (address.scheme === 'file' && !target.startsWith('/')) || !['', 'localhost', undefined].includes(address.host)) {
       return 'it names a file server';
     }
   }

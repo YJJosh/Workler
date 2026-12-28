@@ -226,8 +226,8 @@ function applyList(root: string, shared: string, commit: string, options: GroupC
   const config = readList(shared, commit);
   const rootConfig = path.join(root, CONFIG_FILE);
   const state = rootConfigState(rootConfig, shared, commit);
-  if (state === 'edited') {
-    throw new Error(editedMessage(root));
+  if (state === 'edited' || state === 'older') {
+    throw new Error(state === 'edited' ? editedMessage(root) : olderMessage(root));
   }
   const unlisted = state === 'outdated' ? projectPaths(root).filter((project) => !config.projects.some((entry) => entry.path === project)) : [];
 
@@ -270,9 +270,9 @@ function applyList(root: string, shared: string, commit: string, options: GroupC
 
 /**
  * 'outdated': the version Workler left there, or one committed in the shared repository since then, so replacing it
- * loses nothing. 'edited': anything else, an older version somebody put back included.
+ * loses nothing. 'older': a version from before that, so somebody put it back. 'edited': anything else.
  */
-function rootConfigState(rootConfig: string, shared: string, commit: string): 'missing' | 'current' | 'outdated' | 'edited' {
+function rootConfigState(rootConfig: string, shared: string, commit: string): 'missing' | 'current' | 'outdated' | 'older' | 'edited' {
   if (!entryExists(rootConfig)) {
     return 'missing';
   }
@@ -286,8 +286,8 @@ function rootConfigState(rootConfig: string, shared: string, commit: string): 'm
   if (matches(gitMaybe(shared, ['rev-parse', '--verify', '--quiet', `${commit}:${CONFIG_FILE}`]))) {
     return 'current';
   }
-  // Without the record the checkout was made by hand, and its commit is what the group started from.
-  const base = commitId(shared, gitMaybe(shared, ['config', '--local', '--get', INSTALLED_LIST_KEY])) ?? commitId(shared, 'HEAD');
+  // Without the record the checkout was made by hand, and nobody knows which version the group started from.
+  const base = commitId(shared, gitMaybe(shared, ['config', '--local', '--get', INSTALLED_LIST_KEY]));
   if (base !== undefined && matches(gitMaybe(shared, ['rev-parse', '--verify', '--quiet', `${base}:${CONFIG_FILE}`]))) {
     return 'outdated';
   }
@@ -298,12 +298,24 @@ function rootConfigState(rootConfig: string, shared: string, commit: string): 'm
     since.push(entry);
   }
   // Not other branches: one may hold an old version again.
-  const known = git(shared, ['rev-list', '--objects', commit, ...new Set(since), ...(base === undefined ? [] : [`^${base}`]), '--', CONFIG_FILE]);
-  return known.split('\n').some((line) => matches(line.split(' ')[0])) ? 'outdated' : 'edited';
+  const among = (...commits: string[]) =>
+    git(shared, ['rev-list', '--objects', ...commits, '--', CONFIG_FILE]).split('\n').some((line) => matches(line.split(' ')[0]));
+  if (among(commit, ...new Set(since), ...(base === undefined ? [] : [`^${base}`]))) {
+    return 'outdated';
+  }
+  return base !== undefined && among(base) ? 'older' : 'edited';
 }
 
 function commitId(repo: string, name: string | undefined): string | undefined {
   return name ? gitMaybe(repo, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]) : undefined;
+}
+
+function olderMessage(root: string): string {
+  return [
+    `${path.join(root, CONFIG_FILE)} is an older version of the shared list that was put back here, so nothing was changed`,
+    `to get the newest list, delete ${CONFIG_FILE} there and run \`${PACKAGE_NAME} clone\` again`,
+    `to bring the older version back for everybody, commit and push it in ${SHARED_GROUP_DIR}`,
+  ].join('\n');
 }
 
 function editedMessage(root: string): string {
@@ -338,14 +350,14 @@ function getProject(root: string, project: string, url: string | undefined, opti
   if (walk.kind === 'link' || walk.kind === 'file') {
     return { status: 'failed', reason: `there is a ${walk.kind === 'link' ? 'symbolic link' : 'file'} at ${displayPath(walk.ancestor ?? project)}` };
   }
-  const parts = project.split('/');
-  const outer = parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join('/')).find((parent) => entryExists(path.join(memberPath(root, parent), '.git')));
-  if (outer !== undefined) {
-    return { status: 'failed', reason: `it would be inside the repository ${displayPath(outer)}; move that one away first` };
-  }
   if (walk.kind === 'missing' || fs.readdirSync(dir).length === 0) {
     if (url === undefined) {
       return { status: 'no-remote', reason: `${CONFIG_FILE} has no remote line for it` };
+    }
+    const parts = project.split('/');
+    const outer = parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join('/')).find((parent) => entryExists(path.join(memberPath(root, parent), '.git')));
+    if (outer !== undefined) {
+      return { status: 'failed', reason: `it would be inside the repository ${displayPath(outer)}; move that one away first` };
     }
     const begun = entryExists(stagingOf(dir));
     if (options.dryRun) {
@@ -384,15 +396,13 @@ function isMoving(repo: string): boolean {
   return hasIndependentGitDirectory(repo) && entryExists(path.join(repo, '.git', MOVING_FILE));
 }
 
-// What a Git killed before it wrote the marker leaves: a .git without objects, refs or a remote, and no files next to it.
+// What a Git killed before it wrote the marker leaves: a .git without objects or a remote, and no files next to it.
 function isBlank(repo: string): boolean {
   const gitDir = path.join(repo, '.git');
   const configFile = path.join(gitDir, 'config');
   return (
     fs.readdirSync(repo).length === 1 &&
     filesBelow(path.join(gitDir, 'objects')).length === 0 &&
-    filesBelow(path.join(gitDir, 'refs')).length === 0 &&
-    !fs.existsSync(path.join(gitDir, 'packed-refs')) &&
     !(fs.existsSync(configFile) && /^\s*\[(remote|workler)\b/m.test(fs.readFileSync(configFile, 'utf8')))
   );
 }
@@ -408,7 +418,7 @@ function filesBelow(dir: string): string[] {
 // Left by a killed Git. Only for a staging folder: nobody else runs Git there, and the group's lock keeps other Workler runs out.
 function removeStaleLocks(repo: string): void {
   const gitDir = path.join(repo, '.git');
-  const locks = ['config.lock', 'HEAD.lock', 'index.lock', 'packed-refs.lock', 'shallow.lock'].map((name) => path.join(gitDir, name));
+  const locks = ['config.lock', 'HEAD.lock', 'index.lock', 'packed-refs.lock', 'shallow.lock', 'reftable/tables.list.lock'].map((name) => path.join(gitDir, name));
   for (const lock of [...locks, ...filesBelow(path.join(gitDir, 'refs')).filter((file) => file.endsWith('.lock'))]) {
     if (entryExists(lock) && fs.lstatSync(lock).isFile()) {
       fs.rmSync(lock);
@@ -483,7 +493,10 @@ function isBegun(staging: string): boolean {
 function finishClone(staging: string, url: string): string | undefined {
   removeStaleLocks(staging);
   if (isBlank(staging)) {
-    git(staging, ['init', '--quiet']);
+    // Not when Git can read it: init would turn a reftable repository into one with another ref format.
+    if (!isGitTopLevel(staging)) {
+      git(staging, ['init', '--quiet']);
+    }
     setConfig(staging, INCOMPLETE_CLONE_KEY, 'true');
   }
   // Git sets the branch first, and then what it follows.
@@ -529,13 +542,15 @@ function checkOut(staging: string): string | undefined {
   }
   // Without an index Git writes every file, also one that an earlier run left cut short.
   fs.rmSync(path.join(staging, '.git', 'index'), { force: true });
-  if (!gitAttached(staging, [...NO_FSMONITOR, 'checkout', '--force'])) {
+  const succeeded = gitAttached(staging, [...NO_FSMONITOR, 'checkout', '--force']);
+  if (!succeeded && !fs.existsSync(path.join(staging, '.git', 'index'))) {
     return 'git checkout failed (its message is above)';
   }
-  // Git reports success although it could not write some files (a full disk). Writing just those again does report it.
+  // The exit code does not say whether every file is there: Git can report success although it could not write some (a
+  // full disk), and a failure that is only a hook's. Writing the changed ones again does tell.
   const changed = changedFiles(staging, '--modified');
   const rewritten = changed && gitMaybeInput(staging, [...NO_FSMONITOR, 'checkout-index', '--force', '--index', '-z', '--stdin'], changed);
-  const missing = changedFiles(staging, '--deleted');
+  const missing = changedFiles(staging, succeeded ? '--deleted' : '--modified');
   return changed === undefined || rewritten === undefined || missing !== ''
     ? `Git cannot write some of its files${changed ? `, such as ${displayPath((missing || changed).split('\0')[0])}` : ''}`
     : undefined;
