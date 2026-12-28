@@ -565,7 +565,7 @@ test('--dry-run --setup shows the group commands of the new list and makes no fo
 });
 
 test('a checkout that cannot write a file keeps failing until it can', { skip: process.platform === 'win32' }, (t) => {
-  const { base, shared, root, webRemote } = makeShared(t);
+  const { base, shared, root } = makeShared(t);
   // Longer than a file name may be on Linux and macOS.
   const seed = path.join(base, 'seeds', 'web');
   const blob = git(seed, 'rev-parse', 'HEAD:README.md');
@@ -575,8 +575,17 @@ test('a checkout that cannot write a file keeps failing until it can', { skip: p
   for (let run = 0; run < 2; run += 1) {
     const result = runCli(base, 'clone', shared, '--json');
     assert.deepStrictEqual([result.status, statuses(result)[1]], [1, 'web: failed']);
+    // As after a full disk: the next run must not take it for finished work.
+    assert.strictEqual(fs.existsSync(path.join(root, 'web', '.git', 'index')), false);
+    write('', root, 'web', 'README.md');
   }
-  assert.strictEqual(git(member(root, 'web'), 'config', '--get', 'remote.origin.url'), webRemote);
+  git(seed, 'rm', '-q', '--cached', 'x'.repeat(300));
+  git(seed, 'commit', '-qm', 'short');
+  git(seed, 'push', '-q');
+  git(member(root, 'web'), 'fetch', '-q');
+  git(member(root, 'web'), 'update-ref', 'HEAD', 'origin/main');
+  assert.deepStrictEqual(statuses(ok(runCli(root, 'clone', '--json'))), ['projects/api: present', 'web: finished']);
+  assert.strictEqual(read(root, 'web', 'README.md'), 'web\n');
 });
 
 test('a list committed with CRLF is not taken for an edit', (t) => {

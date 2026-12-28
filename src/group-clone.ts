@@ -477,6 +477,8 @@ function checkOut(dir: string): string | undefined {
       return `files there are not from the repository; move them away and try again\n  ${describeLocalData(foreign).join('\n  ')}`;
     }
     if (!gitAttached(dir, ['checkout', '--force'])) {
+      // Git may have written it although files are missing or cut short; without it the next run compares every file.
+      fs.rmSync(path.join(dir, '.git', 'index'), { force: true });
       return 'git checkout failed (its message is above)';
     }
   }
