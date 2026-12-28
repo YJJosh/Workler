@@ -135,7 +135,10 @@ test('an origin that holds a login, a token or something of this machine is neve
     assert.doesNotMatch(reason, /SECRET/, url);
   }
   assert.strictEqual(displayUrl('https://me:SECRET@github.com/me/api.git?t=SECRET#SECRET'), 'https://***@github.com/me/api.git?***');
-  assert.strictEqual(displayUrl('ssh://git@example.com/me/api.git'), 'ssh://git@example.com/me/api.git');
+  for (const url of ['https://me:SE/CRET@github.com/api.git', 'https://me:12/34@github.com/api.git']) assert.strictEqual(displayUrl(url), 'https://***');
+  for (const url of ['ssh://git@example.com:22/me/api.git', 'https://evil.example/x@github.com/me/api.git', 'http://[::1]:3000/a.git', 'git@github.com:me/api.git']) {
+    assert.strictEqual(displayUrl(url), url);
+  }
 });
 
 test('the folder name comes from the last part of the address', () => {
@@ -593,4 +596,7 @@ test('errors about a shared list hide logins and control characters', (t) => {
   const { stderr } = runCli(base, 'clone', makeRemote(base, 'bad', { '.workler': bad }));
   assert.match(stderr, /unexpected text after the URL/);
   assert.doesNotMatch(stderr, /SECRET|\u001b\[2K/);
+  const named = runCli(base, 'clone', makeRemote(base, 'named', { '.workler': 'project "x\u001b[2Jy"\n' }));
+  assert.match(named.stderr, /holds control characters/);
+  assert.doesNotMatch(named.stderr, /\u001b\[2J/);
 });

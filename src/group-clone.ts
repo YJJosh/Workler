@@ -7,7 +7,7 @@ import { inspectProject, lockRootsOf } from './core/project';
 import { WorklerError } from './errors';
 import { removeTree, replaceFile } from './fs-utils';
 import {
-  describeLocalData, displayPath, git, gitAttached, gitConfigUnset, gitMaybe, gitMaybeInput, gitMaybeUntrimmed, hasIndependentGitDirectory, incompleteCloneLocalData, isGitTopLevel,
+  describeLocalData, displayPath, escapeControls, git, gitAttached, gitConfigUnset, gitMaybe, gitMaybeInput, gitMaybeUntrimmed, hasIndependentGitDirectory, incompleteCloneLocalData, isGitTopLevel,
 } from './git';
 import { memberPath, walkToMember } from './groups';
 import { withProjectLocks } from './lock';
@@ -211,6 +211,11 @@ function readList(shared: string, commit: string): WorklerConfig {
   }
   if (config.projects.length === 0) {
     throw new Error(`the ${CONFIG_FILE} of the shared repository lists no "project" lines, so it is not a project group`);
+  }
+  // Git prints the folder it clones into as it is, so these would reach the terminal.
+  const unsafe = config.projects.find((project) => escapeControls(project.path) !== project.path);
+  if (unsafe !== undefined) {
+    throw new Error(`a project path in the shared repository holds control characters: ${displayPath(unsafe.path)}`);
   }
   return config;
 }

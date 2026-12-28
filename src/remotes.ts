@@ -112,12 +112,20 @@ export function unshareableReason(url: string): string | undefined {
   return undefined;
 }
 
-/** For messages: without the user, password and query a URL may hold. */
+/** For messages: without the user, password and query a URL may hold, and always with the host Git contacts. */
 export function displayUrl(url: string): string {
-  const safe = url
-    .replace(/^([A-Za-z0-9][A-Za-z0-9+.-]*:\/\/)(.*)@/s, (whole, scheme: string, user: string) => (user === 'git' ? whole : `${scheme}***@`))
-    .replace(/^([A-Za-z0-9][A-Za-z0-9+.-]*:\/\/[^?#]*)[?#].*$/s, '$1?***');
-  return displayPath(safe);
+  const address = parseAddress(url);
+  if (address.kind !== 'url') {
+    return displayPath(url);
+  }
+  const authority = url.slice(`${address.scheme}://`.length, url.length - address.path.length);
+  // In `https://me:pass/word@host` Git reads `me` as the host and the password as port and path.
+  if (address.user === undefined && address.path.includes('@') && authority.replace(/^\[[^\]]*\]/, '').includes(':')) {
+    return `${address.scheme}://***`;
+  }
+  const user = address.user === undefined || address.user === 'git' ? '' : '***@';
+  const shown = user === '' ? authority : `${user}${authority.slice(authority.lastIndexOf('@') + 1)}`;
+  return displayPath(`${address.scheme}://${shown}${address.path.replace(/[?#].*$/s, '?***')}`);
 }
 
 /** The folder `git clone` would pick, or undefined when the address gives no usable name. */
