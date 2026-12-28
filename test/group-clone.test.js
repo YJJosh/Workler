@@ -111,7 +111,7 @@ test('addresses that can start a program or read an option are refused, ordinary
     assert.strictEqual(remoteUrlProblem(url, true), undefined, url);
   }
   for (const url of [
-    '', '-u', '--upload-pack=touch x', 'ext::sh -c id', 'fd::3', '::x', 'https::https://x.dev/a', 'foo://x/y', 'HTTPS://x.dev/a', 'ssh://-oProxyCommand=id/x',
+    '', '-u', '--upload-pack=touch x', 'ext::sh -c id', 'fd::3', '::x', 'https::https://x.dev/a', 'foo://x/y', '1foo://x/y', 'HTTPS://x.dev/a', 'ssh://-oProxyCommand=id/x',
     'ssh://git@-oProxyCommand=id/x', 'ssh://%2doProxyCommand=id/x', 'git@-oProxyCommand=id:x', 'host:-x', 'https://x.dev/a\nb', '\\\\evil\\share\\a', '//evil/share/a',
     'file://evil/share/a', 'file:////evil/share/a', 'file:///%5C%5Cevil/share', 'file:///%2Fevil/share', '/\\evil/share', '\\??\\UNC\\evil\\share', 'file:///%', '../a', 'a/b', '~/a',
   ]) {

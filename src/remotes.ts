@@ -15,7 +15,8 @@ interface Address {
 }
 
 function parseAddress(url: string): Address {
-  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/\\]*)(.*)$/s.exec(url);
+  // Git also takes a digit first, and starts `git-remote-<scheme>` for one it does not know.
+  const scheme = /^([A-Za-z0-9][A-Za-z0-9+.-]*):\/\/([^/\\]*)(.*)$/s.exec(url);
   if (scheme) {
     const at = scheme[2].lastIndexOf('@');
     return {
@@ -114,8 +115,8 @@ export function unshareableReason(url: string): string | undefined {
 /** For messages: without the user, password and query a URL may hold. */
 export function displayUrl(url: string): string {
   const safe = url
-    .replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)@/s, (whole, scheme: string, user: string) => (user === 'git' ? whole : `${scheme}***@`))
-    .replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/[^?#]*)[?#].*$/s, '$1?***');
+    .replace(/^([A-Za-z0-9][A-Za-z0-9+.-]*:\/\/)(.*)@/s, (whole, scheme: string, user: string) => (user === 'git' ? whole : `${scheme}***@`))
+    .replace(/^([A-Za-z0-9][A-Za-z0-9+.-]*:\/\/[^?#]*)[?#].*$/s, '$1?***');
   return displayPath(safe);
 }
 

@@ -59,9 +59,11 @@ Run it again after a failed or interrupted clone: it goes on where it stopped.
     for (const run of runs.filter((entry) => entry.status === 'skipped')) {
       say(`skip   group setup (${run.reason})`);
     }
-  } else if (dryRun && parsed.flags.setup === true) {
-    printDeclared(say, 'would run these setup commands, and those of the projects still to clone:', declared);
-  } else if (!dryRun) {
+  } else if (dryRun) {
+    if (parsed.flags.setup === true && declared.length > 0) {
+      printDeclared(say, 'would run these setup commands, and those of the projects still to clone:', declared);
+    }
+  } else {
     // Only for new projects: the others were listed when they were cloned.
     const fresh = result.projects.filter((project) => project.status === 'cloned' || project.status === 'finished').map((project) => project.path);
     const waiting = declared.filter((entry) => (entry.project === undefined ? result.config !== 'unchanged' : fresh.includes(entry.project)));
