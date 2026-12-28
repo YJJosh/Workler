@@ -245,7 +245,7 @@ export function isWorkspacesDirName(name: string): boolean {
   return WORKSPACES_DIR_NAMES.includes(name);
 }
 
-export function entryExists(filePath: string): boolean {
+export function entryExists(filePath: string | Buffer): boolean {
   try {
     fs.lstatSync(filePath);
     return true;

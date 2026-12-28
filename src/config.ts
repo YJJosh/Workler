@@ -15,7 +15,7 @@ const IF_MISSING_OPTION = '--if-missing';
 
 function parseError(lineNumber: number, column: number, rawLine: string, message: string, expected: string): never {
   // A URL may hold a login, and in a line that does not parse nobody knows where it ends. Setup commands are shown as they are.
-  const secret = /^\s*remote/i.test(rawLine) || (/:\/\/|@/.test(rawLine) && !/^\s*(setup|copy|link|seed)\s/.test(rawLine));
+  const secret = /^\s*remote/i.test(rawLine) || (/:\/\//.test(rawLine) && !/^\s*setup\s/.test(rawLine)) || (rawLine.includes('@') && !/^\s*(setup|copy|link|seed)\s/.test(rawLine));
   const start = secret ? /^\s*[a-z]+(\s+[\w./-]+(?=\s|$))?(?=\s|$)/i.exec(rawLine)?.[0] ?? '' : rawLine;
   const shown = start.trimEnd() === rawLine.trimEnd() ? rawLine : `${start} ***`;
   throw new WorklerError(

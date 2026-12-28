@@ -55,7 +55,7 @@ export function findSymlinkAncestor(root: string, child: string): string | undef
 
 // Windows: antivirus scanners and the search indexer briefly hold freshly written files open, so moving them fails
 // with EPERM, EACCES or EBUSY for a moment; npm's graceful-fs retries the same way.
-export function renameWithRetry(from: string, to: string): void {
+export function renameWithRetry(from: string | Buffer, to: string | Buffer): void {
   const deadline = Date.now() + 3000;
   for (let wait = 10; ; wait = Math.min(wait * 2, 250)) {
     try {
@@ -76,7 +76,7 @@ export function renameWithRetry(from: string, to: string): void {
 
 // macOS 15 refuses (EACCES) to rename a folder its owner cannot write, even within one parent; macOS 26 allows it.
 // False, with nothing changed, when `from` is not such a folder or cannot be made writable.
-function renameReadOnlyFolder(from: string, to: string): boolean {
+function renameReadOnlyFolder(from: string | Buffer, to: string | Buffer): boolean {
   let mode: number;
   try {
     const stat = fs.lstatSync(from);

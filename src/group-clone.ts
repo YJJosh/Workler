@@ -124,20 +124,16 @@ export function updateGroup(root: string, options: GroupCloneOptions = {}): Grou
   const shared = path.join(root, SHARED_GROUP_DIR);
   // A dry run changes no files, and the lock would make a workspaces folder.
   return withProjectLocks(options.dryRun ? [] : lockRootsOf(inspectProject(root)), 'clone', () => {
-    let target: string;
     if (isMoving(shared)) {
       if (options.dryRun) {
         throw new Error(`the clone in ${shared} was interrupted; run without --dry-run to finish it first`);
       }
-      const problem = settle(shared);
+      const problem = settle(shared, true);
       if (problem !== undefined) {
         throw new Error(`could not finish cloning the shared repository: ${problem}`);
       }
-      target = 'HEAD';
-    } else {
-      target = fetchShared(shared);
     }
-    return applyList(root, shared, target, options);
+    return applyList(root, shared, fetchShared(shared), options);
   });
 }
 
@@ -148,6 +144,9 @@ function cloneShared(url: string, shared: string, options: GroupCloneOptions): v
   const problem = cloneRepository(url, shared, () => {
     try {
       if (isBorn(staging) || !hasRemoteBranches(staging)) {
+        if (begun && isBorn(staging)) {
+          git(staging, ['merge', '--ff-only', '--no-squash', fetchShared(staging)]);
+        }
         readList(staging, 'HEAD');
         setConfig(staging, INSTALLED_LIST_KEY, git(staging, ['rev-parse', 'HEAD']));
       }
@@ -292,9 +291,9 @@ function rootConfigState(rootConfig: string, shared: string, commit: string): 'm
   if (base !== undefined && matches(gitMaybe(shared, ['rev-parse', '--verify', '--quiet', `${base}:${CONFIG_FILE}`]))) {
     return 'outdated';
   }
-  // After `git pull --rebase` only the reflog holds the version that was committed from the root.
+  // After `git pull --rebase` only the branch's reflog holds the version that was committed from the root.
   const since: string[] = [];
-  for (const entry of gitMaybe(shared, ['log', '--walk-reflogs', '--format=%H', 'HEAD', '--'])?.split('\n').filter(Boolean) ?? []) {
+  for (const entry of gitMaybe(shared, ['log', '--walk-reflogs', '--format=%H', gitMaybe(shared, ['symbolic-ref', '--quiet', 'HEAD']) ?? 'HEAD', '--'])?.split('\n').filter(Boolean) ?? []) {
     if (entry === base) break;
     since.push(entry);
   }
@@ -372,7 +371,7 @@ function getProject(root: string, project: string, url: string | undefined, opti
     if (options.dryRun) {
       return { status: 'would-finish' };
     }
-    const problem = settle(dir);
+    const problem = settle(dir, true);
     return problem === undefined ? { status: 'finished' } : { status: 'failed', reason: problem };
   }
   if (!isGitTopLevel(dir)) {
@@ -419,8 +418,8 @@ function filesBelow(dir: string): string[] {
 // Left by a killed Git. Only for a staging folder: nobody else runs Git there, and the group's lock keeps other Workler runs out.
 function removeStaleLocks(repo: string): void {
   const gitDir = path.join(repo, '.git');
-  const locks = ['config.lock', 'HEAD.lock', 'index.lock', 'packed-refs.lock', 'shallow.lock', 'reftable/tables.list.lock'].map((name) => path.join(gitDir, name));
-  for (const lock of [...locks, ...filesBelow(path.join(gitDir, 'refs')).filter((file) => file.endsWith('.lock'))]) {
+  const locks = ['config.lock', 'HEAD.lock', 'index.lock', 'packed-refs.lock', 'shallow.lock'].map((name) => path.join(gitDir, name));
+  for (const lock of [...locks, ...['refs', 'reftable'].flatMap((name) => filesBelow(path.join(gitDir, name))).filter((file) => file.endsWith('.lock'))]) {
     if (entryExists(lock) && fs.lstatSync(lock).isFile()) {
       fs.rmSync(lock);
     }
@@ -461,17 +460,25 @@ function cloneRepository(url: string, dir: string, check?: () => void): string |
   return settle(dir);
 }
 
-/** The last steps in the repository's own place: they only add what is missing, and a kill leaves no Git lock there. */
-function settle(dir: string): string | undefined {
+/** The last steps in the repository's own place: they only add what is missing. `resumed`: an earlier run began them. */
+function settle(dir: string, resumed = false): string | undefined {
   const staging = stagingOf(dir);
   if (entryExists(staging) && fs.lstatSync(staging).isDirectory() && !entryExists(path.join(staging, '.git'))) {
-    for (const name of fs.readdirSync(staging)) {
-      if (entryExists(path.join(dir, name))) {
-        return `${displayPath(name)} is there already; move it away, then run this again`;
+    // Bytes, because a file name on Linux need not be UTF-8.
+    const inFolder = (folder: string, name: string | Buffer) => (typeof name === 'string' ? path.join(folder, name) : Buffer.concat([Buffer.from(folder + path.sep), name]));
+    const names: (string | Buffer)[] = process.platform === 'win32' ? fs.readdirSync(staging) : fs.readdirSync(staging, { encoding: 'buffer' });
+    for (const name of names) {
+      if (entryExists(inFolder(dir, name))) {
+        return `${displayPath(name.toString())} is there already; move it away, then run this again`;
       }
-      renameWithRetry(path.join(staging, name), path.join(dir, name));
+      renameWithRetry(inFolder(staging, name), inFolder(dir, name));
     }
     fs.rmdirSync(staging);
+  }
+  // Somebody deleted the temporary folder before everything had moved.
+  const missing = resumed ? changedFiles(dir, '--deleted') : '';
+  if (missing === undefined || (missing && gitMaybeInput(dir, ['checkout-index', '-z', '--stdin'], missing) === undefined)) {
+    return 'some of its files are missing, and Git cannot write them';
   }
   if (!isBorn(dir) && hasRemoteBranches(dir)) {
     return 'the default branch of the remote does not exist; check out another one there, then run this again';
@@ -496,20 +503,25 @@ function finishClone(staging: string, url: string): string | undefined {
   if (isBlank(staging)) {
     // Not when Git can read it: init would turn a reftable repository into one with another ref format.
     if (!isGitTopLevel(staging)) {
+      // Init keeps a HEAD that a killed Git left half-written.
+      fs.rmSync(path.join(staging, '.git', 'HEAD'), { force: true });
       git(staging, ['init', '--quiet']);
     }
     setConfig(staging, INCOMPLETE_CLONE_KEY, 'true');
   }
-  // Also when the download was complete: the remote may have changed since then.
+  // Git sets the branch first, and then what it follows. With both, the download is complete, and its commit stays: files
+  // of it may be there already.
+  if (isBorn(staging) && commitId(staging, '@{upstream}') !== undefined) {
+    return checkOut(staging);
+  }
   setConfig(staging, 'remote.origin.url', url);
   setConfig(staging, 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
   // No clean-up in the background: it would still work in the folder while that moves.
-  if (!gitAttached(staging, ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--tags', 'origin'])) {
+  if (!gitAttached(staging, ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--prune', '--tags', 'origin'])) {
     return 'git fetch failed (its message is above)';
   }
   if (hasRemoteBranches(staging)) {
-    gitAttached(staging, ['remote', 'set-head', 'origin', '--auto']);
-    const branch = gitMaybe(staging, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])?.replace(/^refs\/remotes\/origin\//, '');
+    const branch = gitAttached(staging, ['remote', 'set-head', 'origin', '--auto']) && gitMaybe(staging, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])?.replace(/^refs\/remotes\/origin\//, '');
     if (branch && commitId(staging, `refs/remotes/origin/${branch}`) !== undefined) {
       setConfig(staging, `branch.${branch}.remote`, 'origin');
       setConfig(staging, `branch.${branch}.merge`, `refs/heads/${branch}`);
