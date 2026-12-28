@@ -441,6 +441,15 @@ test('a clone that was cut off is finished under its temporary name, then moved 
   assert.deepStrictEqual(fs.readdirSync(root).sort(), ['.workler', '.workler-group', '.workspaces', 'projects', 'web']);
 });
 
+test('a shared repository without a list, begun by an earlier run, works once the list is there', (t) => {
+  const { base, root, list } = makeShared(t);
+  const late = makeRemote(base, 'late');
+  git(base, 'clone', '-q', '--no-checkout', '-c', 'workler.cloneIncomplete=true', late, path.join(root, '.workler-clone-.workler-group'));
+  assert.match(runCli(base, 'clone', late, 'shop').stderr, /no \.workler file[\s\S]*delete it to clone something else/);
+  push(base, 'late', '.workler', list);
+  assert.deepStrictEqual(statuses(ok(runCli(base, 'clone', late, 'shop', '--json'))), ['projects/api: cloned', 'web: cloned']);
+});
+
 test('a repository somebody made, and what is in the way of a clone, stay as they are', (t) => {
   const { base, shared, root, webRemote } = makeShared(t);
   fs.mkdirSync(root);
@@ -676,8 +685,6 @@ test('a checkout that cannot write a file keeps failing until it can', { skip: p
   git(seed, 'rm', '-q', '--cached', 'x'.repeat(300));
   git(seed, 'commit', '-qm', 'short');
   git(seed, 'push', '-q');
-  git(path.join(root, '.workler-clone-web'), 'fetch', '-q');
-  git(path.join(root, '.workler-clone-web'), 'update-ref', 'HEAD', 'origin/main');
   assert.deepStrictEqual(statuses(ok(runCli(root, 'clone', '--json'))), ['projects/api: present', 'web: finished']);
   assert.strictEqual(read(root, 'web', 'README.md'), 'web\n');
 });

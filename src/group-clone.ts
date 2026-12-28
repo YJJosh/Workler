@@ -155,8 +155,9 @@ function cloneShared(url: string, shared: string, options: GroupCloneOptions): v
       // Most likely the URL of an ordinary repository.
       if (!begun) {
         removeTree(staging);
+        throw error;
       }
-      throw error;
+      throw new Error(`${(error as Error).message}\n  an earlier run began this clone in ${staging}; delete it to clone something else here`);
     }
   });
   if (problem !== undefined) {
@@ -499,23 +500,21 @@ function finishClone(staging: string, url: string): string | undefined {
     }
     setConfig(staging, INCOMPLETE_CLONE_KEY, 'true');
   }
-  // Git sets the branch first, and then what it follows.
-  if (!isBorn(staging) || commitId(staging, '@{upstream}') === undefined) {
-    setConfig(staging, 'remote.origin.url', url);
-    setConfig(staging, 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
-    // No clean-up in the background: it would still work in the folder while that moves.
-    if (!gitAttached(staging, ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--tags', 'origin'])) {
-      return 'git fetch failed (its message is above)';
-    }
-    if (hasRemoteBranches(staging)) {
-      gitAttached(staging, ['remote', 'set-head', 'origin', '--auto']);
-      const branch = gitMaybe(staging, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])?.replace(/^refs\/remotes\/origin\//, '');
-      if (branch && commitId(staging, `refs/remotes/origin/${branch}`) !== undefined) {
-        setConfig(staging, `branch.${branch}.remote`, 'origin');
-        setConfig(staging, `branch.${branch}.merge`, `refs/heads/${branch}`);
-        git(staging, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
-        git(staging, ['update-ref', `refs/heads/${branch}`, `refs/remotes/origin/${branch}`]);
-      }
+  // Also when the download was complete: the remote may have changed since then.
+  setConfig(staging, 'remote.origin.url', url);
+  setConfig(staging, 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+  // No clean-up in the background: it would still work in the folder while that moves.
+  if (!gitAttached(staging, ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--tags', 'origin'])) {
+    return 'git fetch failed (its message is above)';
+  }
+  if (hasRemoteBranches(staging)) {
+    gitAttached(staging, ['remote', 'set-head', 'origin', '--auto']);
+    const branch = gitMaybe(staging, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])?.replace(/^refs\/remotes\/origin\//, '');
+    if (branch && commitId(staging, `refs/remotes/origin/${branch}`) !== undefined) {
+      setConfig(staging, `branch.${branch}.remote`, 'origin');
+      setConfig(staging, `branch.${branch}.merge`, `refs/heads/${branch}`);
+      git(staging, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
+      git(staging, ['update-ref', `refs/heads/${branch}`, `refs/remotes/origin/${branch}`]);
     }
   }
   return checkOut(staging);
