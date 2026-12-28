@@ -164,13 +164,16 @@ function cloneShared(url: string, shared: string, options: GroupCloneOptions): v
   }
 }
 
+// Git's clean-up would still work in a new clone while that moves into place.
+const NO_BACKGROUND_WORK = ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
+
 /** Fetches, and returns the commit to use: the upstream when the checkout can fast-forward to it, else HEAD. */
 function fetchShared(shared: string): string {
   const inShared = `in ${shared}`;
   if (trackedChanges(shared, true) !== false) {
     throw new Error(`there are uncommitted changes ${inShared}\ncommit and push them there, or undo them, then run \`${PACKAGE_NAME} clone\` again`);
   }
-  if (!gitAttached(shared, ['fetch', '--prune', 'origin'])) {
+  if (!gitAttached(shared, [...NO_BACKGROUND_WORK, 'fetch', '--prune', 'origin'])) {
     throw new Error(`could not get the newest list: git fetch failed ${inShared}`);
   }
   const { branch, detached, unborn } = branchInfo(shared);
@@ -516,8 +519,7 @@ function finishClone(staging: string, url: string): string | undefined {
   }
   setConfig(staging, 'remote.origin.url', url);
   setConfig(staging, 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
-  // No clean-up in the background: it would still work in the folder while that moves.
-  if (!gitAttached(staging, ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--prune', '--tags', 'origin'])) {
+  if (!gitAttached(staging, [...NO_BACKGROUND_WORK, 'fetch', '--prune', '--tags', 'origin'])) {
     return 'git fetch failed (its message is above)';
   }
   if (hasRemoteBranches(staging)) {
