@@ -14,11 +14,13 @@ const SETUP_ACTION = 'setup';
 const IF_MISSING_OPTION = '--if-missing';
 
 function parseError(lineNumber: number, column: number, rawLine: string, message: string, expected: string): never {
-  // A remote URL may hold a login.
-  const shown = /^\s*remote\s/.test(rawLine) ? rawLine.replace(/[^\s"']*@/g, (user) => (user === 'git@' ? user : '***@')).replace(/[?#][^\s"']+/g, '?***') : rawLine;
+  // A URL may hold a login, and in a line that does not parse nobody knows where it ends. Setup commands are shown as they are.
+  const secret = /^\s*remote/i.test(rawLine) || (/:\/\/|@/.test(rawLine) && !/^\s*(setup|copy|link|seed)\s/.test(rawLine));
+  const start = secret ? /^\s*[a-z]+(\s+[\w./-]+(?=\s|$))?(?=\s|$)/i.exec(rawLine)?.[0] ?? '' : rawLine;
+  const shown = start.trimEnd() === rawLine.trimEnd() ? rawLine : `${start} ***`;
   throw new WorklerError(
     'CONFIG_INVALID',
-    `${CONFIG_FILE}:${lineNumber}:${column}: ${escapeControls(message)}\n` +
+    `${CONFIG_FILE}:${lineNumber}:${column}: ${escapeControls(secret ? message.replace(/"[^"]*(:\/\/|@).*/s, '"***"') : message)}\n` +
       `  ${lineNumber} | ${escapeControls(shown)}\n` +
       `  expected: ${expected}`,
     { file: CONFIG_FILE, line: lineNumber, column },

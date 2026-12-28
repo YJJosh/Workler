@@ -106,14 +106,14 @@ test('a project cannot be .workler-group or sit inside a .git folder', (t) => {
 test('addresses that can start a program or read an option are refused, ordinary ones are not', () => {
   for (const url of [
     'https://github.com/me/api.git', 'http://git.example.com/api', 'ssh://git@example.com:2222/me/api.git', 'git@github.com:me/api.git',
-    'github-work:me/api.git', 'git://example.com/api.git', 'file:///srv/api.git', '/srv/git/api.git', 'C:\\git\\api.git', '[::1]:me/api.git',
+    'github-work:me/api.git', 'git://example.com/api.git', 'file:///srv/api.git', 'file:///srv/%FF.git', '/srv/git/api.git', 'C:\\git\\api.git', '[::1]:me/api.git',
   ]) {
     assert.strictEqual(remoteUrlProblem(url, true), undefined, url);
   }
   for (const url of [
     '', '-u', '--upload-pack=touch x', 'ext::sh -c id', 'fd::3', '::x', 'https::https://x.dev/a', 'foo://x/y', '1foo://x/y', 'HTTPS://x.dev/a', 'ssh://-oProxyCommand=id/x',
     'ssh://git@-oProxyCommand=id/x', 'ssh://%2doProxyCommand=id/x', 'git@-oProxyCommand=id:x', 'host:-x', 'https://x.dev/a\nb', '\\\\evil\\share\\a', '//evil/share/a',
-    'file://evil/share/a', 'file:////evil/share/a', 'file:///%5C%5Cevil/share', 'file:///%2Fevil/share', '/\\evil/share', '\\??\\UNC\\evil\\share', 'file:///%', '../a', 'a/b', '~/a',
+    'file://evil/share/a', 'file:////evil/share/a', 'file:///%5C%5Cevil/share', 'file:///%2Fevil/share', '/\\evil/share', '\\??\\UNC\\evil\\share', '../a', 'a/b', '~/a',
   ]) {
     assert.notStrictEqual(remoteUrlProblem(url, true), undefined, url);
   }
@@ -135,7 +135,7 @@ test('an origin that holds a login, a token or something of this machine is neve
     assert.doesNotMatch(reason, /SECRET/, url);
   }
   assert.strictEqual(displayUrl('https://me:SECRET@github.com/me/api.git?t=SECRET#SECRET'), 'https://***@github.com/me/api.git?***');
-  for (const url of ['https://me:SE/CRET@github.com/api.git', 'https://me:12/34@github.com/api.git']) assert.strictEqual(displayUrl(url), 'https://***');
+  for (const url of ['https://me:SE/CRET@github.com/api.git', 'https://me:12/34@github.com/api.git', 'https://x.dev?token=SECRET', 'https://x.dev#SECRET']) assert.strictEqual(displayUrl(url), 'https://***');
   for (const url of ['ssh://git@example.com:22/me/api.git', 'https://evil.example/x@github.com/me/api.git', 'http://[::1]:3000/a.git', 'git@github.com:me/api.git']) {
     assert.strictEqual(displayUrl(url), url);
   }
@@ -357,71 +357,117 @@ test('a failed first clone leaves no folder, and a repository without a project 
   assert.deepStrictEqual(fs.readdirSync(path.join(base, 'kept', '.workler-group')), []);
 });
 
-// Each state is what a killed `git clone` leaves behind.
-test('a project whose clone was cut off is finished in place', (t) => {
-  const { base, shared, root, apiRemote, webRemote } = makeShared(t, { apiFiles: { 'big.txt': 'one\ntwo\n' } });
+// Each state is what a killed run leaves behind.
+test('a clone that was cut off is finished under its temporary name, then moved into place', (t) => {
+  const { base, shared, root, apiRemote } = makeShared(t, { apiFiles: { 'big.txt': 'one\ntwo\n' } });
   ok(runCli(base, 'clone', shared));
   const project = member(root, 'projects/api');
-  const cutOff = (...args) => {
-    fs.rmSync(project, { recursive: true, force: true, maxRetries: 5 });
-    git(base, 'clone', '-q', '--no-checkout', '-c', 'workler.cloneIncomplete=true', ...args, apiRemote, project);
+  const staging = member(root, 'projects/.workler-clone-api');
+  const remove = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  const cutOff = () => {
+    remove(project);
+    git(base, 'clone', '-q', '--no-checkout', '-c', 'workler.cloneIncomplete=true', apiRemote, staging);
   };
   const finished = () => {
     assert.deepStrictEqual(statuses(ok(runCli(root, 'clone', '--json'))), ['projects/api: finished', 'web: present']);
     assert.strictEqual(git(project, 'status', '-sb'), '## main...origin/main');
     assert.strictEqual(text(project, 'big.txt'), 'one\ntwo\n');
+    assert.deepStrictEqual(fs.readdirSync(path.join(root, 'projects')), ['api']);
+    assert.strictEqual(spawnSync('git', ['config', '--get', 'workler.cloneIncomplete'], { cwd: project }).status, 1);
   };
 
   // During the download: no commits yet, and maybe not even the remote.
-  fs.rmSync(project, { recursive: true, force: true, maxRetries: 5 });
-  git(base, 'init', '-q', '-b', 'other', project);
-  git(project, 'config', 'workler.cloneIncomplete', 'true');
+  remove(project);
+  git(base, 'init', '-q', '-b', 'other', staging);
+  git(staging, 'config', 'workler.cloneIncomplete', 'true');
+  assert.deepStrictEqual(statuses(ok(runCli(root, 'clone', '--json', '--dry-run'))), ['projects/api: would-finish', 'web: present']);
   finished();
 
   // Before Git wrote the marker, and with its other locks.
-  fs.rmSync(project, { recursive: true, force: true, maxRetries: 5 });
-  git(base, 'init', '-q', '-b', 'other', project);
+  remove(project);
+  git(base, 'init', '-q', '-b', 'other', staging);
+  write('', staging, '.git', 'config.lock');
+  write('', staging, '.git', 'HEAD.lock');
+  finished();
+
+  // After the download, before the branch follows origin.
+  cutOff();
+  git(staging, 'config', '--remove-section', 'branch.main');
+  finished();
+
+  // During the checkout: half-written files and Git's lock, without and with an index.
+  cutOff();
+  write('one\r\ntw', staging, 'big.txt');
+  write('', staging, 'README.md');
+  write('', staging, '.git', 'index.lock');
+  git(staging, 'config', 'core.autocrlf', 'true');
+  finished();
+  cutOff();
+  git(staging, 'checkout', '-q', '--force');
+  write('one\n', staging, 'big.txt');
+  finished();
+
+  // Moved, but not unmarked yet: what changed since then stays.
+  write('', project, '.git', 'workler-clone-moving');
   write('', project, '.git', 'config.lock');
-  write('', project, '.git', 'HEAD.lock');
-  finished();
-
-  // During the checkout: a half-written file and Git's lock.
-  cutOff();
-  write('one\n', project, 'big.txt');
-  write('', project, 'README.md');
-  write('', project, '.git', 'index.lock');
-  finished();
-
-  // Files Git did not write are never overwritten.
-  cutOff();
-  write('mine\n', project, 'big.txt');
-  const refused = runCli(root, 'clone');
-  assert.strictEqual(refused.status, 1);
-  assert.match(refused.stderr, /files there are not from the repository[\s\S]*big\.txt/);
-  assert.strictEqual(read(project, 'big.txt'), 'mine\n');
-
-  // After the checkout: later work stays.
-  cutOff();
-  git(project, 'checkout', '-q', '--force');
   write('later work\n', project, 'big.txt');
   assert.deepStrictEqual(statuses(ok(runCli(root, 'clone', '--json'))), ['projects/api: finished', 'web: present']);
   assert.strictEqual(read(project, 'big.txt'), 'later work\n');
+  assert.strictEqual(fs.existsSync(path.join(project, '.git', 'workler-clone-moving')), false);
 
-  // Git writes the index even when it could not write every file.
+  // An empty folder stays, so the files move one by one.
   cutOff();
-  git(project, 'checkout', '-q', '--force');
-  fs.rmSync(path.join(project, 'big.txt'));
+  git(staging, 'checkout', '-q', '--force');
+  git(staging, 'config', '--unset', 'workler.cloneIncomplete');
+  write('', staging, '.git', 'workler-clone-moving');
+  fs.mkdirSync(project);
+  fs.renameSync(path.join(staging, '.git'), path.join(project, '.git'));
+  fs.renameSync(path.join(staging, 'README.md'), path.join(project, 'README.md'));
   finished();
 
   // The shared repository itself.
-  const sharedDir = path.join(root, '.workler-group');
-  fs.rmSync(sharedDir, { recursive: true, force: true, maxRetries: 5 });
+  remove(path.join(root, '.workler-group'));
   fs.rmSync(path.join(root, '.workler'));
-  git(base, 'init', '-q', sharedDir);
-  git(sharedDir, 'config', 'workler.cloneIncomplete', 'true');
+  remove(path.join(root, 'projects'));
+  remove(path.join(root, 'web'));
+  git(base, 'init', '-q', path.join(root, '.workler-clone-.workler-group'));
   ok(runCli(base, 'clone', shared));
   assert.match(read(root, '.workler'), /project web/);
-  assert.ok(webRemote);
+  assert.deepStrictEqual(fs.readdirSync(root).sort(), ['.workler', '.workler-group', '.workspaces', 'projects', 'web']);
+});
+
+test('a repository somebody made, and what is in the way of a clone, stay as they are', (t) => {
+  const { base, shared, root, webRemote } = makeShared(t);
+  fs.mkdirSync(root);
+  ok(runCli(base, 'clone', shared));
+  fs.rmSync(member(root, 'web'), { recursive: true, force: true, maxRetries: 5 });
+  git(base, 'init', '-q', '-b', 'mine', member(root, 'web'));
+  const result = JSON.parse(ok(runCli(root, 'clone', '--json')).stdout).projects[1];
+  assert.deepStrictEqual([result.status, result.reason], ['present', 'it has no origin']);
+  assert.strictEqual(git(member(root, 'web'), 'symbolic-ref', 'HEAD'), 'refs/heads/mine');
+
+  fs.rmSync(member(root, 'web'), { recursive: true, force: true, maxRetries: 5 });
+  const staging = path.join(root, '.workler-clone-web');
+  git(base, 'clone', '-q', webRemote, staging);
+  write('mine\n', staging, 'README.md');
+  assert.match(runCli(root, 'clone').stderr, /in the way, and it is not a clone that Workler began/);
+  assert.strictEqual(read(staging, 'README.md'), 'mine\n');
+
+  git(staging, 'config', 'workler.cloneIncomplete', 'true');
+  git(staging, 'config', 'remote.origin.url', 'https://me:SECRET@x.dev/web.git');
+  const other = runCli(root, 'clone');
+  assert.match(other.stderr, /from another address; delete it to start over/);
+  assert.doesNotMatch(other.stderr, /SECRET/);
+
+  // Locks are removed inside the unfinished clone only, not behind a link.
+  const outside = path.join(base, 'outside');
+  fs.cpSync(path.join(staging, '.git', 'refs'), outside, { recursive: true });
+  write('', outside, 'other.lock');
+  fs.rmSync(path.join(staging, '.git', 'refs'), { recursive: true });
+  fs.symlinkSync(outside, path.join(staging, '.git', 'refs'), DIR_LINK);
+  git(staging, 'config', 'remote.origin.url', webRemote);
+  runCli(root, 'clone');
+  assert.strictEqual(fs.existsSync(path.join(outside, 'other.lock')), true);
 });
 
 test('clone never writes through a link or into a folder that holds something else', (t) => {
@@ -492,6 +538,17 @@ test('an older .workler put back by hand is an edit, not an outdated copy', (t) 
   write(list, root, '.workler');
   assert.match(runCli(root, 'clone').stderr, /was edited here/);
   assert.strictEqual(text(root, '.workler'), list);
+
+  // Also when another branch has that old version again.
+  const seed = path.join(base, 'seeds', 'shop');
+  git(seed, 'checkout', '-q', '-b', 'back');
+  write(list, seed, '.workler');
+  git(seed, 'commit', '-qam', 'back');
+  git(seed, 'push', '-q', 'origin', 'back');
+  git(seed, 'checkout', '-q', 'main');
+  push(base, 'shop', '.workler', `${list}# newer\n`);
+  assert.match(runCli(root, 'clone').stderr, /was edited here/);
+  assert.strictEqual(text(root, '.workler'), list);
 });
 
 test('a project is never cloned into another repository', (t) => {
@@ -509,10 +566,11 @@ test('a Git configuration that cannot be written fails one project without showi
   const shared = makeRemote(base, 'locked', { '.workler': line('api', secret) + line('web', path.join(base, 'remotes', 'web.git')) });
   const root = path.join(base, 'locked');
   assert.strictEqual(runCli(base, 'clone', shared).status, 1);
-  git(base, 'init', '-q', member(root, 'api'));
-  git(member(root, 'api'), 'config', 'workler.cloneIncomplete', 'true');
+  const staging = path.join(root, '.workler-clone-api');
+  git(base, 'init', '-q', staging);
+  git(staging, 'config', 'workler.cloneIncomplete', 'true');
   // Workler removes a stale lock file, but not a folder.
-  fs.mkdirSync(path.join(root, 'api', '.git', 'config.lock'));
+  fs.mkdirSync(path.join(staging, '.git', 'config.lock'));
   fs.rmSync(member(root, 'web'), { recursive: true, force: true, maxRetries: 5 });
   const result = runCli(root, 'clone', '--json');
   assert.deepStrictEqual(statuses(result), ['api: failed', 'web: cloned']);
@@ -575,15 +633,15 @@ test('a checkout that cannot write a file keeps failing until it can', { skip: p
   for (let run = 0; run < 2; run += 1) {
     const result = runCli(base, 'clone', shared, '--json');
     assert.deepStrictEqual([result.status, statuses(result)[1]], [1, 'web: failed']);
+    assert.strictEqual(fs.existsSync(path.join(root, 'web')), false);
     // As after a full disk: the next run must not take it for finished work.
-    assert.strictEqual(fs.existsSync(path.join(root, 'web', '.git', 'index')), false);
-    write('', root, 'web', 'README.md');
+    write('', root, '.workler-clone-web', 'README.md');
   }
   git(seed, 'rm', '-q', '--cached', 'x'.repeat(300));
   git(seed, 'commit', '-qm', 'short');
   git(seed, 'push', '-q');
-  git(member(root, 'web'), 'fetch', '-q');
-  git(member(root, 'web'), 'update-ref', 'HEAD', 'origin/main');
+  git(path.join(root, '.workler-clone-web'), 'fetch', '-q');
+  git(path.join(root, '.workler-clone-web'), 'update-ref', 'HEAD', 'origin/main');
   assert.deepStrictEqual(statuses(ok(runCli(root, 'clone', '--json'))), ['projects/api: present', 'web: finished']);
   assert.strictEqual(read(root, 'web', 'README.md'), 'web\n');
 });
@@ -605,6 +663,11 @@ test('errors about a shared list hide logins and control characters', (t) => {
   const { stderr } = runCli(base, 'clone', makeRemote(base, 'bad', { '.workler': bad }));
   assert.match(stderr, /unexpected text after the URL/);
   assert.doesNotMatch(stderr, /SECRET|\u001b\[2K/);
+  for (const [index, line] of [`remote api https://user:SECRET'pass@x.dev/api extra`, `remot api "https://user:SECRET@x.dev/api"`, `project "api" https://user:SECRET@x.dev/api`].entries()) {
+    const broken = runCli(base, 'clone', makeRemote(base, `broken${index}`, { '.workler': `project api\n${line}\n` }));
+    assert.match(broken.stderr, /\.workler:2:/);
+    assert.doesNotMatch(broken.stderr, /SECRET/);
+  }
   const named = runCli(base, 'clone', makeRemote(base, 'named', { '.workler': 'project "x\u001b[2Jy"\n' }));
   assert.match(named.stderr, /holds control characters/);
   assert.doesNotMatch(named.stderr, /\u001b\[2J/);

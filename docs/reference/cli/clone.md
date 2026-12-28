@@ -49,7 +49,7 @@ Then run `workler clone` again. To drop the edit, delete `.workler` in the group
 ## When something fails
 
 - A project that cannot be cloned does not stop the others. `clone` names it at the end and exits with 1. Run `workler clone` again to get the rest.
-- A clone that was cut off (power loss, a killed process) is noticed on the next run and finished in place. Files in it that are not from the repository are never overwritten: `clone` lists them and leaves the project as it is.
+- Each repository is cloned as `.workler-clone-<name>` next to its place and moves there when it is complete. After a clone that was cut off (power loss, a full disk, a killed process) that folder stays, and the next run finishes it. Do not work in it. To start over, delete it.
 - A folder that is not empty and not a repository, or a symbolic link on the way to a project, is reported and never touched.
 
 ## Setup commands

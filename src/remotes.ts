@@ -73,12 +73,8 @@ export function remoteUrlProblem(url: string, shared: boolean): string | undefin
     return 'it is a relative path, which means another place on each machine';
   }
   if (address.kind === 'absolute' || address.scheme === 'file') {
-    let target: string;
-    try {
-      target = address.scheme === 'file' ? decodeURIComponent(address.path) : address.path;
-    } catch (_) {
-      return 'its path is not encoded correctly';
-    }
+    // Byte by byte, as Git does: a path need not be UTF-8.
+    const target = address.scheme === 'file' ? address.path.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))) : address.path;
     // Windows logs in to the server of `\\server\share` and `\??\UNC\...`, in either slash.
     if (/^[\\/]([\\/]|\?\?[\\/])/.test(target) || !['', 'localhost', undefined].includes(address.host)) {
       return 'it names a file server';
@@ -120,7 +116,8 @@ export function displayUrl(url: string): string {
   }
   const authority = url.slice(`${address.scheme}://`.length, url.length - address.path.length);
   // In `https://me:pass/word@host` Git reads `me` as the host and the password as port and path.
-  if (address.user === undefined && address.path.includes('@') && authority.replace(/^\[[^\]]*\]/, '').includes(':')) {
+  // In `https://host?token=x` the query comes right after the host.
+  if (/[?#]/.test(authority) || (address.user === undefined && address.path.includes('@') && authority.replace(/^\[[^\]]*\]/, '').includes(':'))) {
     return `${address.scheme}://***`;
   }
   const user = address.user === undefined || address.user === 'git' ? '' : '***@';

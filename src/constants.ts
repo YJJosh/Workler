@@ -18,6 +18,10 @@ export const SEED_OUTPUT_KEY = 'workler.seedOutput';
 export const INCOMPLETE_ADD_KEY = 'workler.addIncomplete';
 /** Set by `git clone -c` and unset once `workler clone` has checked the repository out: an interrupted one leaves it. */
 export const INCOMPLETE_CLONE_KEY = 'workler.cloneIncomplete';
+/** `workler clone` clones `<name>` as `<prefix><name>` and renames it when it is complete. */
+export const CLONING_PREFIX = '.workler-clone-';
+/** In .git while such a clone moves into place. A file, because a Git killed while it changes the config leaves a lock. */
+export const MOVING_FILE = 'workler-clone-moving';
 /** In the shared repository's checkout: the commit whose .workler `workler clone` last left in the group folder. */
 export const INSTALLED_LIST_KEY = 'workler.installedList';
 /** Both records for a group workspace folder, which has no git config. */

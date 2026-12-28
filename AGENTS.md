@@ -85,7 +85,7 @@ user documentation lives in [`docs/`](docs/).
   `sync` and `clone` commands and its new-version notice do, and the notice
   never fails a command.
 - `clone` deletes nothing it did not make in the same run, and never changes a
-  project that is there. An address from a `remote` line is somebody else's
+  project that is there. It clones under a temporary name and repairs only that. An address from a `remote` line is somebody else's
   input: `remoteUrlProblem` decides what reaches Git.
 - The API takes an explicit project root and never reads `process.cwd()` or
   changes global state. Every function is synchronous. Domain failures throw

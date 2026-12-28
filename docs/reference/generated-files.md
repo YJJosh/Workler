@@ -52,7 +52,7 @@ A [project group](/guide/project-groups) root is a plain folder, so there is no 
 
 `.workler-group/` has `workler.installedList` in its Git config: the commit whose `.workler` Workler last copied to the group folder. `workler clone` uses it to notice an edit by hand.
 
-A repository `workler clone` is still cloning has `workler.cloneIncomplete` in its Git config. The key goes away when the clone is complete; if it stays, the next `workler clone` finishes that clone.
+`workler clone` makes each clone in `.workler-clone-<name>` next to its place, with `workler.cloneIncomplete` in its Git config. Both go away when the clone is complete; if they stay, the next `workler clone` finishes that clone.
 
 Each group workspace under `.workspaces/<name>` is a plain directory holding:
 
